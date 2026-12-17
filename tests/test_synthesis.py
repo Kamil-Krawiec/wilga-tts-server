@@ -324,3 +324,24 @@ def test_missing_ffmpeg_frees_slot(monkeypatch):
     with pytest.raises(FileNotFoundError):
         run(collect(engine.synthesize("Raz.", response_format="mp3")))
     assert engine._in_progress == 0
+
+
+@pytest.mark.parametrize("response_format", ["mp3", "opus"])
+def test_ffmpeg_output_streams_before_input_ends(response_format):
+    fed = 0
+
+    async def pcm():
+        nonlocal fed
+        for seed in range(4):  # 4 x 0.5 s of noise, like speech it does not compress to nothing
+            fed += 1
+            yield np.random.default_rng(seed).integers(-8000, 8000, RATE // 2, "<i2").tobytes()
+            await asyncio.sleep(0.2)
+
+    async def scenario():
+        early = 0
+        async for chunk in synthesis._encode(pcm(), RATE, synthesis.FFMPEG_OUTPUT[response_format]):
+            if fed < 4:
+                early += len(chunk)
+        return early
+
+    assert run(scenario()) > 1000

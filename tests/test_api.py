@@ -168,11 +168,12 @@ def test_client_disconnect_frees_queue_slot(response_format, spec_version):
     engine, models = make_engine(delay=0.02, max_queue=1, api_key=KEY)
     engine.load()
     app = create_app(engine)
+    sentences = 20  # ffmpeg holds back the first few of these short stub sentences
     request = json.dumps(
         {
             "model": "tts-1",
             "voice": "dorota",
-            "input": "Raz. Dwa. Trzy. Cztery. Pięć.",
+            "input": " ".join(["Zdanie."] * sentences),
             "response_format": response_format,
         }
     ).encode()
@@ -221,7 +222,7 @@ def test_client_disconnect_frees_queue_slot(response_format, spec_version):
 
     sent = asyncio.run(scenario())
     assert sent[0]["status"] == 200
-    assert len(models["pl"].calls) < 1 + 5  # warm-up + sentences: synthesis stopped early
+    assert len(models["pl"].calls) < 1 + sentences  # warm-up + sentences: synthesis stopped early
     assert engine._in_progress == 0
 
 
