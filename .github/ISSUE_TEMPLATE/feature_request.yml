@@ -4,7 +4,7 @@ labels: [enhancement]
 body:
   - type: markdown
     attributes:
-      value: Please check [docs/spec.md](../blob/master/docs/spec.md) section "Poza zakresem" (out of scope) first.
+      value: Please check the "Scope" section of AGENTS.md (what is out of scope) first.
   - type: textarea
     id: problem
     attributes:

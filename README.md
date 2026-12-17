@@ -1,21 +1,16 @@
 # wilga-tts-server
 
-> Polski głos offline dla Twoich aplikacji (OpenAI API) i agentów AI (MCP).
-> *Offline Polish/English voice for your apps (OpenAI API) and AI agents (MCP).*
+> Offline Polish and English voices for your apps (OpenAI API) and AI agents (MCP).
 
 **Status: work in progress.** Nothing is released yet; the server is not usable at the moment.
 
-**Po polsku (krótko):** lekki, samodzielnie hostowany serwer TTS z polskimi i angielskimi głosami [Wilgi](https://huggingface.co/lion-ai/wilga). Działa na CPU, offline po pierwszym pobraniu modelu, ma być uruchamiany jednym `docker run`. Mówi dwoma protokołami nad wspólnym silnikiem: OpenAI Speech API (Open WebUI, n8n, skrypty) i MCP (Claude, Cursor). Projekt jest niezależny i nieoficjalny, tworzony przez Kod Zero.
-
 ## What it will be
 
-A small, self-hosted TTS server with the Polish and English voices of Wilga:
+A small, self-hosted TTS server with the Polish and English voices of [Wilga](https://huggingface.co/lion-ai/wilga):
 
 - **OpenAI Speech API** (`/v1/audio/speech`) for Open WebUI, n8n, the OpenAI SDK and scripts.
 - **MCP** (Streamable HTTP at `/mcp`) for AI agents.
 - CPU only, offline after the first model download, one container.
-
-See the full specification in [docs/spec.md](docs/spec.md) (Polish) and the decision log in [docs/architecture.md](docs/architecture.md).
 
 ## Contributing
 

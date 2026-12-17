@@ -26,6 +26,9 @@ AGENTS.local.md
 .idea/
 .vscode/
 
+# Maintainer's private notes and plan (never commit)
+.local/
+
 # Runtime
 output/
 data/

@@ -7,7 +7,7 @@ Thanks for helping! Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first.
 1. Open an issue for anything bigger than a small fix, so we can agree on the approach.
 2. Fork and create a branch from `master`.
 3. Set up: `uv sync`.
-4. Make a focused change. Keep it simple (KISS, YAGNI); see [docs/spec.md](docs/spec.md) for what is in and out of scope.
+4. Make a focused change. Keep it simple (KISS, YAGNI) and stay within scope (see "Scope" in [AGENTS.md](AGENTS.md)).
 5. Run `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest`.
 6. Open a pull request using the template. Start as Draft; mark Ready when checks are green.
 

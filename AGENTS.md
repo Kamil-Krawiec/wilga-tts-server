@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Instructions for anyone (human or AI agent) working on this repo. Read [docs/spec.md](docs/spec.md) (Polish, approved spec) and [docs/architecture.md](docs/architecture.md) (decision log) first.
+Instructions for anyone (human or AI agent) working on this repo.
 
 ## Project
 
@@ -17,6 +17,14 @@ uv run python -m wilga_tts_server  # run (currently prints the version)
 uv run scripts/bench.py --quick  # benchmark (once it exists)
 ```
 
+## Scope
+
+In: `POST /v1/audio/speech`, `GET /v1/audio/voices`, `GET /v1/models`, public `GET /healthz`, MCP tools `speak` and `list_voices`; formats `wav`, `pcm` (native), `mp3`, `opus` (ffmpeg pipe); Polish and English Wilga voices; weights downloaded on first start, offline afterwards.
+
+Out (do not add without an issue and agreement): STT, Realtime API, WebSocket, Wyoming / Home Assistant, other TTS backends, `aac`/`flac`, per-client rate limiting, per-OpenAI-voice mapping, file download links for MCP output.
+
+Design constraints: only `synthesis.py` touches Wilga; the synthesis semaphore covers a single sentence so requests interleave; the queue is bounded (overflow returns 503 with `Retry-After`); input is capped by `MAX_INPUT_CHARS`; auth is a single `API_KEY` (Bearer) and fails closed; the container runs as a non-root user.
+
 ## Layout (src/wilga_tts_server/)
 
 | Module | Role |
@@ -27,11 +35,11 @@ uv run scripts/bench.py --quick  # benchmark (once it exists)
 | `mcp_server.py` | MCP tools `speak` and `list_voices`, mounted at `/mcp`, calls `synthesis.py` |
 | `__main__.py` | HTTP start and `--sd-activate` |
 
-Modules appear as the roadmap steps in the spec land; do not create them earlier than needed.
+Create modules only when a change needs them.
 
 ## Rules
 
-- KISS and YAGNI. Check "Poza zakresem" in the spec before adding a feature.
+- KISS and YAGNI. Check "Scope" above before adding a feature.
 - Python 3.12, `uv`, ruff clean. Add dependencies only when the step needs them.
 - Never log request text. Never write outside `OUTPUT_DIR`. Auth is fail-closed.
 - **Every PR passes all three test layers**: unit with stubbed Wilga, API/MCP with stub, integration with real Wilga. Put the result in the PR description. Layers not built yet are skipped; say so.
