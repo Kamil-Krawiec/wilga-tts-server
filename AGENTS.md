@@ -17,7 +17,7 @@ docker build -t wilga-tts-server:smoke . && WILGA_IMAGE=wilga-tts-server:smoke u
 uv run ruff check .              # lint
 uv run ruff format .             # format (CI uses --check)
 API_KEY=... uv run python -m wilga_tts_server  # run the HTTP server on PORT (default 8000)
-uv run scripts/bench.py --quick  # benchmark (once it exists)
+uv run scripts/bench.py --quick  # benchmark, by hand only (see docs/benchmarks.md)
 ```
 
 ## Scope
