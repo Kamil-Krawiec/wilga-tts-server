@@ -16,7 +16,7 @@ All settings are environment variables. Invalid values stop the server at startu
 | `OUTPUT_DIR` | `output` (relative to the working directory); `/output` in the image | Where MCP `speak` saves files |
 | `OUTPUT_HOST_DIR` | none | Where `OUTPUT_DIR` is on the host, when it is a bind mount. MCP `speak` then answers with the host path of the file, which a local agent can open. The compose file sets it to `${PWD}/output` |
 | `OUTPUT_RETENTION_HOURS` | `0` | `0` keeps files forever. Otherwise each save deletes every regular file directly in `OUTPUT_DIR` named `wilga-*` with an audio extension (`.wav`, `.pcm`, `.mp3`, `.opus`) and older than this many hours, whoever wrote it. Subdirectories, symlinks and other names are left alone. Use a directory only for this server |
-| `MCP_AUDIO_MODE` | `file` | `file`, `inline` or `both` (see [MCP tools](api.md#mcp-tools)) |
-| `ALLOWED_ORIGINS` | none | Comma-separated origins (`scheme://host[:port]`) allowed to call `/mcp` from a browser. Requests without an `Origin` header are always allowed. This is not CORS (see [Cursor and other MCP clients](clients.md#cursor-and-other-mcp-clients)) |
+| `MCP_AUDIO_MODE` | `file` | `file`, `inline` or `both` (see [MCP tools](mcp.md#tools)) |
+| `ALLOWED_ORIGINS` | none | Comma-separated origins (`scheme://host[:port]`) allowed to call `/mcp` from a browser. Requests without an `Origin` header are always allowed. This is not CORS (see [Cursor and other MCP clients](mcp.md#cursor-and-other-mcp-clients)) |
 
 The Hugging Face variables also apply, e.g. `HF_HUB_OFFLINE=1` (see [Offline and air-gapped use](install.md#offline-and-air-gapped-use)) or `HF_HOME` when `DATA_DIR` is not set. Tuning advice for the concurrency settings is in [benchmarks.md](benchmarks.md#default-settings).

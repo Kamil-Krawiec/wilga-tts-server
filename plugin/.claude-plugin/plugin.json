@@ -1,7 +1,7 @@
 {
   "name": "wilga",
   "description": "Claude Code says a short summary aloud when it finishes, and tells you when it needs your permission, with a Polish or English voice from your wilga-tts-server.",
-  "homepage": "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/clients.md#voice-summaries-from-claude-code-and-codex",
+  "homepage": "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/narrator.md",
   "repository": "https://github.com/Kamil-Krawiec/wilga-tts-server",
   "license": "MIT",
   "author": {
