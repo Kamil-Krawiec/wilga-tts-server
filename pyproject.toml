@@ -5,7 +5,9 @@ description = "Self-hosted Polish/English TTS server (OpenAI Speech API and MCP)
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "wilga>=0.3,<0.4",
+]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8"]
@@ -19,6 +21,7 @@ packages = ["src/wilga_tts_server"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["integration: uses the real Wilga models (downloads them on first run)"]
 
 [tool.ruff]
 line-length = 100

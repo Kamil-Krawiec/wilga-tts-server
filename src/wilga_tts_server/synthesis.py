@@ -1,0 +1,267 @@
+"""Speech synthesis: the only module that touches Wilga.
+
+`Engine.load()` loads one model per configured language and warms each up. `Engine.synthesize()`
+splits text into sentences and synthesizes them one at a time, each under a semaphore, so
+concurrent requests take turns sentence by sentence. A bounded number of requests may be in
+progress at once; one more raises `QueueFull`.
+"""
+
+import asyncio
+import math
+import os
+import struct
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
+from typing import Protocol
+
+import numpy as np
+import wilga
+
+from wilga_tts_server.config import ConfigError, Settings
+
+FORMATS = ("wav", "pcm")
+SAMPLE_WIDTH = 2  # bytes per sample: 16-bit signed little-endian mono
+
+# Inclusive bounds for the tuning parameters. Wilga does not check them. These are the ranges
+# tried with both models (finite audio for every tested point); wider ones are unconfirmed.
+SPEED = (0.25, 4.0)
+PITCH_SHIFT = (-1.0, 1.0)
+PITCH_RANGE = (0.0, 2.0)
+SENTENCE_GAP = (0.0, 5.0)  # seconds; also bounds the silence we allocate
+
+WARM_UP = {"pl": "Dzień dobry.", "en": "Good morning."}
+
+
+class InvalidInput(ValueError):
+    """The request cannot be synthesized as given (the API maps this to 400)."""
+
+
+class UnknownVoice(LookupError):
+    """No loaded model has this voice (the API maps this to 404)."""
+
+
+class QueueFull(RuntimeError):
+    """Too many requests in progress (the API maps this to 503 with Retry-After)."""
+
+
+class Model(Protocol):
+    """The part of `wilga.Wilga` this module uses; unit tests pass a stub."""
+
+    language: str
+    voices: tuple[str, ...]
+    default_voice: str
+    sample_rate: int
+
+    def speak(
+        self,
+        text: str,
+        voice: str | None = None,
+        speed: float = 1.0,
+        pitch_shift: float = 0.0,
+        pitch_range: float = 1.0,
+        sentence_gap: float = 0.0,
+    ) -> np.ndarray: ...
+
+
+def load_wilga(language: str, settings: Settings) -> Model:
+    """Download (or find in the cache) and open the Wilga model for `language`.
+
+    We fetch the files ourselves only to honour DATA_DIR; Wilga's own download has no cache
+    directory argument. HF_HUB_OFFLINE=1 makes this use the cache only.
+    """
+    from huggingface_hub import hf_hub_download
+
+    cache_dir = str(settings.data_dir) if settings.data_dir else None
+    model = hf_hub_download(wilga.REPO_ID, f"{language}/model.onnx", cache_dir=cache_dir)
+    hf_hub_download(wilga.REPO_ID, f"{language}/config.json", cache_dir=cache_dir)
+    return wilga.Wilga(language, model_dir=os.path.dirname(model), threads=settings.wilga_threads)
+
+
+def pcm16(audio: np.ndarray) -> bytes:
+    """Float samples in [-1, 1] -> 16-bit signed little-endian PCM (as wilga.write_wav does)."""
+    return (np.clip(audio, -1.0, 1.0) * 32767).round().astype("<i2").tobytes()
+
+
+def wav_header(sample_rate: int, data_size: int | None = None) -> bytes:
+    """A 44-byte header for 16-bit mono PCM.
+
+    Without `data_size` (streaming, length unknown) both sizes are 0xFFFFFFFF, which players
+    and ffmpeg read as "until the end of the stream".
+    """
+    riff_size = 0xFFFFFFFF if data_size is None else 36 + data_size
+    data_size = 0xFFFFFFFF if data_size is None else data_size
+    return struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        riff_size,
+        b"WAVE",
+        b"fmt ",
+        16,  # fmt chunk size
+        1,  # PCM
+        1,  # mono
+        sample_rate,
+        sample_rate * SAMPLE_WIDTH,  # byte rate
+        SAMPLE_WIDTH,  # block align
+        8 * SAMPLE_WIDTH,  # bits per sample
+        b"data",
+        data_size,
+    )
+
+
+def _check_range(name: str, value: float, bounds: tuple[float, float]) -> float:
+    low, high = bounds
+    if isinstance(value, bool):  # a bool is an int, so float(True) would pass as 1.0
+        raise InvalidInput(f"{name} must be a number")
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        raise InvalidInput(f"{name} must be a number") from None
+    if not math.isfinite(value) or not low <= value <= high:
+        raise InvalidInput(f"{name} must be between {low:g} and {high:g}")
+    return value
+
+
+class Engine:
+    def __init__(
+        self,
+        settings: Settings,
+        load_model: Callable[[str, Settings], Model] = load_wilga,
+    ) -> None:
+        self.settings = settings
+        self._load_model = load_model
+        self._models: dict[str, Model] = {}  # language -> model
+        self._voices: dict[str, str] = {}  # voice -> language
+        self.default_voice = ""
+        self.sample_rate = 0
+        # Created per event loop (see `_turn`): an asyncio.Semaphore binds to the first loop
+        # that waits on it, and one loaded engine may outlive a loop (tests, benchmarks).
+        self._semaphore: asyncio.Semaphore | None = None
+        self._semaphore_loop: asyncio.AbstractEventLoop | None = None
+        # Inference runs only on these threads. Sized like the semaphore, so a request cancelled
+        # mid-sentence (which releases the semaphore while its sentence still runs) cannot push
+        # the number of concurrent inferences over the limit. Thread safety of a shared Wilga
+        # model is unconfirmed, so this bound matters.
+        self._executor = ThreadPoolExecutor(
+            settings.max_concurrent_synthesis, thread_name_prefix="wilga"
+        )
+        self._in_progress = 0
+
+    @property
+    def ready(self) -> bool:
+        return bool(self._models)
+
+    @property
+    def voices(self) -> dict[str, str]:
+        """Voice name -> language, in model order."""
+        return dict(self._voices)
+
+    def load(self) -> None:
+        """Load and warm up every configured language. Blocking; call once at startup."""
+        models, voices = {}, {}
+        for language in self.settings.languages:
+            model = self._load_model(language, self.settings)
+            model.speak(WARM_UP[language])
+            models[language] = model
+            voices.update(dict.fromkeys(model.voices, language))
+        rates = {model.sample_rate for model in models.values()}
+        if len(rates) != 1:
+            raise RuntimeError(f"models disagree on the sample rate: {sorted(rates)}")
+        default = self.settings.default_voice or models[self.settings.languages[0]].default_voice
+        if default not in voices:
+            raise ConfigError(
+                f"DEFAULT_VOICE {default!r} is not a voice of LANGUAGES; "
+                f"choose from {', '.join(voices)}"
+            )
+        self._voices, self.default_voice, self.sample_rate = voices, default, rates.pop()
+        self._models = models  # last: `ready` turns true only when everything is set
+
+    def close(self) -> None:
+        self._models = {}  # not ready any more; streams in progress keep their own model
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def synthesize(
+        self,
+        text: str,
+        voice: str | None = None,
+        *,
+        response_format: str = "wav",
+        speed: float = 1.0,
+        pitch_shift: float = 0.0,
+        pitch_range: float = 1.0,
+        sentence_gap: float = 0.0,
+    ) -> AsyncIterator[bytes]:
+        """Audio for `text`, one chunk per sentence.
+
+        Arguments are checked here, eagerly (`InvalidInput`, `UnknownVoice`). Admission happens
+        when the first chunk is awaited (`QueueFull`), so a caller that awaits it before sending
+        response headers can still turn every error into a status code. A `wav` stream starts
+        with a header of unknown length (see `wav_header`).
+        """
+        if not self.ready:
+            raise RuntimeError("models are not loaded yet")
+        voice = voice or self.default_voice
+        if voice not in self._voices:
+            raise UnknownVoice(f"unknown voice {voice!r}; choose from {', '.join(self._voices)}")
+        if response_format not in FORMATS:
+            raise InvalidInput(f"response_format must be one of {', '.join(FORMATS)}")
+        if len(text) > self.settings.max_input_chars:
+            raise InvalidInput(f"input is longer than {self.settings.max_input_chars} characters")
+        options = {
+            "speed": _check_range("speed", speed, SPEED),
+            "pitch_shift": _check_range("pitch_shift", pitch_shift, PITCH_SHIFT),
+            "pitch_range": _check_range("pitch_range", pitch_range, PITCH_RANGE),
+            "sentence_gap": _check_range("sentence_gap", sentence_gap, SENTENCE_GAP),
+        }
+        model = self._models[self._voices[voice]]
+        sentences = wilga.sentences(text, model.language)
+        if not sentences:
+            raise InvalidInput("input has nothing to pronounce")
+        header = wav_header(self.sample_rate) if response_format == "wav" else b""
+        return self._stream(model, voice, sentences, options, header)
+
+    async def _stream(
+        self, model: Model, voice: str, sentences: list[str], options: dict, header: bytes
+    ) -> AsyncIterator[bytes]:
+        if self._in_progress >= self.settings.max_queue:
+            raise QueueFull(f"{self._in_progress} requests in progress")
+        self._in_progress += 1
+        try:
+            gap = np.zeros(round(options["sentence_gap"] * self.sample_rate), dtype=np.float32)
+            started = False
+            for sentence in sentences:
+                audio = await self._speak(model, sentence, voice, options)
+                if audio is None:
+                    continue
+                if started:
+                    yield pcm16(np.concatenate([gap, audio]))
+                else:
+                    yield header + pcm16(audio)
+                    started = True
+            if not started:
+                raise InvalidInput("input has nothing to pronounce")
+        finally:
+            self._in_progress -= 1
+
+    def _turn(self, loop: asyncio.AbstractEventLoop) -> asyncio.Semaphore:
+        """The semaphore of the running event loop."""
+        if self._semaphore_loop is not loop:
+            self._semaphore = asyncio.Semaphore(self.settings.max_concurrent_synthesis)
+            self._semaphore_loop = loop
+        return self._semaphore
+
+    async def _speak(
+        self, model: Model, sentence: str, voice: str, options: dict
+    ) -> np.ndarray | None:
+        """One sentence under the semaphore; None if it has nothing Wilga can pronounce."""
+        loop = asyncio.get_running_loop()
+        async with self._turn(loop):
+            try:
+                return await loop.run_in_executor(
+                    self._executor, lambda: model.speak(sentence, voice=voice, **options)
+                )
+            except wilga.NothingToPronounce:
+                return None
+            except ValueError:
+                # The only one left after our checks: a word too long to speak. Wilga's message
+                # quotes the word; ours does not, so request text cannot reach a log.
+                raise InvalidInput("input contains a word too long to speak") from None
