@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -24,7 +25,12 @@ spec = importlib.util.spec_from_loader("wilga_say", loader)
 say = importlib.util.module_from_spec(spec)
 loader.exec_module(say)
 
-WAV = b"RIFF" + bytes(40)  # what the fake server returns; the fake player checks the magic
+# What the fake server returns: a streamed WAV, its sizes unknown (0xFFFFFFFF), with 100 frames.
+WAV = (
+    struct.pack("<4sI4s4sIHHI", b"RIFF", 2**32 - 1, b"WAVE", b"fmt ", 16, 1, 1, 24000)
+    + struct.pack("<IHH4sI", 48000, 2, 16, b"data", 2**32 - 1)
+    + bytes(200)
+)
 # Codex `notify` argument as captured from codex-cli 0.178.0 (`codex exec`), paths shortened.
 CODEX = {
     "type": "agent-turn-complete",
@@ -187,7 +193,10 @@ def player(tmp_path):
         f"#!{sys.executable}\n"
         "import sys, time\n"
         "start = time.time()\n"
-        "magic = open(sys.argv[1], 'rb').read(4).decode()\n"
+        "import wave\n"
+        "header = open(sys.argv[1], 'rb').read(44)\n"
+        "frames = wave.open(sys.argv[1]).getnframes()\n"
+        "magic = f'{header[:4].decode()}-{int.from_bytes(header[4:8], \"little\")}-{frames}'\n"
         "time.sleep(0.5)\n"
         f"open({str(log)!r}, 'a').write(f'{{start}} {{time.time()}} {{magic}}\\n')\n"
     )
@@ -229,7 +238,7 @@ def test_speaks_through_the_server_and_a_player(tmp_path, server, player):
         WILGA_SPEED="1.2",
     )
     assert code == 0 and seconds < 2  # returns before playback ends
-    assert wait_for(log, 1)[0].endswith(" RIFF")
+    assert wait_for(log, 1)[0].endswith(" RIFF-236-100")  # the real sizes, for strict players
     path, auth, body = FakeServer.requests[0]
     assert (path, auth) == ("/v1/audio/speech", "Bearer key-1")
     assert body == {

@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -137,7 +138,9 @@ def play(audio: bytes) -> None:
         return
     STATE.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(suffix=".wav", dir=STATE) as file:
-        file.write(audio)
+        # The streamed header says "length unknown"; write the real sizes for strict players.
+        file.write(b"".join([audio[:4], struct.pack("<I", len(audio) - 8), audio[8:40]]))
+        file.write(struct.pack("<I", len(audio) - 44) + audio[44:])
         file.flush()
         with open(STATE / "lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another session speaks
