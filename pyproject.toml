@@ -1,6 +1,6 @@
 [project]
 name = "wilga-tts-server"
-version = "0.0.1"
+version = "0.1.0"
 description = "Self-hosted Polish/English TTS server (OpenAI Speech API and MCP) powered by Wilga. Unofficial community project."
 readme = "README.md"
 license = { text = "MIT" }
