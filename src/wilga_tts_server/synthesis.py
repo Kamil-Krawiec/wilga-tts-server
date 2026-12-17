@@ -82,7 +82,7 @@ class Cue(NamedTuple):
 
 
 class Dialogue(NamedTuple):
-    audio: bytes  # the whole file in the requested format
+    audio: bytes | bytearray  # the whole file in the requested format
     seconds: float
     line_starts: list[float]  # seconds, one per line
     cues: list[Cue]
@@ -364,7 +364,9 @@ class Engine:
         if sum(pause for *_, pause in plan[:-1]) > ceiling:
             raise InvalidInput(f"the pauses alone are {too_long}")
 
-        pcm, starts, cues = bytearray(), [], []
+        # A wav keeps room for its header in the same buffer, so the file is never copied.
+        header = len(wav_header(self.sample_rate)) if response_format == "wav" else 0
+        pcm, starts, cues = bytearray(header), [], []
         position = gap = 0  # in samples
         with self._slot():
             for number, (model, voice, sentences, pause) in enumerate(plan, 1):
@@ -392,7 +394,11 @@ class Engine:
                 gap = pause  # silence after the last line would only pad the file
                 if on_line:
                     await on_line(number, len(plan))
-        audio = await self._file(pcm, response_format)
+        if header:
+            pcm[:header] = wav_header(self.sample_rate, len(pcm) - header)
+            audio = pcm
+        else:
+            audio = await self._file(pcm, response_format)
         return Dialogue(audio, position / self.sample_rate, starts, cues)
 
     async def _file(self, pcm: bytes | bytearray, response_format: str) -> bytes:
@@ -400,7 +406,7 @@ class Engine:
         if response_format == "wav":
             return wav_header(self.sample_rate, len(pcm)) + pcm
         if response_format in FFMPEG_OUTPUT:
-            encoded = _encode(_once(pcm), self.sample_rate, FFMPEG_OUTPUT[response_format])
+            encoded = _encode(_pieces(pcm), self.sample_rate, FFMPEG_OUTPUT[response_format])
             async with contextlib.aclosing(encoded):
                 return b"".join([chunk async for chunk in encoded])
         return pcm
@@ -473,8 +479,12 @@ class Engine:
                 raise InvalidInput("input contains a word too long to speak") from None
 
 
-async def _once(data: bytes | bytearray) -> AsyncIterator[bytes]:
-    yield data
+async def _pieces(data: bytes | bytearray, size: int = 1 << 20) -> AsyncIterator[memoryview]:
+    """`data` in views of `size` bytes: one write of all of it would be copied whole into the
+    pipe's buffer."""
+    view = memoryview(data)
+    for start in range(0, len(view), size):
+        yield view[start : start + size]
 
 
 async def _encode(

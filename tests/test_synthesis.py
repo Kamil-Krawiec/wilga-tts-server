@@ -634,3 +634,17 @@ def test_dialogue_audio_ceiling_is_checked_before_each_sentence(monkeypatch):
         dialogue(engine, [*lines, ("dorota", "Pięć. Sześć.")], pause_ms=0)
     assert "Sześć." not in [call[0] for call in models["pl"].calls]  # stopped at the ceiling
     assert engine._in_progress == 0
+
+
+@pytest.mark.parametrize("response_format", ["wav", "mp3"])
+def test_dialogue_holds_its_audio_about_once(response_format):
+    import tracemalloc
+
+    engine, _ = make_engine()
+    lines = [("dorota", "Raz."), ("marta", "Dwa.")] * 60  # about 10 minutes, mostly pauses
+    tracemalloc.start()
+    result = dialogue(engine, lines, pause_ms=5000, response_format=response_format)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    pcm = round(result.seconds * RATE) * 2
+    assert peak < 1.5 * pcm  # the PCM once, plus the (smaller) encoded file
