@@ -104,6 +104,7 @@ def test_speed_shortens_speech(engine):
         ("dorota", "Gotowe 🙂, 2 + 2 = 4, 50% i 10 €. 中文 → koniec.", ["→", "中", "文", "🙂"]),
         ("emma", "Done 🎉, 2 + 2 = 4.", ["=", "🎉"]),  # English does not read `=`
         ("dorota", "Zażółć gęślą jaźń.", []),
+        ("dorota", "Gotowe🎉 i Gotowe中文.", ["中", "文", "🎉"]),  # attached to a read word
     ],
 )
 def test_skipped_names_only_characters_left_out(engine, voice, text, skipped):

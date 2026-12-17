@@ -9,6 +9,7 @@ fed through a pipe, so they stream too.
 
 import asyncio
 import contextlib
+import functools
 import math
 import os
 import struct
@@ -52,6 +53,16 @@ class UnknownVoice(LookupError):
 
 class QueueFull(RuntimeError):
     """Too many requests in progress (the API maps this to 503 with Retry-After)."""
+
+
+@functools.lru_cache(maxsize=4096)
+def readable(frontend: wilga.Frontend, char: str) -> bool:
+    """Whether the frontend gives `char` on its own any sound."""
+    try:
+        frontend.phonemize(frontend.normalize(char))
+    except wilga.NothingToPronounce:
+        return False
+    return True
 
 
 class Model(Protocol):
@@ -262,21 +273,16 @@ class Engine:
     def skipped(self, text: str, voice: str | None = None) -> list[str]:
         """Characters of `text` that are left out of the audio: emoji, symbols, other scripts.
 
-        Checked word by word after the language's normalizer has written out what it can read
-        (`2 + 2`, `50%`, `€`), so only words that come out silent count. A character inside a
-        word that is read (`$5`) is not reported.
+        Checked one character at a time after the language's normalizer has written out what it
+        can read in context (`2 + 2`, `50%`, `€`), so a character the voice has no sound for is
+        reported also when it is attached to a word that is read (`Gotowe🎉`).
         """
         frontend = self._models[self._voices[voice or self.default_voice]].frontend
-        found = set()
-        for word in set(frontend.normalize(text).split()):
-            characters = [char for char in word if unicodedata.category(char)[0] in "LNS"]
-            if not characters:
-                continue  # punctuation only, never read as a word
-            try:
-                frontend.phonemize(word)
-            except wilga.NothingToPronounce:
-                found.update(characters)
-        return sorted(found)
+        return sorted(
+            char
+            for char in set(frontend.normalize(text))
+            if unicodedata.category(char)[0] in "LNS" and not readable(frontend, char)
+        )
 
     async def _stream(
         self, model: Model, voice: str, sentences: list[str], options: dict, header: bytes

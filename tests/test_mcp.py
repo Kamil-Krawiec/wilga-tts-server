@@ -275,6 +275,12 @@ def test_left_out_characters_are_warned_about(output):
     assert info["warnings"] == ["left out characters the voice cannot read: → 中 文 🙂"]
 
 
+def test_characters_attached_to_a_word_are_warned_about(output):
+    result = speak(output, {"text": "Gotowe🎉 i Gotowe中文."})
+    info = json.loads(result.content[0].text)
+    assert info["warnings"] == ["left out characters the voice cannot read: 中 文 🎉"]
+
+
 def test_inline_mode_returns_warnings_as_text(output):
     result = speak(output, {"text": "Gotowe 🙂."}, mcp_audio_mode="inline")
     text, audio = result.content
