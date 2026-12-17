@@ -1,7 +1,6 @@
 """Settings read from environment variables, validated once at startup.
 
-Only the settings the synthesis core needs live here so far; the HTTP API and MCP add theirs
-when they are built.
+Settings for the synthesis core and the HTTP API; MCP adds its own when it is built.
 """
 
 import os
@@ -36,6 +35,9 @@ class Settings:
     max_concurrent_synthesis: int = 1
     max_queue: int = 8
     max_input_chars: int = 4096
+    # Not validated here: the API fails closed (503) while the key is missing or malformed.
+    api_key: str = field(default="", repr=False)
+    port: int = 8000
 
     def __post_init__(self) -> None:
         if not self.languages:
@@ -51,11 +53,13 @@ class Settings:
         for name in ("wilga_threads", "max_concurrent_synthesis", "max_queue", "max_input_chars"):
             if getattr(self, name) < 1:
                 raise ConfigError(f"{name.upper()} must be at least 1")
+        if not 1 <= self.port <= 65535:
+            raise ConfigError("PORT must be between 1 and 65535")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
         env = os.environ if env is None else env
-        values: dict = {}
+        values: dict = {"api_key": env.get("API_KEY", "")}
         if languages := env.get("LANGUAGES", "").strip():
             values["languages"] = tuple(
                 lang.strip().lower() for lang in languages.split(",") if lang.strip()
@@ -64,7 +68,14 @@ class Settings:
             values["default_voice"] = voice.lower()
         if data_dir := env.get("DATA_DIR", "").strip():
             values["data_dir"] = Path(data_dir)
-        for name in ("wilga_threads", "max_concurrent_synthesis", "max_queue", "max_input_chars"):
+        numbers = (
+            "wilga_threads",
+            "max_concurrent_synthesis",
+            "max_queue",
+            "max_input_chars",
+            "port",
+        )
+        for name in numbers:
             raw = env.get(name.upper(), "").strip()
             if raw:
                 try:

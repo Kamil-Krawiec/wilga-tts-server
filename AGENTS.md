@@ -9,13 +9,13 @@ Instructions for anyone (human or AI agent) working on this repo.
 ## Commands
 
 ```sh
-uv sync                          # install deps (incl. dev)
+uv sync                          # install deps (incl. dev); mp3/opus and their tests need ffmpeg on PATH
 uv run pytest                    # tests (all layers)
 uv run pytest -m "not integration"  # unit and stubbed tests only
 uv run pytest -m integration     # real Wilga (downloads models on first run)
 uv run ruff check .              # lint
 uv run ruff format .             # format (CI uses --check)
-uv run python -m wilga_tts_server  # run (currently prints the version)
+API_KEY=... uv run python -m wilga_tts_server  # run the HTTP server on PORT (default 8000)
 uv run scripts/bench.py --quick  # benchmark (once it exists)
 ```
 

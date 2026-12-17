@@ -12,7 +12,9 @@ import sys
 import wave
 
 import pytest
+from fastapi.testclient import TestClient
 
+from wilga_tts_server.api import create_app
 from wilga_tts_server.config import Settings
 from wilga_tts_server.synthesis import Engine
 
@@ -27,6 +29,8 @@ SETTINGS = (
     "MAX_CONCURRENT_SYNTHESIS",
     "MAX_QUEUE",
     "MAX_INPUT_CHARS",
+    "API_KEY",
+    "PORT",
 )
 
 
@@ -104,3 +108,55 @@ print(len(asyncio.run(first_chunk())))
     )
     assert result.returncode == 0, result.stderr
     assert int(result.stdout) > 0
+
+
+@pytest.fixture(scope="module")
+def client():
+    engine = Engine(Settings.from_env(isolated_env(LANGUAGES="pl,en", API_KEY="test-key")))
+    with TestClient(create_app(engine), headers={"Authorization": "Bearer test-key"}) as client:
+        yield client
+
+
+def seconds_of_audio(data):
+    """Decode any format with ffmpeg; the length of the result in seconds."""
+    pcm = subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-i",
+            "pipe:0",
+            "-f",
+            "s16le",
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-",
+        ],
+        input=data,
+        capture_output=True,
+        check=True,
+    ).stdout
+    return len(pcm) / 2 / RATE
+
+
+@pytest.mark.parametrize(
+    ("voice", "text", "response_format", "media_type"),
+    [
+        ("dorota", "Dzień dobry! Jak się masz?", "wav", "audio/wav"),
+        ("emma", "Good morning! How are you?", "mp3", "audio/mpeg"),
+        ("kuba", "Dzień dobry! Jak się masz?", "opus", "audio/ogg"),
+    ],
+)
+def test_api_speaks_every_format(client, voice, text, response_format, media_type):
+    body = {"model": "tts-1", "voice": voice, "input": text, "response_format": response_format}
+    response = client.post("/v1/audio/speech", json=body)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == media_type
+    assert 0.5 < seconds_of_audio(response.content) < 5
+
+
+def test_api_rejects_aac(client):
+    body = {"model": "tts-1", "voice": "alloy", "input": "Hello.", "response_format": "aac"}
+    assert client.post("/v1/audio/speech", json=body).status_code == 400

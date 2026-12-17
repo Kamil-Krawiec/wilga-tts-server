@@ -3,7 +3,8 @@
 `Engine.load()` loads one model per configured language and warms each up. `Engine.synthesize()`
 splits text into sentences and synthesizes them one at a time, each under a semaphore, so
 concurrent requests take turns sentence by sentence. A bounded number of requests may be in
-progress at once; one more raises `QueueFull`.
+progress at once; one more raises `QueueFull`. `mp3` and `opus` are encoded by an ffmpeg process
+fed through a pipe, so they stream too.
 """
 
 import asyncio
@@ -14,12 +15,18 @@ from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
 
+import anyio
 import numpy as np
 import wilga
 
 from wilga_tts_server.config import ConfigError, Settings
 
-FORMATS = ("wav", "pcm")
+FORMATS = ("wav", "pcm", "mp3", "opus")
+# ffmpeg output options per encoded format; the input is our 16-bit mono PCM on stdin.
+FFMPEG_OUTPUT = {
+    "mp3": ("-c:a", "libmp3lame", "-q:a", "4", "-f", "mp3"),
+    "opus": ("-c:a", "libopus", "-b:a", "32k", "-page_duration", "100000", "-f", "ogg"),
+}
 SAMPLE_WIDTH = 2  # bytes per sample: 16-bit signed little-endian mono
 
 # Inclusive bounds for the tuning parameters. Wilga does not check them. These are the ranges
@@ -217,7 +224,10 @@ class Engine:
         if not sentences:
             raise InvalidInput("input has nothing to pronounce")
         header = wav_header(self.sample_rate) if response_format == "wav" else b""
-        return self._stream(model, voice, sentences, options, header)
+        stream = self._stream(model, voice, sentences, options, header)
+        if response_format in FFMPEG_OUTPUT:
+            return _encode(stream, self.sample_rate, FFMPEG_OUTPUT[response_format])
+        return stream
 
     async def _stream(
         self, model: Model, voice: str, sentences: list[str], options: dict, header: bytes
@@ -265,3 +275,56 @@ class Engine:
                 # The only one left after our checks: a word too long to speak. Wilga's message
                 # quotes the word; ours does not, so request text cannot reach a log.
                 raise InvalidInput("input contains a word too long to speak") from None
+
+
+async def _encode(
+    pcm: AsyncIterator[bytes], sample_rate: int, output: tuple[str, ...]
+) -> AsyncIterator[bytes]:
+    """Pipe `pcm` through ffmpeg and yield its output as it comes.
+
+    The first PCM chunk is awaited before ffmpeg starts, so `QueueFull` and the first
+    sentence's errors surface on the first chunk, as with `wav` and `pcm`. Cleanup waits for the
+    feeder and ffmpeg, so the queue slot is free and ffmpeg reaped once `aclose()` returns.
+    """
+    try:
+        first = await anext(pcm)
+        process = await asyncio.create_subprocess_exec(
+            "ffmpeg",
+            *("-hide_banner", "-loglevel", "error"),
+            *("-probesize", "32", "-analyzeduration", "0"),
+            *("-f", "s16le", "-ar", str(sample_rate), "-ac", "1", "-i", "pipe:0"),
+            *("-flush_packets", "1", *output, "pipe:1"),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+    except BaseException:
+        await pcm.aclose()  # a suspended generator closes without awaiting: frees the slot
+        raise
+    feeder = asyncio.create_task(_feed(process.stdin, first, pcm))
+    try:
+        while chunk := await process.stdout.read(65536):
+            yield chunk
+        if await process.wait():
+            raise RuntimeError(f"ffmpeg exited with code {process.returncode}")
+        await feeder  # re-raises a synthesis error from a later sentence
+    finally:
+        feeder.cancel()  # the feeder closes `pcm` itself
+        if process.returncode is None:
+            process.kill()
+        # Shielded: a cancelled caller (a client gone under ASGI < 2.4) still frees the slot
+        # and reaps ffmpeg before this returns. Both steps finish quickly after cancel/kill.
+        with anyio.CancelScope(shield=True):
+            await asyncio.wait([feeder])
+            await process.wait()
+
+
+async def _feed(stdin: asyncio.StreamWriter, first: bytes, pcm: AsyncIterator[bytes]) -> None:
+    try:
+        stdin.write(first)
+        await stdin.drain()
+        async for chunk in pcm:
+            stdin.write(chunk)
+            await stdin.drain()
+    finally:
+        stdin.close()
+        await pcm.aclose()

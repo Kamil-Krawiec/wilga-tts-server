@@ -1,0 +1,335 @@
+"""HTTP API tests with a stubbed Wilga model (mp3/opus use the real ffmpeg)."""
+
+import asyncio
+import contextlib
+import json
+import logging
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from stub import RATE, make_engine
+
+from wilga_tts_server.api import create_app
+
+KEY = "test-key_0123456789"
+SECRET = "Tajny tekst."  # request text that must never show up in logs or error bodies
+
+
+def make_client(api_key=KEY, headers=None, **settings):
+    engine, models = make_engine(load=False, api_key=api_key, **settings)
+    client = TestClient(create_app(engine), headers=headers)
+    return client, engine, models
+
+
+@pytest.fixture
+def client():
+    client, _, models = make_client(headers={"Authorization": f"Bearer {KEY}"})
+    with client:
+        client.models = models
+        yield client
+
+
+@pytest.fixture
+def anonymous():
+    with make_client()[0] as client:
+        yield client
+
+
+def speak(client, path="/v1/audio/speech", **body):
+    return client.post(path, json={"model": "tts-1", "voice": "dorota", "input": "Raz.", **body})
+
+
+def last_call(client, language="pl"):
+    return client.models[language].calls[-1]
+
+
+# Speech
+
+
+def test_speech_streams_wav_one_chunk_per_sentence(client):
+    with client.stream(
+        "POST", "/v1/audio/speech", json={"model": "tts-1", "voice": "marta", "input": "Raz. Dwa."}
+    ) as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "audio/wav"
+        chunks = list(response.iter_raw())
+    assert len(chunks) == 2  # sentence by sentence, not buffered into one body
+    assert chunks[0][:4] == b"RIFF"
+    assert len(b"".join(chunks)) == 44 + 2 * (RATE // 10 * 2)
+    assert last_call(client)[1] == "marta"
+
+
+def test_route_alias_and_options_pass_through(client):
+    response = speak(client, "/audio/speech", speed=2, pitch_shift=0.1, sentence_gap=0.5)
+    assert response.status_code == 200
+    assert last_call(client)[2] == {
+        "speed": 2.0,
+        "pitch_shift": 0.1,
+        "pitch_range": 1.0,
+        "sentence_gap": 0.5,
+    }
+
+
+@pytest.mark.parametrize(
+    ("formats", "media_type", "magic"),
+    [
+        ({"response_format": "pcm"}, "audio/pcm", b""),
+        ({"format": "pcm"}, "audio/pcm", b""),
+        ({"response_format": "wav", "format": "pcm"}, "audio/wav", b"RIFF"),
+        ({"response_format": "mp3"}, "audio/mpeg", b""),
+        ({"response_format": "opus"}, "audio/ogg", b"OggS"),
+    ],
+)
+def test_formats(client, formats, media_type, magic):
+    response = speak(client, **formats)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == media_type
+    assert response.content.startswith(magic) and len(response.content) > 100
+
+
+def test_model_is_the_voice_when_voice_is_missing(client):
+    response = client.post("/v1/audio/speech", json={"model": "emma", "input": "Hello."})
+    assert response.status_code == 200
+    assert last_call(client, "en")[:2] == ("Hello.", "emma")
+
+
+def test_openai_voice_maps_to_default_voice(client):
+    assert speak(client, voice="alloy").status_code == 200
+    assert last_call(client)[1] == "dorota"
+
+
+def test_unknown_voice_is_404(client):
+    response = speak(client, voice="nobody")
+    assert response.status_code == 404
+    assert "nobody" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"response_format": "aac"},
+        {"response_format": "flac"},
+        {"input": ""},
+        {"input": "x" * 4097},
+        {"speed": 5},
+        {"speed": "fast"},
+        {"input": 5},
+        {"model": None},
+    ],
+)
+def test_invalid_request_is_400(client, body):
+    assert speak(client, **body).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"input": f"Longword {SECRET}"},  # word too long, raised by the first sentence
+        {"input": [SECRET]},  # wrong type: FastAPI would echo it in a 422
+        {"input": SECRET, "model": None},
+    ],
+)
+def test_errors_do_not_echo_or_log_request_text(client, caplog, body):
+    with caplog.at_level(logging.DEBUG):
+        response = speak(client, **body)
+    assert response.status_code == 400
+    assert "Tajny" not in response.text
+    assert "Tajny" not in caplog.text
+
+
+def test_queue_full_is_503_with_retry_after():
+    engine, _ = make_engine(delay=0.05, max_queue=1, api_key=KEY)
+    engine.load()  # ASGITransport does not run the lifespan
+    transport = httpx.ASGITransport(app=create_app(engine))
+    body = {"model": "tts-1", "voice": "dorota"}
+
+    async def scenario():
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", headers={"Authorization": f"Bearer {KEY}"}
+        ) as client:
+            long = asyncio.create_task(
+                client.post("/v1/audio/speech", json={**body, "input": "Raz. Dwa. Trzy."})
+            )
+            await asyncio.sleep(0.02)  # the long request holds the only slot
+            busy = await client.post("/v1/audio/speech", json={**body, "input": "Cztery."})
+            return busy, await long
+
+    busy, long = asyncio.run(scenario())
+    assert busy.status_code == 503
+    assert busy.headers["retry-after"] == "1"
+    assert long.status_code == 200
+
+
+def call_asgi(app, body, spec_version="2.4", disconnect_after=None):
+    """POST `body` to the speech endpoint the way a server would; the messages sent back.
+
+    With `disconnect_after` (seconds) the client goes away mid-stream: ASGI 2.4 servers report
+    that by failing `send`, older ones with an `http.disconnect` message.
+    """
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": spec_version},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/audio/speech",
+        "raw_path": b"/v1/audio/speech",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"authorization", f"Bearer {KEY}".encode()),
+            (b"content-type", b"application/json"),
+        ],
+        "client": ("127.0.0.1", 1234),
+        "server": ("test", 80),
+    }
+    request = json.dumps({"model": "tts-1", "voice": "dorota", **body}).encode()
+
+    async def scenario():
+        sent = []
+        received = [{"type": "http.request", "body": request, "more_body": False}]
+
+        async def receive():
+            if received:
+                return received.pop()
+            if disconnect_after is None:
+                await asyncio.Event().wait()  # the client stays
+            await asyncio.sleep(disconnect_after)
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if disconnect_after is not None and spec_version == "2.4":
+                if message["type"] == "http.response.body":
+                    raise OSError("client disconnected")
+            sent.append(message)
+
+        with contextlib.suppress(Exception):
+            await app(scope, receive, send)
+        return sent
+
+    return asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("response_format", ["wav", "mp3"])
+@pytest.mark.parametrize("spec_version", ["2.3", "2.4"])
+def test_client_disconnect_frees_queue_slot(response_format, spec_version):
+    """The response is abandoned mid-stream; the stream gives its queue slot back at once."""
+    engine, models = make_engine(delay=0.02, max_queue=1, api_key=KEY)
+    engine.load()
+    sentences = 20  # ffmpeg holds back the first few of these short stub sentences
+    body = {"input": " ".join(["Zdanie."] * sentences), "response_format": response_format}
+    sent = call_asgi(create_app(engine), body, spec_version, disconnect_after=0.03)
+    assert sent[0]["status"] == 200
+    assert len(models["pl"].calls) < 1 + sentences  # warm-up + sentences: synthesis stopped early
+    assert engine._in_progress == 0
+
+
+@pytest.mark.parametrize("response_format", ["wav", "mp3"])
+def test_mid_stream_error_does_not_end_the_response_cleanly(response_format):
+    """A later sentence fails after headers: the client must see a broken stream, not EOF."""
+    engine, _ = make_engine(api_key=KEY)
+    engine.load()
+    body = {"input": "Raz. Longword.", "response_format": response_format}
+    sent = call_asgi(create_app(engine), body)
+    assert sent[0]["status"] == 200
+    assert not any(message.get("more_body") is False for message in sent)
+    assert engine._in_progress == 0
+
+
+# Discovery
+
+
+def test_voices_list_language(client):
+    assert client.get("/v1/audio/voices").json() == {
+        "voices": [
+            {"id": "dorota", "name": "dorota", "language": "pl"},
+            {"id": "marta", "name": "marta", "language": "pl"},
+            {"id": "emma", "name": "emma", "language": "en"},
+        ]
+    }
+
+
+def test_models_in_openai_format(client):
+    response = client.get("/v1/models").json()
+    assert response["object"] == "list"
+    assert [model["id"] for model in response["data"]] == ["wilga"]
+    assert response["data"][0]["object"] == "model"
+
+
+def test_audio_models_for_open_webui(client):
+    assert client.get("/v1/audio/models").json() == {"models": [{"id": "wilga"}]}
+
+
+# Auth (as in piper-tts-http-server)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/v1/audio/speech"),
+        ("POST", "/audio/speech"),
+        ("GET", "/v1/audio/voices"),
+        ("GET", "/v1/models"),
+        ("GET", "/v1/audio/models"),
+        ("GET", "/docs"),
+        ("GET", "/openapi.json"),
+    ],
+)
+def test_routes_require_api_key(anonymous, method, path):
+    response = anonymous.request(method, path)
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+
+
+@pytest.mark.parametrize("path", ["/docs", "/openapi.json"])
+def test_documentation_with_valid_key(anonymous, path):
+    response = anonymous.get(path, headers={"Authorization": f"Bearer {KEY}"})
+    assert response.status_code == 200
+
+
+def test_healthz_is_503_until_models_are_loaded_and_after_close():
+    client, engine, _ = make_client()
+    assert client.get("/healthz").status_code == 503  # lifespan not run: nothing loaded
+    with client:
+        assert client.get("/healthz").status_code == 200
+    engine.close()
+    response = client.get("/healthz")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Models are not loaded"}
+
+
+def test_healthz_is_public(anonymous):
+    response = anonymous.get("/healthz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize("value", ["", "Bearer", "Basic invalid", "Bearer incorrect"])
+def test_invalid_authorization_returns_generic_challenge(anonymous, value):
+    response = anonymous.get("/v1/audio/voices", headers={"Authorization": value})
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert response.json() == {"detail": "Invalid or missing API key"}
+
+
+def test_bearer_scheme_is_case_insensitive_and_key_is_not_logged(anonymous, caplog):
+    with caplog.at_level(logging.DEBUG):
+        response = anonymous.get("/v1/models", headers={"Authorization": f"bEaReR {KEY}"})
+    assert response.status_code == 200
+    assert KEY not in caplog.text
+    assert KEY not in response.text
+
+
+def test_duplicate_authorization_headers_are_rejected(anonymous):
+    headers = [("Authorization", f"Bearer {KEY}")] * 2
+    assert anonymous.get("/v1/audio/voices", headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize("api_key", ["", "  ", "invalid key"])
+def test_missing_or_invalid_key_fails_closed_but_keeps_liveness(api_key):
+    client, _, _ = make_client(api_key=api_key, headers={"Authorization": f"Bearer {api_key}"})
+    with client:
+        assert client.get("/healthz").json() == {"status": "ok"}
+        assert client.get("/v1/audio/voices").status_code == 503
+        assert client.post("/v1/audio/speech").status_code == 503
