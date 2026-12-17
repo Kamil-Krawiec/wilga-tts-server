@@ -1,8 +1,9 @@
 """Settings read from environment variables, validated once at startup.
 
-Settings for the synthesis core and the HTTP API; MCP adds its own when it is built.
+Settings for the synthesis core, the HTTP API and the MCP server.
 """
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -10,6 +11,8 @@ from pathlib import Path
 
 # Languages Wilga 0.3 ships models for. Kept here so config does not import Wilga.
 SUPPORTED_LANGUAGES = ("pl", "en")
+# What the MCP `speak` tool does with the audio: save it, return it, or both.
+MCP_AUDIO_MODES = ("file", "inline", "both")
 
 
 class ConfigError(ValueError):
@@ -38,6 +41,13 @@ class Settings:
     # Not validated here: the API fails closed (503) while the key is missing or malformed.
     api_key: str = field(default="", repr=False)
     port: int = 8000
+    # Where MCP `speak` saves files. Relative paths are relative to the working directory.
+    output_dir: Path = Path("output")
+    # 0 keeps saved files forever; otherwise each save deletes our files older than this.
+    output_retention_hours: float = 0
+    mcp_audio_mode: str = "file"
+    # Origins (`scheme://host[:port]`, lowercase) a browser may call `/mcp` from.
+    allowed_origins: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.languages:
@@ -55,6 +65,10 @@ class Settings:
                 raise ConfigError(f"{name.upper()} must be at least 1")
         if not 1 <= self.port <= 65535:
             raise ConfigError("PORT must be between 1 and 65535")
+        if not (math.isfinite(self.output_retention_hours) and self.output_retention_hours >= 0):
+            raise ConfigError("OUTPUT_RETENTION_HOURS must be a number, at least 0")
+        if self.mcp_audio_mode not in MCP_AUDIO_MODES:
+            raise ConfigError(f"MCP_AUDIO_MODE must be one of {', '.join(MCP_AUDIO_MODES)}")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -68,6 +82,24 @@ class Settings:
             values["default_voice"] = voice.lower()
         if data_dir := env.get("DATA_DIR", "").strip():
             values["data_dir"] = Path(data_dir)
+        if output_dir := env.get("OUTPUT_DIR", "").strip():
+            values["output_dir"] = Path(output_dir)
+        if mode := env.get("MCP_AUDIO_MODE", "").strip():
+            values["mcp_audio_mode"] = mode.lower()
+        if origins := env.get("ALLOWED_ORIGINS", "").strip():
+            # Browsers send origins without a trailing slash; scheme and host are case-insensitive.
+            values["allowed_origins"] = tuple(
+                origin.strip().rstrip("/").lower()
+                for origin in origins.split(",")
+                if origin.strip()
+            )
+        if hours := env.get("OUTPUT_RETENTION_HOURS", "").strip():
+            try:
+                values["output_retention_hours"] = float(hours)
+            except ValueError:
+                raise ConfigError(
+                    f"OUTPUT_RETENTION_HOURS must be a number, not {hours!r}"
+                ) from None
         numbers = (
             "wilga_threads",
             "max_concurrent_synthesis",

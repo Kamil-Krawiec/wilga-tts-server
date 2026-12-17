@@ -16,6 +16,10 @@ def test_defaults():
     assert settings.max_input_chars == 4096
     assert settings.api_key == ""
     assert settings.port == 8000
+    assert settings.output_dir == Path("output")
+    assert settings.output_retention_hours == 0
+    assert settings.mcp_audio_mode == "file"
+    assert settings.allowed_origins == ()
 
 
 def test_reads_environment():
@@ -30,6 +34,10 @@ def test_reads_environment():
             "MAX_INPUT_CHARS": "100",
             "API_KEY": "secret-key",
             "PORT": "9000",
+            "OUTPUT_DIR": "/output",
+            "OUTPUT_RETENTION_HOURS": "1.5",
+            "MCP_AUDIO_MODE": "Both",
+            "ALLOWED_ORIGINS": " https://App.example.com/ ,http://localhost:3000",
         }
     )
     assert settings.languages == ("en", "pl")
@@ -41,6 +49,10 @@ def test_reads_environment():
     assert settings.max_input_chars == 100
     assert settings.api_key == "secret-key"
     assert settings.port == 9000
+    assert settings.output_dir == Path("/output")
+    assert settings.output_retention_hours == 1.5
+    assert settings.mcp_audio_mode == "both"
+    assert settings.allowed_origins == ("https://app.example.com", "http://localhost:3000")
 
 
 def test_api_key_is_not_in_repr():
@@ -63,6 +75,11 @@ def test_blank_values_mean_default():
         {"MAX_INPUT_CHARS": "1.5"},
         {"PORT": "0"},
         {"PORT": "65536"},
+        {"OUTPUT_RETENTION_HOURS": "-1"},
+        {"OUTPUT_RETENTION_HOURS": "nan"},
+        {"OUTPUT_RETENTION_HOURS": "inf"},
+        {"OUTPUT_RETENTION_HOURS": "soon"},
+        {"MCP_AUDIO_MODE": "url"},
     ],
 )
 def test_invalid_values(env):

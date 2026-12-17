@@ -5,14 +5,19 @@ into DATA_DIR if set. Select with `pytest -m integration`, skip with `-m "not in
 """
 
 import asyncio
+import base64
 import io
+import json
 import os
 import subprocess
 import sys
 import wave
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 
 from wilga_tts_server.api import create_app
 from wilga_tts_server.config import Settings
@@ -31,6 +36,10 @@ SETTINGS = (
     "MAX_INPUT_CHARS",
     "API_KEY",
     "PORT",
+    "OUTPUT_DIR",
+    "OUTPUT_RETENTION_HOURS",
+    "MCP_AUDIO_MODE",
+    "ALLOWED_ORIGINS",
 )
 
 
@@ -160,3 +169,35 @@ def test_api_speaks_every_format(client, voice, text, response_format, media_typ
 def test_api_rejects_aac(client):
     body = {"model": "tts-1", "voice": "alloy", "input": "Hello.", "response_format": "aac"}
     assert client.post("/v1/audio/speech", json=body).status_code == 400
+
+
+def test_mcp_speak_saves_and_returns_audio(tmp_path):
+    env = isolated_env(LANGUAGES="pl,en", API_KEY="test-key", MCP_AUDIO_MODE="both")
+    app = create_app(Engine(Settings.from_env({**env, "OUTPUT_DIR": str(tmp_path)})))
+
+    async def scenario():
+        async with app.router.lifespan_context(app):
+            http = httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app),
+                headers={"Authorization": "Bearer test-key"},
+            )
+            url = "http://test/mcp"
+            async with http, Client(streamable_http_client(url, http_client=http)) as client:
+                voices = await client.call_tool("list_voices", {})
+                spoken = await client.call_tool(
+                    "speak", {"text": "Dzień dobry! Jak się masz?", "voice": "jerzy"}
+                )
+                return voices, spoken
+
+    voices, spoken = asyncio.run(scenario())
+    assert len(voices.structured_content["voices"]) == 10
+    assert not spoken.is_error
+    text, audio = spoken.content
+    info = json.loads(text.text)
+    assert (info["voice"], info["format"]) == ("jerzy", "wav")
+    data = (tmp_path / info["path"]).read_bytes()
+    assert base64.b64decode(audio.data) == data
+    with wave.open(io.BytesIO(data)) as f:  # a saved wav has its real length in the header
+        assert f.getframerate() == RATE
+        assert f.getnframes() / RATE == pytest.approx(info["duration_seconds"], abs=0.01)
+    assert 0.5 < info["duration_seconds"] < 5

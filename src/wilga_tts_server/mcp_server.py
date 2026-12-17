@@ -1,0 +1,228 @@
+"""MCP server: tools `speak` and `list_voices` over Streamable HTTP at `/mcp`.
+
+`speak` synthesizes through the same engine as the HTTP API (same queue, same limits). By
+`MCP_AUDIO_MODE` it saves the audio to `OUTPUT_DIR`, returns it inline, or both. Saved files
+are named `wilga-<name>.<format>`, are created next to each other directly in `OUTPUT_DIR` and
+never replace an existing file; retention deletes only regular files with that prefix and one
+of our extensions. Auth is the app's Bearer middleware; `CheckOrigin` adds the Origin check.
+"""
+
+import base64
+import json
+import logging
+import os
+import re
+import secrets
+import time
+import unicodedata
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Any
+
+import anyio
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import AudioContent, TextContent
+from pydantic import Field
+from starlette.datastructures import Headers
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from wilga_tts_server import __version__
+from wilga_tts_server.synthesis import (
+    FORMATS,
+    MEDIA_TYPES,
+    Engine,
+    InvalidInput,
+    QueueFull,
+    UnknownVoice,
+)
+
+logger = logging.getLogger(__name__)
+
+PREFIX = "wilga-"
+EXTENSIONS = tuple(f".{fmt}" for fmt in FORMATS)
+MAX_STEM = 64  # characters of a caller's file name we keep
+MAX_SUFFIX = 1000  # name-2 ... name-999 are tried before giving up
+
+
+class CheckOrigin:
+    """Rejects a request whose `Origin` is not in `allowed`; requests without one pass.
+
+    Browsers send `Origin` on cross-origin requests, so this stops a web page (including one
+    reached through DNS rebinding) from driving the MCP endpoint. Non-browser clients send none.
+    """
+
+    def __init__(self, app: ASGIApp, allowed: tuple[str, ...]) -> None:
+        self.app = app
+        self.allowed = frozenset(allowed)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        origins = Headers(scope=scope).getlist("origin")
+        if origins and (len(origins) > 1 or origins[0].lower() not in self.allowed):
+            response = JSONResponse({"detail": "Origin is not allowed"}, status_code=403)
+            return await response(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+def file_stem(filename: str | None) -> str:
+    """A safe file name stem from a caller's `filename`, or a new unique one.
+
+    Only ASCII letters, digits, `_` and `-` survive (accents are dropped, anything else becomes
+    `-`), so the result has no separators, dots or `..` and cannot leave the output directory.
+    A known audio extension is removed first: the format decides the extension.
+    """
+    stem = ""
+    if filename:
+        base, dot, extension = filename.rpartition(".")
+        if dot and extension.lower() in FORMATS:
+            filename = base
+        ascii_name = unicodedata.normalize("NFKD", filename).encode("ascii", "ignore").decode()
+        stem = re.sub(r"[^A-Za-z0-9_-]+", "-", ascii_name).strip("-_")
+        stem = stem.removeprefix(PREFIX)[:MAX_STEM].strip("-_")
+    if not stem:
+        stem = f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
+    return PREFIX + stem
+
+
+def save(output_dir: Path, stem: str, extension: str, data: bytes) -> str:
+    """Write `data` to a new file in `output_dir`; the name it got.
+
+    `O_EXCL` never opens an existing file or follows a symlink planted at the name, so nothing is
+    overwritten; a taken name gets `-2`, `-3`, ... appended.
+    """
+    output_dir.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    for number in range(1, MAX_SUFFIX):
+        name = f"{stem}{extension}" if number == 1 else f"{stem}-{number}{extension}"
+        path = output_dir / name
+        try:
+            fd = os.open(path, flags, 0o644)
+        except FileExistsError:
+            continue
+        try:
+            with os.fdopen(fd, "wb") as file:
+                file.write(data)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return name
+    raise ToolError(f"no free file name for {stem}{extension} in the output directory")
+
+
+def remove_old_files(output_dir: Path, hours: float) -> None:
+    """Delete our files in `output_dir` last modified more than `hours` ago.
+
+    Only regular files directly in `output_dir`, named with our prefix and an audio extension:
+    never subdirectories, symlinks (nor what they point to) or anybody else's files.
+    """
+    cutoff = time.time() - hours * 3600
+    with os.scandir(output_dir) as entries:
+        for entry in entries:
+            if not (entry.name.startswith(PREFIX) and entry.name.endswith(EXTENSIONS)):
+                continue
+            try:
+                if (
+                    entry.is_file(follow_symlinks=False)
+                    and entry.stat(follow_symlinks=False).st_mtime < cutoff
+                ):
+                    os.unlink(entry.path)  # unlink never follows a symlink
+            except FileNotFoundError:
+                pass  # removed meanwhile
+            except OSError as exc:
+                logger.warning("Could not remove old file %s: %s", entry.name, exc.strerror)
+
+
+def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
+    """The MCP server and the ASGI app serving it at `/mcp`.
+
+    Run `server.session_manager.run()` in the app's lifespan.
+    """
+    settings = engine.settings
+    # MCPServer calls logging.basicConfig with this level; INFO would turn on every library's
+    # INFO records (HTTP client lines and the like) that the server did not print before.
+    server = MCPServer("wilga-tts", version=__version__, log_level="WARNING")
+
+    @server.tool()
+    async def speak(
+        text: Annotated[
+            str, Field(description=f"Text to speak, at most {settings.max_input_chars} characters")
+        ],
+        voice: Annotated[
+            str | None, Field(description="A voice from list_voices; the default voice if omitted")
+        ] = None,
+        speed: Annotated[
+            float, Field(description="Speaking rate: 1 is normal, 2 twice as fast")
+        ] = 1.0,
+        format: Annotated[
+            str | None,
+            Field(
+                description=f"One of {', '.join(FORMATS)}; from the filename extension if it "
+                "has one of these, else wav"
+            ),
+        ] = None,
+        filename: Annotated[
+            str | None,
+            Field(description="File name to save as; sanitized and prefixed with 'wilga-'"),
+        ] = None,
+    ) -> list[TextContent | AudioContent]:
+        """Speak text in Polish or English with a Wilga voice.
+
+        The language follows from the voice. Depending on the server, the audio is saved to its
+        output directory (the result names the file), returned inline, or both.
+        """
+        if format is None:
+            extension = (filename or "").rpartition(".")[2].lower()
+            format = extension if "." in (filename or "") and extension in FORMATS else "wav"
+        voice = voice or engine.default_voice
+        try:
+            data, seconds = await engine.render(text, voice, response_format=format, speed=speed)
+        except (InvalidInput, UnknownVoice) as exc:
+            raise ToolError(str(exc)) from None
+        except QueueFull:
+            raise ToolError("Server is busy, try again in a moment") from None
+
+        content: list[TextContent | AudioContent] = []
+        if settings.mcp_audio_mode in ("file", "both"):
+            stem = file_stem(filename)
+            try:
+                name = await anyio.to_thread.run_sync(_save_and_clean, data, stem, format)
+            except OSError as exc:
+                raise ToolError(f"Could not save the file: {exc.strerror}") from None
+            info = {
+                "path": name,
+                "duration_seconds": round(seconds, 2),
+                "voice": voice,
+                "format": format,
+            }
+            content.append(TextContent(type="text", text=json.dumps(info)))
+        if settings.mcp_audio_mode in ("inline", "both"):
+            audio = base64.b64encode(data).decode("ascii")
+            content.append(AudioContent(type="audio", data=audio, mime_type=MEDIA_TYPES[format]))
+        return content
+
+    def _save_and_clean(data: bytes, stem: str, format: str) -> str:
+        name = save(settings.output_dir, stem, f".{format}", data)
+        if settings.output_retention_hours > 0:
+            remove_old_files(settings.output_dir, settings.output_retention_hours)
+        return name
+
+    @server.tool()
+    def list_voices() -> dict[str, Any]:
+        """List the available voices with their language, and the default voice."""
+        return {
+            "default_voice": engine.default_voice,
+            "voices": [
+                {"id": voice, "language": language} for voice, language in engine.voices.items()
+            ],
+        }
+
+    app = server.streamable_http_app(
+        # One request, one exchange: no session state to keep or expire on the server.
+        stateless_http=True,
+        # The SDK's own check also pins the Host header, which breaks access through Docker or a
+        # proxy; CheckOrigin does the Origin part and auth covers the rest.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    return server, CheckOrigin(app, settings.allowed_origins)

@@ -1,4 +1,4 @@
-"""HTTP API: OpenAI-compatible speech endpoints behind a single Bearer key.
+"""HTTP API: OpenAI-compatible speech endpoints and MCP at `/mcp`, behind a single Bearer key.
 
 Speech is streamed sentence by sentence. The first chunk is awaited before the response starts,
 so every error that synthesis can raise up to then still becomes a proper status code.
@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from starlette.datastructures import Headers
 
 from wilga_tts_server.config import Settings
+from wilga_tts_server.mcp_server import create_mcp
 from wilga_tts_server.synthesis import (
     MEDIA_TYPES,
     Engine,
@@ -113,16 +114,19 @@ class RequireApiKey:
 
 def create_app(engine: Engine | None = None) -> FastAPI:
     engine = engine or Engine(Settings.from_env())
+    mcp_server, mcp_app = create_mcp(engine)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
         await asyncio.to_thread(engine.load)  # the server accepts connections once loaded
-        yield
+        async with mcp_server.session_manager.run():
+            yield
         engine.close()
 
     app = FastAPI(title="wilga-tts-server", lifespan=lifespan)
 
     app.add_middleware(RequireApiKey, api_key=engine.settings.api_key)
+    app.add_route("/mcp", mcp_app, include_in_schema=False)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request: Request, exc: RequestValidationError):
