@@ -387,21 +387,43 @@ def test_retention_runs_on_every_save(retention_dir):
     assert (retention_dir.parent / "outside.wav").exists()
 
 
-def fail_scandir(monkeypatch):
-    def scandir(_path):
+@pytest.fixture(params=["open", "iterate"])
+def broken_listing(request, monkeypatch):
+    """Listing OUTPUT_DIR fails when it is opened, or later while reading its entries."""
+    real_scandir = os.scandir
+
+    class FailsWhileReading:
+        def __init__(self, path):
+            self.listing = real_scandir(path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            self.listing.close()
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+        def close(self):
+            self.listing.close()
+
+    def fails_on_open(_path):
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
 
+    scandir = fails_on_open if request.param == "open" else FailsWhileReading
     monkeypatch.setattr(mcp_server.os, "scandir", scandir)
 
 
-def test_retention_scan_error_is_logged_not_raised(tmp_path, monkeypatch, caplog):
-    fail_scandir(monkeypatch)
+def test_retention_scan_error_is_logged_not_raised(tmp_path, broken_listing, caplog):
     remove_old_files(tmp_path, 2)
     assert "Could not list the output directory" in caplog.text
 
 
-def test_retention_scan_error_does_not_fail_speak(output, monkeypatch, caplog):
-    fail_scandir(monkeypatch)
+def test_retention_scan_error_does_not_fail_speak(output, broken_listing, caplog):
     result = speak(output, {"filename": "x"}, output_retention_hours=2, mcp_audio_mode="both")
     assert not result.is_error
     assert json.loads(result.content[0].text)["path"] == "wilga-x.wav"

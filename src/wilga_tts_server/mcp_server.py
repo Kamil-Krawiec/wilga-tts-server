@@ -121,25 +121,27 @@ def remove_old_files(output_dir: Path, hours: float) -> None:
     """
     cutoff = time.time() - hours * 3600
     try:
-        entries = os.scandir(output_dir)
+        with os.scandir(output_dir) as entries:
+            for entry in entries:
+                if entry.name.startswith(PREFIX) and entry.name.endswith(EXTENSIONS):
+                    _remove_if_old(entry, cutoff)
     except OSError as exc:
-        # The new file is already saved; a failed cleanup must not fail the request.
+        # Opening or reading the listing failed. The new file is already saved, so a failed
+        # cleanup must not fail the request.
         logger.warning("Could not list the output directory: %s", exc.strerror)
-        return
-    with entries:
-        for entry in entries:
-            if not (entry.name.startswith(PREFIX) and entry.name.endswith(EXTENSIONS)):
-                continue
-            try:
-                if (
-                    entry.is_file(follow_symlinks=False)
-                    and entry.stat(follow_symlinks=False).st_mtime < cutoff
-                ):
-                    os.unlink(entry.path)  # unlink never follows a symlink
-            except FileNotFoundError:
-                pass  # removed meanwhile
-            except OSError as exc:
-                logger.warning("Could not remove old file %s: %s", entry.name, exc.strerror)
+
+
+def _remove_if_old(entry: os.DirEntry, cutoff: float) -> None:
+    try:
+        if (
+            entry.is_file(follow_symlinks=False)
+            and entry.stat(follow_symlinks=False).st_mtime < cutoff
+        ):
+            os.unlink(entry.path)  # unlink never follows a symlink
+    except FileNotFoundError:
+        pass  # removed meanwhile
+    except OSError as exc:
+        logger.warning("Could not remove old file %s: %s", entry.name, exc.strerror)
 
 
 def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
