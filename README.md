@@ -43,7 +43,7 @@ The image is `kamilkrawiec/wilga-tts-server` on Docker Hub and `ghcr.io/kamil-kr
 
 The examples use `http://127.0.0.1:8000` and assume `API_KEY` is set in your shell.
 
-**Open WebUI.** In **Admin Panel → Settings → Audio → Text-to-Speech**, choose engine `OpenAI`, API base URL `http://127.0.0.1:8000/v1`, your key, model `wilga` and type a voice such as `dorota`. Running Open WebUI in Docker needs a shared network: see [docs/clients.md](docs/clients.md#open-webui).
+**Open WebUI.** In **Admin Panel → Settings → Audio → Text-to-Speech**, choose engine `OpenAI`, API base URL `http://127.0.0.1:8000/v1`, your key, model `wilga`, and type a voice such as `dorota` into the voice field (its drop-down lists only OpenAI's names). Running Open WebUI in Docker needs a shared network: see [docs/clients.md](docs/clients.md#open-webui).
 
 **OpenAI SDK (Python)**, or any OpenAI-compatible client with base URL `http://127.0.0.1:8000/v1`:
 
@@ -72,7 +72,7 @@ claude mcp add --transport http wilga-tts http://127.0.0.1:8000/mcp \
   --header "Authorization: Bearer $API_KEY"
 ```
 
-Then ask, for example: *"Use wilga-tts to read this paragraph in Polish with the voice jerzy and save it as intro.mp3."*
+Then ask, for example: *"Use wilga-tts to read this paragraph in Polish with the voice jerzy and save it as intro.mp3."* The file is saved on the server (see [Saved files](docs/api.md#saved-files)).
 
 More in [docs/clients.md](docs/clients.md): [Claude Desktop](docs/clients.md#claude-desktop-mcp), [Cursor and other MCP clients](docs/clients.md#cursor-and-other-mcp-clients), [n8n](docs/clients.md#n8n-and-other-http-clients) and [voice notifications from Claude Code](docs/clients.md#voice-notifications-from-claude-code).
 
