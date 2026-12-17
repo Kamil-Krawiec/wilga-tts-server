@@ -1,0 +1,23 @@
+# Podman Quadlet unit for wilga-tts-server, started by wilga-tts.socket on the first connection.
+# Adapted from the Piper TTS server units by Piotr Minkina <piotrminkina@users.noreply.github.com>.
+#
+# Install: ~/.config/containers/systemd/wilga-tts.container
+# API key: printf '%s' "$API_KEY" | podman secret create wilga-tts-api-key -
+# Enable:  systemctl --user daemon-reload && systemctl --user enable --now wilga-tts.socket
+# The first start downloads the models, so the first request waits until they are loaded.
+
+[Unit]
+Description=wilga-tts-server
+Requires=wilga-tts.socket
+After=wilga-tts.socket
+
+[Container]
+Image=docker.io/kamilkrawiec/wilga-tts-server:latest
+Exec=--sd-activate
+Secret=wilga-tts-api-key,type=env,target=API_KEY
+# The API is served on the socket from systemd; the network is used to download the models.
+Network=pasta
+Volume=wilga-tts-data:/data
+Volume=wilga-tts-output:/output
+DropCapability=all
+NoNewPrivileges=true
