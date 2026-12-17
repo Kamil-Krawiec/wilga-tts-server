@@ -2,6 +2,22 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `wilga-say`, a script that speaks a coding agent's summary aloud on your computer, in Polish or English, and a Claude Code plugin (`wilga`) that runs it when Claude Code stops or asks for permission, with `/wilga:mute`. Codex runs it through `notify`.
+- `OUTPUT_HOST_DIR`: MCP `speak` answers with the file's path on the host.
+- MCP `speak` returns warnings: text cut at `MAX_INPUT_CHARS`, and characters the voice could not read.
+- MCP `list_voices` returns a description and a sample link for each voice.
+
+### Changed
+
+- MCP `speak` cuts text over `MAX_INPUT_CHARS` and speaks it, with a warning, instead of failing. The HTTP API still answers 400.
+- MCP `speak` returns the absolute path of the saved file, not only its name.
+- The compose file mounts `./output` for saved files instead of the `output` volume.
+- Shorter, Docker-first README; details moved to `docs/`.
+
 ## [0.1.0] - 2026-12-17
 
 First release.
@@ -17,4 +33,5 @@ First release.
 - Benchmark script `scripts/bench.py` and measured results on two machines in `docs/benchmarks.md`.
 - Voice samples in `docs/samples/`.
 
+[Unreleased]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/releases/tag/v0.1.0

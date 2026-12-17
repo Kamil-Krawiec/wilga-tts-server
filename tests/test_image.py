@@ -115,7 +115,8 @@ def test_mcp_speak_saves_to_the_output_volume(server):
     result = asyncio.run(speak())
     assert not result.is_error
     path = json.loads(result.content[0].text)["path"]
-    assert docker("exec", container, "stat", "-c", "%u %s", f"/output/{path}").startswith("1000 ")
+    assert path == "/output/wilga-smoke.wav"  # no OUTPUT_HOST_DIR: the path in the container
+    assert docker("exec", container, "stat", "-c", "%u %s", path).startswith("1000 ")
 
 
 def test_restarts_offline_from_the_data_volume(server, volumes):

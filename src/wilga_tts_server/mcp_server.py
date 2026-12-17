@@ -1,7 +1,8 @@
 """MCP server: tools `speak` and `list_voices` over Streamable HTTP at `/mcp`.
 
-`speak` synthesizes through the same engine as the HTTP API (same queue, same limits). By
-`MCP_AUDIO_MODE` it saves the audio to `OUTPUT_DIR`, returns it inline, or both. Saved files
+`speak` synthesizes through the same engine as the HTTP API (same queue). By `MCP_AUDIO_MODE`
+it saves the audio to `OUTPUT_DIR`, returns it inline, or both. Unlike the HTTP API, it cuts text
+over `MAX_INPUT_CHARS` and says so in its warnings, as it does for characters left out. Saved files
 are named `wilga-<name>.<format>`, are created next to each other directly in `OUTPUT_DIR` and
 never replace an existing file; retention deletes only regular files with that prefix and one
 of our extensions. Auth is the app's Bearer middleware; `CheckOrigin` adds the Origin check.
@@ -46,6 +47,20 @@ EXTENSIONS = tuple(f".{fmt}" for fmt in FORMATS)
 MAX_STEM = 64  # characters of a caller's file name we keep
 POLISH_L = str.maketrans("łŁ", "lL")
 MAX_SUFFIX = 1000  # name-2 ... name-999 are tried before giving up
+# Voice descriptions from the Wilga model card, as in the README's voice table.
+DESCRIPTIONS = {
+    "dorota": "mature woman",
+    "marta": "woman, warm",
+    "zosia": "young woman",
+    "nela": "young woman, melancholic",
+    "tomasz": "man, baritone",
+    "kuba": "young man",
+    "jerzy": "older man",
+    "emma": "woman",
+    "james": "man",
+    "henry": "man",
+}
+SAMPLES = "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/samples"
 
 
 class CheckOrigin:
@@ -89,6 +104,17 @@ def file_stem(filename: str | None) -> str:
     if not stem:
         stem = f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
     return PREFIX + stem
+
+
+def truncate(text: str, limit: int) -> str:
+    """`text` cut to at most `limit` characters, between words when it has a space to cut at."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    # Drop the word cut in half, unless it is the first word: then keep its start.
+    if not text[limit].isspace() and (last_word := re.search(r"\S\s+\S*$", cut)):
+        cut = cut[: last_word.start() + 1]
+    return cut.rstrip()
 
 
 def save(output_dir: Path, stem: str, extension: str, data: bytes) -> str:
@@ -160,7 +186,11 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
     @server.tool()
     async def speak(
         text: Annotated[
-            str, Field(description=f"Text to speak, at most {settings.max_input_chars} characters")
+            str,
+            Field(
+                description=f"Text to speak; only the first {settings.max_input_chars} "
+                "characters are spoken"
+            ),
         ],
         voice: Annotated[
             str | None, Field(description="A voice from list_voices; the default voice if omitted")
@@ -183,33 +213,53 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
         """Speak text in Polish or English with a Wilga voice.
 
         The language follows from the voice. Depending on the server, the audio is saved to its
-        output directory (the result names the file), returned inline, or both.
+        output directory (the result gives the file's path), returned inline, or both. The
+        result lists warnings when the text was cut or some characters were left out.
         """
         if format is None:
             extension = (filename or "").rpartition(".")[2].lower()
             format = extension if "." in (filename or "") and extension in FORMATS else "wav"
         voice = voice or engine.default_voice
+        warnings = []
+        if len(text) > settings.max_input_chars:
+            spoken = truncate(text, settings.max_input_chars)
+            warnings.append(
+                f"text has {len(text)} characters, more than {settings.max_input_chars}: only the "
+                f"first {len(spoken)} were spoken"
+            )
+            text = spoken
         try:
             data, seconds = await engine.render(text, voice, response_format=format, speed=speed)
         except (InvalidInput, UnknownVoice) as exc:
             raise ToolError(str(exc)) from None
         except QueueFull:
             raise ToolError("Server is busy, try again in a moment") from None
+        if skipped := await anyio.to_thread.run_sync(engine.skipped, text, voice):
+            warnings.append(f"left out characters the voice cannot read: {' '.join(skipped)}")
 
         content: list[TextContent | AudioContent] = []
+        info: dict[str, Any] = {}
         if settings.mcp_audio_mode in ("file", "both"):
             stem = file_stem(filename)
             try:
                 name = await anyio.to_thread.run_sync(_save_and_clean, data, stem, format)
             except OSError as exc:
                 raise ToolError(f"Could not save the file: {exc.strerror}") from None
+            if settings.output_host_dir:
+                path = f"{settings.output_host_dir.rstrip('/')}/{name}"
+            else:
+                path = str(settings.output_dir.resolve() / name)
             info = {
-                "path": name,
+                "path": path,
                 "duration_seconds": round(seconds, 2),
                 "voice": voice,
                 "format": format,
+                "warnings": warnings,
             }
-            content.append(TextContent(type="text", text=json.dumps(info)))
+        elif warnings:
+            info = {"warnings": warnings}
+        if info:
+            content.append(TextContent(type="text", text=json.dumps(info, ensure_ascii=False)))
         if settings.mcp_audio_mode in ("inline", "both"):
             audio = base64.b64encode(data).decode("ascii")
             content.append(AudioContent(type="audio", data=audio, mime_type=MEDIA_TYPES[format]))
@@ -223,13 +273,20 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
 
     @server.tool()
     def list_voices() -> dict[str, Any]:
-        """List the available voices with their language, and the default voice."""
-        return {
-            "default_voice": engine.default_voice,
-            "voices": [
-                {"id": voice, "language": language} for voice, language in engine.voices.items()
-            ],
-        }
+        """List the voices with their language, a short description and a sample to listen to.
+
+        Also names the default voice.
+        """
+        voices = []
+        for voice, language in engine.voices.items():
+            entry = {"id": voice, "language": language}
+            if voice in DESCRIPTIONS:
+                entry |= {
+                    "description": DESCRIPTIONS[voice],
+                    "sample": f"{SAMPLES}/{language}-{voice}.mp3",
+                }
+            voices.append(entry)
+        return {"default_voice": engine.default_voice, "voices": voices}
 
     app = server.streamable_http_app(
         # One request, one exchange: no session state to keep or expire on the server.

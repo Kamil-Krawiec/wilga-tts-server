@@ -58,20 +58,18 @@ Errors of the HTTP API are JSON `{"detail": "..."}`:
 
 ## MCP tools
 
-The MCP server is called `wilga-tts` and is served over Streamable HTTP at `/mcp`. How to connect clients is in [clients.md](clients.md). It shares the engine, the queue and the limits with the HTTP API. Its errors are tool errors, not HTTP status codes: text that is too long, an unknown voice or a full queue comes back as a tool result with `isError: true` and a message, over a normal HTTP 200. MCP callers should check the tool result.
+The MCP server is called `wilga-tts` and is served over Streamable HTTP at `/mcp`. How to connect clients is in [clients.md](clients.md). It shares the engine, the queue and the limits with the HTTP API. Its errors are tool errors, not HTTP status codes: an unknown voice, empty text or a full queue comes back as a tool result with `isError: true` and a message, over a normal HTTP 200. MCP callers should check the tool result.
 
-- **`speak(text, voice?, speed?, format?, filename?)`**: speaks `text` (at most `MAX_INPUT_CHARS` characters). `format` is `wav`, `pcm`, `mp3` or `opus`; without it, the extension of `filename` decides, else `wav`. What it returns depends on `MCP_AUDIO_MODE`:
-  - `file` (default): saves the audio in `OUTPUT_DIR` and returns JSON with the file name, duration in seconds, voice and format, e.g. `{"path": "wilga-intro.mp3", "duration_seconds": 4.2, "voice": "jerzy", "format": "mp3"}`.
-  - `inline`: returns the audio as MCP audio content (base64) and saves nothing.
+- **`speak(text, voice?, speed?, format?, filename?)`**: speaks `text`. Text over `MAX_INPUT_CHARS` characters is cut there (between words) and spoken, with a warning. `format` is `wav`, `pcm`, `mp3` or `opus`; without it, the extension of `filename` decides, else `wav`. What it returns depends on `MCP_AUDIO_MODE`:
+  - `file` (default): saves the audio in `OUTPUT_DIR` and returns JSON with the file's path, duration in seconds, voice, format and warnings, e.g. `{"path": "/home/me/wilga-tts/output/wilga-intro.mp3", "duration_seconds": 4.2, "voice": "jerzy", "format": "mp3", "warnings": []}`. The path is on the host when `OUTPUT_HOST_DIR` is set (as in the compose file), else where the server saved it.
+  - `inline`: returns the audio as MCP audio content (base64) and saves nothing. Warnings, if any, come first as JSON text: `{"warnings": [...]}`.
   - `both`: does both.
-- **`list_voices()`**: the voices with their language, and the default voice.
+
+  Warnings say when the text was cut, and which characters the voice could not read and left out, such as emoji or other scripts (`left out characters the voice cannot read: 🙂 中`). Numbers and the symbols the language's normalizer writes out (`2 + 2`, `50%`, `€`) are read and not reported.
+- **`list_voices()`**: the voices with their language, a short description and a link to a sample, and the default voice.
 
 ### Saved files
 
-Saved files are named `wilga-<filename>.<format>`. The name is reduced to ASCII letters, digits, `-` and `_`, so it cannot leave `OUTPUT_DIR`, and an existing file is never overwritten (`-2`, `-3`, … is appended). Without `filename` the name is a timestamp. With the compose file the files are in the `output` volume; to get them, run this next to `compose.yaml`:
+Saved files are named `wilga-<filename>.<format>`. The name is reduced to ASCII letters, digits, `-` and `_`, so it cannot leave `OUTPUT_DIR`, and an existing file is never overwritten (`-2`, `-3`, … is appended). Without `filename` the name is a timestamp. The compose file mounts `./output` next to it as `OUTPUT_DIR`, so the files appear there. The folder must be writable by the container's uid 1000 (see [Docker Compose](install.md#docker-compose)). With `docker run` and no mount, get a file with `docker cp wilga-tts:/output/wilga-intro.mp3 .`.
 
-```sh
-docker compose cp wilga-tts:/output/wilga-intro.mp3 .
-```
-
-To have them in a host folder instead, mount one (writable by uid 1000) in place of the volume, e.g. `./output:/output`. Give the server a folder of its own: with `OUTPUT_RETENTION_HOURS` set, cleanup deletes any old file there that matches its naming pattern (such as your own `wilga-family.wav`), not only files the server wrote.
+Give the server a folder of its own: with `OUTPUT_RETENTION_HOURS` set, cleanup deletes any old file there that matches its naming pattern (such as your own `wilga-family.wav`), not only files the server wrote.

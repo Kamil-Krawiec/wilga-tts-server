@@ -1,4 +1,5 @@
-# Start: API_KEY=<your key> docker compose up -d   (or put API_KEY=... in a .env file next to this one)
+# Start next to this file: mkdir -p output && API_KEY=<your key> docker compose up -d
+# (or put API_KEY=... in a .env file next to this one). MCP `speak` saves files to ./output.
 # The port is published on 127.0.0.1 only. To reach it from other machines, put a TLS reverse proxy
 # in front rather than publishing it on all interfaces.
 services:
@@ -6,11 +7,12 @@ services:
     image: kamilkrawiec/wilga-tts-server:latest
     environment:
       API_KEY: ${API_KEY:?set API_KEY}
+      OUTPUT_HOST_DIR: ${PWD}/output # so `speak` answers with the path on this machine
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - data:/data # models, downloaded on the first start
-      - output:/output # files saved by the MCP tool `speak`
+      - ./output:/output # files saved by the MCP tool `speak`
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -23,4 +25,3 @@ services:
 
 volumes:
   data:
-  output:

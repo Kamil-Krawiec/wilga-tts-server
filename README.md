@@ -2,14 +2,7 @@
 
 > Offline Polish and English voices for your apps (OpenAI API) and AI agents (MCP).
 
-A small, self-hosted text-to-speech server with the Polish and English voices of [Wilga](https://huggingface.co/lion-ai/wilga). One engine, two protocols:
-
-- **OpenAI Speech API** (`POST /v1/audio/speech`) for Open WebUI, n8n, the OpenAI SDK and `curl`.
-- **MCP** (Streamable HTTP at `/mcp`) with the tools `speak` and `list_voices`, for agents such as Claude Code, Claude Desktop and Cursor.
-
-It runs on a CPU (amd64 or arm64), works offline once the models (about 50 MB) are downloaded, and streams `wav`, `pcm`, `mp3` or `opus` sentence by sentence.
-
-**Who it is for:** self-hosters who want a Polish voice in Open WebUI, developers who need a local `tts-1` replacement, and anyone whose AI agent should speak or record a voice-over.
+A small, self-hosted text-to-speech server with the Polish and English voices of [Wilga](https://huggingface.co/lion-ai/wilga). It speaks two protocols: the **OpenAI Speech API** (`POST /v1/audio/speech`) for Open WebUI, n8n and the OpenAI SDK, and **MCP** (`/mcp`) with the tools `speak` and `list_voices` for agents such as Claude Code, Codex and Cursor. It runs on a CPU (amd64 or arm64) and works offline once the models (about 50 MB) are downloaded.
 
 > **Non-commercial use only.** Wilga is CC BY-NC 4.0, so the Docker image, the model weights and the audio you make are for non-commercial use. Our code is MIT. See [Licenses](#licenses).
 
@@ -17,17 +10,12 @@ Listen first: [voice samples](docs/samples/README.md).
 
 ## Quick start
 
-You need Docker with Compose. Create an API key, fetch the compose file and start:
-
 ```sh
 export API_KEY=$(openssl rand -hex 32)
-mkdir wilga-tts && cd wilga-tts
-curl -fsSLO https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/master/compose.yaml
-echo "API_KEY=$API_KEY" > .env
-docker compose up -d
+docker run -d --name wilga-tts -p 127.0.0.1:8000:8000 -e API_KEY -v wilga-data:/data kamilkrawiec/wilga-tts-server
 ```
 
-The server listens on `127.0.0.1:8000` only; `.env` keeps the key for later. Wait for the model download, then make your first request:
+The first start downloads the models. When it is ready, make your first request:
 
 ```sh
 until curl -sf http://127.0.0.1:8000/healthz; do sleep 2; done
@@ -37,44 +25,72 @@ curl http://127.0.0.1:8000/v1/audio/speech \
   -o hello.wav
 ```
 
-The image is `kamilkrawiec/wilga-tts-server` on Docker Hub and `ghcr.io/kamil-krawiec/wilga-tts-server` on GHCR. For `docker run`, uv, systemd and offline use, see [docs/install.md](docs/install.md).
+**Or with Docker Compose**, which also keeps the files MCP `speak` saves in `./output` and tells your agent their path. Save this as `compose.yaml` in an empty folder:
+
+```yaml
+# Start next to this file: mkdir -p output && API_KEY=<your key> docker compose up -d
+# (or put API_KEY=... in a .env file next to this one). MCP `speak` saves files to ./output.
+# The port is published on 127.0.0.1 only. To reach it from other machines, put a TLS reverse proxy
+# in front rather than publishing it on all interfaces.
+services:
+  wilga-tts:
+    image: kamilkrawiec/wilga-tts-server:latest
+    environment:
+      API_KEY: ${API_KEY:?set API_KEY}
+      OUTPUT_HOST_DIR: ${PWD}/output # so `speak` answers with the path on this machine
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - data:/data # models, downloaded on the first start
+      - ./output:/output # files saved by the MCP tool `speak`
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10m # the first start downloads the models
+      start_interval: 5s
+
+volumes:
+  data:
+```
+
+Then start it in that folder. On Linux the `output` folder must be writable by the container's uid 1000: if `id -u` is not 1000, also run `setfacl -m u:1000:rwx output`, which gives only that user write access.
+
+```sh
+export API_KEY=$(openssl rand -hex 32)
+echo "API_KEY=$API_KEY" > .env
+mkdir -p output
+docker compose up -d
+```
+
+More ways to run it (GHCR, uv, systemd, offline use) are in [docs/install.md](docs/install.md).
+
+## Your agent speaks
+
+Claude Code and Codex can say aloud, in Polish or English, what they did when they finish a task, and Claude Code also tells you when it needs your permission. The audio plays on your computer; each project gets its own Polish voice, so parallel agents are easy to tell apart, or set `WILGA_VOICE` to an English voice such as `emma`.
+
+For Claude Code, install the plugin:
+
+```sh
+claude plugin marketplace add Kamil-Krawiec/wilga-tts-server
+claude plugin install wilga@wilga-tts-server
+```
+
+Give it your key in `~/.claude/settings.json` (`"env": {"WILGA_API_KEY": "<your key>"}`) and add [the summary instruction](docs/clients.md#the-summary-line) to your `CLAUDE.md`. `/wilga:mute` turns the voice off and on. Codex and all settings: [docs/clients.md](docs/clients.md#voice-summaries-from-claude-code-and-codex).
 
 ## Connect to…
 
-The examples use `http://127.0.0.1:8000` and assume `API_KEY` is set in your shell.
-
-**Open WebUI.** In **Admin Panel → Settings → Audio → Text-to-Speech**: engine `OpenAI`, base URL `http://127.0.0.1:8000/v1`, your key, model `wilga`, and type a voice such as `dorota` (the drop-down lists only OpenAI's names). In Docker, see [docs/clients.md](docs/clients.md#open-webui).
-
-**OpenAI SDK (Python)** or any OpenAI-compatible client:
-
-```python
-import os
-
-from openai import OpenAI
-
-client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key=os.environ["API_KEY"])
-
-with client.audio.speech.with_streaming_response.create(
-    model="wilga",
-    voice="tomasz",
-    input="Dzień dobry. To jest test serwera mowy. Każde zdanie przychodzi osobno.",
-    response_format="mp3",
-) as response:
-    response.stream_to_file("speech.mp3")
-```
-
-**n8n and other HTTP clients:** send the `curl` request above and save the response as a file.
-
-**Claude Code (MCP):**
+Use the base URL `http://127.0.0.1:8000/v1` and your `API_KEY` in any OpenAI-compatible client, with the model `wilga` and a [voice](#voices) such as `dorota`. To give Claude Code the MCP tools:
 
 ```sh
 claude mcp add --transport http wilga-tts http://127.0.0.1:8000/mcp \
   --header "Authorization: Bearer $API_KEY"
 ```
 
-Then ask: *"Use wilga-tts to read this paragraph in Polish with the voice jerzy and save it as intro.mp3."* The file is saved [on the server](docs/api.md#saved-files).
-
-More in [docs/clients.md](docs/clients.md): [Claude Desktop](docs/clients.md#claude-desktop-mcp), [Cursor and other MCP clients](docs/clients.md#cursor-and-other-mcp-clients), [n8n](docs/clients.md#n8n-and-other-http-clients), [voice notifications from Claude Code](docs/clients.md#voice-notifications-from-claude-code).
+Step-by-step setups are in [docs/clients.md](docs/clients.md): [Open WebUI](docs/clients.md#open-webui), [OpenAI SDK](docs/clients.md#openai-sdk-python), [n8n](docs/clients.md#n8n-and-other-http-clients), [Claude Code](docs/clients.md#claude-code-mcp), [Claude Desktop](docs/clients.md#claude-desktop-mcp), [Cursor and other MCP clients](docs/clients.md#cursor-and-other-mcp-clients).
 
 ## Voices
 

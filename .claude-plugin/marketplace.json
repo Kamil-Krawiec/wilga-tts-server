@@ -1,0 +1,15 @@
+{
+  "name": "wilga-tts-server",
+  "description": "Plugins for wilga-tts-server, a self-hosted Polish and English TTS server.",
+  "owner": {
+    "name": "Kod Zero",
+    "url": "https://github.com/Kamil-Krawiec"
+  },
+  "plugins": [
+    {
+      "name": "wilga",
+      "source": "./plugin",
+      "description": "Claude Code says a short summary aloud when it finishes, and tells you when it needs your permission, with a Polish or English voice from your wilga-tts-server."
+    }
+  ]
+}

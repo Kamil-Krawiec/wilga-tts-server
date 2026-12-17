@@ -12,8 +12,9 @@ All settings are environment variables. Invalid values stop the server at startu
 | `WILGA_THREADS` | number of CPUs the process may use | ONNX Runtime threads per synthesis |
 | `MAX_CONCURRENT_SYNTHESIS` | `1` | Sentences synthesized at the same time. Requests take turns sentence by sentence |
 | `MAX_QUEUE` | `8` | Requests in progress at once (API and MCP together). One more gets 503 with `Retry-After` from the speech API, or a tool error from MCP `speak` |
-| `MAX_INPUT_CHARS` | `4096` | Longest `input` (speech API) or `text` (MCP `speak`). Longer gets 400 from the speech API, or a tool error from MCP |
+| `MAX_INPUT_CHARS` | `4096` | Longest `input` (speech API) or `text` (MCP `speak`). Longer gets 400 from the speech API; MCP `speak` cuts it to this length and says so in its warnings |
 | `OUTPUT_DIR` | `output` (relative to the working directory); `/output` in the image | Where MCP `speak` saves files |
+| `OUTPUT_HOST_DIR` | none | Where `OUTPUT_DIR` is on the host, when it is a bind mount. MCP `speak` then answers with the host path of the file, which a local agent can open. The compose file sets it to `${PWD}/output` |
 | `OUTPUT_RETENTION_HOURS` | `0` | `0` keeps files forever. Otherwise each save deletes every regular file directly in `OUTPUT_DIR` named `wilga-*` with an audio extension (`.wav`, `.pcm`, `.mp3`, `.opus`) and older than this many hours, whoever wrote it. Subdirectories, symlinks and other names are left alone. Use a directory only for this server |
 | `MCP_AUDIO_MODE` | `file` | `file`, `inline` or `both` (see [MCP tools](api.md#mcp-tools)) |
 | `ALLOWED_ORIGINS` | none | Comma-separated origins (`scheme://host[:port]`) allowed to call `/mcp` from a browser. Requests without an `Origin` header are always allowed. This is not CORS (see [Cursor and other MCP clients](clients.md#cursor-and-other-mcp-clients)) |

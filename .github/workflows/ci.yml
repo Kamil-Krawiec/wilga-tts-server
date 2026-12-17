@@ -16,7 +16,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - run: uv python install 3.12
+      - run: uv python install 3.12 3.9 # 3.9: the oldest Python wilga-say supports
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: uv sync
       - run: uv run ruff check .
