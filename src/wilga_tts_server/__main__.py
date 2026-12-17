@@ -15,7 +15,8 @@ SD_LISTEN_FDS_START = 3  # systemd passes its first socket as file descriptor 3
 class ActivatedSocket(socket.socket):
     """A socket systemd already listens on.
 
-    asyncio calls listen() again, which fails on such a socket in a rootless container.
+    asyncio calls listen() again; that is not needed and fails in some rootless containers
+    (seen with the Piper TTS server's units, on which ours are based).
     """
 
     def listen(self, backlog: int = 0) -> None:
