@@ -614,3 +614,23 @@ def test_dialogue_mp3_tells_players_its_real_length(tmp_path):
     probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]
     seconds = float(subprocess.run([*probe, tmp_path / "a.mp3"], capture_output=True).stdout)
     assert seconds == pytest.approx(result.seconds, abs=0.1)  # 6 s of audio
+
+
+def test_dialogue_pauses_alone_over_the_audio_ceiling_are_rejected_up_front(monkeypatch):
+    monkeypatch.setattr(synthesis, "MAX_DIALOGUE_SECONDS", 1.0)
+    engine, models = make_engine()
+    lines = [("dorota", "Raz."), ("marta", "Dwa."), ("dorota", "Trzy.")]
+    with pytest.raises(InvalidInput, match="pauses"):
+        dialogue(engine, lines, pause_ms=600)  # 1.2 s of pauses
+    assert len(models["pl"].calls) == 1  # only the warm-up
+
+
+def test_dialogue_audio_ceiling_is_checked_before_each_sentence(monkeypatch):
+    monkeypatch.setattr(synthesis, "MAX_DIALOGUE_SECONDS", 0.4)
+    engine, models = make_engine(max_queue=1)
+    lines = [("dorota", "Raz. Dwa."), ("marta", "Trzy. Cztery.")]
+    assert dialogue(engine, lines, pause_ms=0).seconds == pytest.approx(0.4)  # inclusive
+    with pytest.raises(InvalidInput, match="longer than"):
+        dialogue(engine, [*lines, ("dorota", "Pięć. Sześć.")], pause_ms=0)
+    assert "Sześć." not in [call[0] for call in models["pl"].calls]  # stopped at the ceiling
+    assert engine._in_progress == 0

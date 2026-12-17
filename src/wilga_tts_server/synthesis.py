@@ -44,6 +44,10 @@ PITCH_SHIFT = (-1.0, 1.0)
 PITCH_RANGE = (0.0, 2.0)
 SENTENCE_GAP = (0.0, 5.0)  # seconds; also bounds the silence we allocate
 PAUSE_MS = (0.0, 5000.0)  # silence after a dialogue line, bounded like SENTENCE_GAP
+# Audio of one dialogue, pauses included. The character limits do not bound it: speed 0.25 or
+# many short lines with long pauses make much more. One hour is 173 MB of PCM held in memory,
+# far below the 4 GiB a WAV header can describe, and above 20,000 characters read at speed 0.5.
+MAX_DIALOGUE_SECONDS = 3600.0
 
 WARM_UP = {"pl": "Dzień dobry.", "en": "Good morning."}
 
@@ -317,8 +321,10 @@ class Engine:
     ) -> Dialogue:
         """Lines in several voices, one after another with a pause between, as one file.
 
-        Every line is checked before any is synthesized (`InvalidInput`, `UnknownVoice`; errors
-        name the line, never its text). The whole dialogue holds one queue slot (`QueueFull`),
+        Voices, lengths, pauses, speed and format are checked before anything is synthesized
+        (`InvalidInput`, `UnknownVoice`); a line with nothing a voice can read, or audio over
+        `MAX_DIALOGUE_SECONDS`, is found while rendering. Errors about one line name it, never
+        its text. The whole dialogue holds one queue slot (`QueueFull`),
         while each sentence still waits its turn at the semaphore, so other requests interleave.
         `on_line(done, total)` is awaited after each line. `mp3` and `opus` are encoded once,
         at the end.
@@ -353,12 +359,16 @@ class Engine:
             if not (sentences := wilga.sentences(line.text, model.language)):
                 raise InvalidInput(f"line {number} has nothing to pronounce")
             plan.append((model, line.voice, sentences, round(pause / 1000 * self.sample_rate)))
+        ceiling = round(MAX_DIALOGUE_SECONDS * self.sample_rate)  # in samples
+        too_long = f"longer than {MAX_DIALOGUE_SECONDS / 60:g} minutes of audio"
+        if sum(pause for *_, pause in plan[:-1]) > ceiling:
+            raise InvalidInput(f"the pauses alone are {too_long}")
 
-        chunks, starts, cues = [], [], []
+        pcm, starts, cues = bytearray(), [], []
         position = gap = 0  # in samples
         with self._slot():
             for number, (model, voice, sentences, pause) in enumerate(plan, 1):
-                chunks.append(bytes(gap * SAMPLE_WIDTH))
+                pcm += bytes(gap * SAMPLE_WIDTH)
                 position += gap
                 starts.append(position / self.sample_rate)
                 spoken = False
@@ -370,20 +380,22 @@ class Engine:
                     if audio is None:
                         continue
                     end = position + len(audio)
+                    if end > ceiling:  # checked before the audio is kept, so memory stays bounded
+                        raise InvalidInput(f"the dialogue would be {too_long}")
                     cues.append(
                         Cue(position / self.sample_rate, end / self.sample_rate, voice, sentence)
                     )
-                    chunks.append(pcm16(audio))
+                    pcm += pcm16(audio)
                     position, spoken = end, True
                 if not spoken:
                     raise InvalidInput(f"line {number} has nothing to pronounce")
                 gap = pause  # silence after the last line would only pad the file
                 if on_line:
                     await on_line(number, len(plan))
-        audio = await self._file(b"".join(chunks), response_format)
+        audio = await self._file(pcm, response_format)
         return Dialogue(audio, position / self.sample_rate, starts, cues)
 
-    async def _file(self, pcm: bytes, response_format: str) -> bytes:
+    async def _file(self, pcm: bytes | bytearray, response_format: str) -> bytes:
         """Whole 16-bit PCM as a file in `response_format`."""
         if response_format == "wav":
             return wav_header(self.sample_rate, len(pcm)) + pcm
@@ -461,7 +473,7 @@ class Engine:
                 raise InvalidInput("input contains a word too long to speak") from None
 
 
-async def _once(data: bytes) -> AsyncIterator[bytes]:
+async def _once(data: bytes | bytearray) -> AsyncIterator[bytes]:
     yield data
 
 
