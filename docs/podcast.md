@@ -64,7 +64,7 @@ The `podcast` prompt asks the agent for all of this. Characters a voice cannot r
 | `format` | from `filename`, else `wav` | `wav`, `mp3` (64 kbit/s) or `opus` |
 | `filename` | a timestamp | Saved as `wilga-<filename>.<format>` and `wilga-<filename>.srt` ([Saved files](mcp.md#saved-files)) |
 
-The voice sets the language of its line, so Polish and English may alternate, for example in a language lesson. Before anything is read, the server checks the voices (an unknown voice, or one whose language is not in `LANGUAGES`), the length of each line and of the whole script, the pauses, the speed and the format. Two problems show only while reading: a line with nothing a voice can read (only emoji or another script, such as `中文`), and audio over one hour (pauses alone over an hour are caught before). Errors about one line name it (`line 3: unknown voice 'nobody'`); errors about the whole script do not. Whenever there is an error, nothing is saved, even if earlier lines were already read. In `MCP_AUDIO_MODE=inline` the audio and the subtitles come back in the answer instead of as files.
+The voice sets the language of its line, so Polish and English may alternate, for example in a language lesson. Before anything is read, the server checks the voices (an unknown voice, or one whose language is not in `LANGUAGES`), the length of each line and of the whole script, the pauses, the speed and the format. Text a voice cannot read at all fails at either stage: a line of only emoji is caught before anything is read, a line of only `中文` when its turn comes. A word too long to speak, and audio over one hour, fail while reading (pauses alone over an hour are caught before). Errors about one line name it (`line 3: unknown voice 'nobody'`); errors about the whole script do not. Whenever there is an error, nothing is saved, even if earlier lines were already read. In `MCP_AUDIO_MODE=inline` the audio and the subtitles come back in the answer instead of as files.
 
 ## Limits
 
@@ -73,7 +73,9 @@ The voice sets the language of its line, so Polish and English may alternate, fo
 | All lines together | 20,000 characters, about 20 to 23 minutes of audio | `MAX_DIALOGUE_CHARS` |
 | One line | 4,096 characters | `MAX_INPUT_CHARS` |
 | Pause after a line | 0 to 5,000 ms | |
-| Audio, pauses included | 1 hour, which also bounds memory (about 170 MB) | |
+| Audio, pauses included | 1 hour (173 MB as raw 16-bit PCM) | |
+
+The whole dialogue is held in memory until it is saved, on top of the server itself (with both languages, [226 MiB after loading the models and 324 MiB at peak](benchmarks.md#measured-by-us) in our benchmark). For an hour of audio saved as a file, we measured a peak of 181 MB of Python allocations for `wav` and 245 MB for `mp3`, which holds the raw PCM and the encoded file at once (stub voice, `tracemalloc`). With `MCP_AUDIO_MODE=inline` the file also travels in base64 inside the JSON answer, which takes several more copies of it, so keep long podcasts in `file` mode.
 
 A dialogue counts as one request in the queue (`MAX_QUEUE`), and each of its sentences waits its turn like any other, so a long podcast does not block Open WebUI or a short `speak`: they take turns sentence by sentence.
 
