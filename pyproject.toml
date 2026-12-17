@@ -29,7 +29,10 @@ packages = ["src/wilga_tts_server"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["integration: uses the real Wilga models (downloads them on first run)"]
+markers = [
+    "integration: uses the real Wilga models (downloads them on first run)",
+    "image: smoke test of the Docker image named by WILGA_IMAGE",
+]
 
 [tool.ruff]
 line-length = 100

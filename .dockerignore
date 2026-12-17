@@ -1,0 +1,9 @@
+# Send only what the image needs; everything else (.git, .venv, .local, tests, ...) stays out.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!NOTICE.md
+!src/
+**/__pycache__

@@ -1,0 +1,105 @@
+name: Release
+
+# Publishes the image only for a plain version tag (vX.Y.Z) or a GitHub Release with such a tag.
+# Pre-release and build-metadata tags (v1.2.3-rc.1, v1.2.3+test) would overwrite X.Y.Z, X.Y or
+# latest, so they never match.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  packages: write # GHCR
+
+# A release and its tag run one after the other, not side by side.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOCKERHUB_IMAGE: kamilkrawiec/wilga-tts-server
+  GHCR_IMAGE: ghcr.io/kamil-krawiec/wilga-tts-server
+  CACHE: kamilkrawiec/wilga-tts-server:buildcache
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      # A Release can carry any tag; refuse anything but vX.Y.Z before touching credentials.
+      - name: Check the tag is vX.Y.Z
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Not a plain version tag (vX.Y.Z): $TAG"
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Build each platform into the local image store, smoke-test both, then push both.
+      - name: Build amd64 for the smoke test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: wilga-tts-server:smoke-amd64
+          cache-from: type=registry,ref=${{ env.CACHE }}
+      - name: Build arm64 for the smoke test (QEMU)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: wilga-tts-server:smoke-arm64
+          cache-from: type=registry,ref=${{ env.CACHE }}
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync
+      - name: Smoke test amd64
+        run: uv run pytest -m image
+        env:
+          WILGA_IMAGE: wilga-tts-server:smoke-amd64
+      - name: Smoke test arm64 (QEMU)
+        run: uv run pytest -m image
+        env:
+          WILGA_IMAGE: wilga-tts-server:smoke-arm64
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: |
+            ${{ env.DOCKERHUB_IMAGE }}
+            ${{ env.GHCR_IMAGE }}
+          # X.Y.Z, X.Y and (by default, for these) latest
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          # The action would set MIT from the repo; the image also contains the CC BY-NC 4.0 model code.
+          labels: |
+            org.opencontainers.image.licenses=MIT AND CC-BY-NC-4.0
+      - name: Build and push linux/amd64 and linux/arm64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-to: type=registry,ref=${{ env.CACHE }},mode=max

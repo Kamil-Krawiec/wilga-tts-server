@@ -1,0 +1,26 @@
+# Start: API_KEY=<your key> docker compose up -d   (or put API_KEY=... in a .env file next to this one)
+# The port is published on 127.0.0.1 only. To reach it from other machines, put a TLS reverse proxy
+# in front rather than publishing it on all interfaces.
+services:
+  wilga-tts:
+    image: kamilkrawiec/wilga-tts-server:latest
+    environment:
+      API_KEY: ${API_KEY:?set API_KEY}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - data:/data # models, downloaded on the first start
+      - output:/output # files saved by the MCP tool `speak`
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10m # the first start downloads the models
+      start_interval: 5s
+
+volumes:
+  data:
+  output:
