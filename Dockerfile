@@ -22,6 +22,7 @@ RUN apt-get update \
 RUN useradd --uid 1000 --user-group --create-home wilga \
     && install -d -o wilga -g wilga /data /output
 COPY --from=build /app/.venv /app/.venv
+COPY LICENSE NOTICE.md /usr/share/doc/wilga-tts-server/
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     DATA_DIR=/data \
