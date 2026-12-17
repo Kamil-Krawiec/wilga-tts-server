@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""wilga-say: speak a coding agent's summary aloud through a wilga-tts-server.
+
+Claude Code hooks pass the event as JSON on stdin; Codex `notify` passes it as the last
+argument. Any other arguments are spoken as they are: `wilga-say "Dzień dobry."`.
+`wilga-say --mute` turns speech off for every session, and on again.
+
+The server only synthesizes; this script plays the audio on this machine. It never fails and
+never blocks the agent: it returns at once, speaks in the background, and stays silent when
+anything goes wrong (server down, no player, bad input). Python 3 standard library only.
+"""
+
+import contextlib
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zlib
+from pathlib import Path
+
+VOICES = ("dorota", "marta", "zosia", "nela", "tomasz", "kuba", "jerzy")  # the Polish voices
+EVENTS = ("stop", "notification")
+TIMEOUT = 15  # seconds the server may take to answer
+PLAY_TIMEOUT = 120  # seconds one clip may play; also bounds how long others wait in the queue
+MAX_FALLBACK = 200  # characters of the reply spoken when it has no 🔊 line
+PLAYERS = (
+    ("afplay",),  # macOS
+    ("paplay",),  # PulseAudio / PipeWire
+    ("aplay", "-q"),  # ALSA
+    ("ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"),
+)
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "wilga-say"
+SPEAKER = re.compile(r"^[\s>*_]*🔊\ufe0f?[\s:*_]*(.+)$", re.MULTILINE)
+
+
+def event(argv: list[str], stdin: str) -> tuple[str, str, str] | None:
+    """`(kind, text, project folder)` from the agent's input; kind is "stop" or "notification"."""
+    raw = argv[-1] if argv else stdin
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        text = " ".join(argv)
+        return ("stop", text, os.getcwd()) if text.strip() else None
+    cwd = payload.get("cwd") or os.getcwd()
+    if payload.get("type") == "agent-turn-complete":  # Codex notify
+        return "stop", summary(payload.get("last-assistant-message") or ""), cwd
+    name = payload.get("hook_event_name")
+    if name == "Stop":
+        return "stop", summary(payload.get("last_assistant_message") or ""), cwd
+    if name == "Notification" and payload.get("notification_type") == "permission_prompt":
+        return "notification", f"Potrzebuję Twojej zgody w projekcie {project(cwd)}.", cwd
+    return None
+
+
+def summary(message: str) -> str:
+    """The reply's last `🔊 …` line; else the first sentence of its first line, ~200 characters."""
+    lines = SPEAKER.findall(message)
+    if lines:
+        return plain(lines[-1])
+    lines = re.sub(r"```.*?(```|$)", "", message, flags=re.DOTALL).splitlines()
+    text = next((plain(line) for line in lines if plain(line)), "")
+    sentence = re.match(r".+?[.!?…](?=\s|$)", text)
+    text = sentence.group() if sentence else text
+    if len(text) > MAX_FALLBACK:
+        text = text[:MAX_FALLBACK].rsplit(" ", 1)[0] + "…"
+    return text
+
+
+def plain(text: str) -> str:
+    """Text without Markdown marks and links, on one line."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    return " ".join(re.sub(r"[*`#>|]+", "", text).split())
+
+
+def project(cwd: str) -> str:
+    return Path(cwd).name or "bez nazwy"
+
+
+def voice(cwd: str) -> str:
+    """WILGA_VOICE, or a voice that stays the same for a project folder name."""
+    return os.environ.get("WILGA_VOICE") or VOICES[zlib.crc32(project(cwd).encode()) % len(VOICES)]
+
+
+def wanted(kind: str) -> bool:
+    if os.environ.get("WILGA_MUTE") == "1" or (STATE / "muted").exists():
+        return False
+    events = os.environ.get("WILGA_EVENTS", ",".join(EVENTS))
+    return kind in {name.strip().lower() for name in events.split(",")}
+
+
+def toggle_mute() -> str:
+    STATE.mkdir(parents=True, exist_ok=True)
+    flag = STATE / "muted"
+    if flag.exists():
+        flag.unlink()
+        return "Wilga voice is on."
+    flag.touch()
+    return "Wilga voice is muted. Run the same command again to turn it back on."
+
+
+def fetch(text: str, voice_name: str) -> bytes:
+    """WAV audio of `text` from the server."""
+    url = os.environ.get("WILGA_URL", "http://127.0.0.1:8000").rstrip("/")
+    body = {"model": "wilga", "voice": voice_name, "input": text, "response_format": "wav"}
+    if speed := os.environ.get("WILGA_SPEED"):
+        body["speed"] = float(speed)
+    request = urllib.request.Request(
+        f"{url}/v1/audio/speech",
+        data=json.dumps(body).encode(),
+        headers={
+            "Authorization": f"Bearer {os.environ.get('WILGA_API_KEY', '')}",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        return response.read()
+
+
+def player() -> list[str] | None:
+    for command in PLAYERS:
+        if path := shutil.which(command[0]):
+            return [path, *command[1:]]
+    return None
+
+
+def play(audio: bytes) -> None:
+    """Play WAV audio, one clip at a time across every session on this machine."""
+    command = player()
+    if not command:
+        return
+    STATE.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(suffix=".wav", dir=STATE) as file:
+        file.write(audio)
+        file.flush()
+        with open(STATE / "lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another session speaks
+            subprocess.run(
+                [*command, file.name],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=PLAY_TIMEOUT,
+            )
+
+
+def detach() -> bool:
+    """Fork; True in the parent, which returns to the agent at once."""
+    if os.fork():
+        return True
+    os.setsid()  # outlive the agent's process group
+    devnull = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):  # the agent waits for these pipes to close
+        os.dup2(devnull, fd)
+    return False
+
+
+def main(argv: list[str]) -> None:
+    if argv == ["--mute"]:
+        print(toggle_mute())
+        return
+    stdin = "" if argv or sys.stdin.isatty() else sys.stdin.read()
+    found = event(argv, stdin)
+    if not found or not found[1] or not wanted(found[0]):
+        return
+    _, text, cwd = found
+    if detach():
+        return
+    try:
+        play(fetch(text, voice(cwd)))
+    finally:
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    with contextlib.suppress(Exception):
+        main(sys.argv[1:])
