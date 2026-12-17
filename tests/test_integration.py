@@ -19,11 +19,25 @@ from wilga_tts_server.synthesis import Engine
 pytestmark = pytest.mark.integration
 
 RATE = 24000
+# Our settings other than DATA_DIR (the model cache) come from the test, never the caller's shell.
+SETTINGS = (
+    "LANGUAGES",
+    "DEFAULT_VOICE",
+    "WILGA_THREADS",
+    "MAX_CONCURRENT_SYNTHESIS",
+    "MAX_QUEUE",
+    "MAX_INPUT_CHARS",
+)
+
+
+def isolated_env(**overrides):
+    env = {name: value for name, value in os.environ.items() if name not in SETTINGS}
+    return {**env, "WILGA_THREADS": "2", **overrides}
 
 
 @pytest.fixture(scope="module")
 def engine():
-    engine = Engine(Settings.from_env({**os.environ, "LANGUAGES": "pl,en", "WILGA_THREADS": "2"}))
+    engine = Engine(Settings.from_env(isolated_env(LANGUAGES="pl,en")))
     engine.load()
     yield engine
     engine.close()
@@ -84,7 +98,7 @@ async def first_chunk():
 
 print(len(asyncio.run(first_chunk())))
 """
-    env = {**os.environ, "HF_HUB_OFFLINE": "1", "LANGUAGES": "en", "WILGA_THREADS": "2"}
+    env = isolated_env(HF_HUB_OFFLINE="1", LANGUAGES="en")
     result = subprocess.run(
         [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120
     )

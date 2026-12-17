@@ -12,7 +12,7 @@ import pytest
 import wilga
 
 from wilga_tts_server import synthesis
-from wilga_tts_server.config import Settings
+from wilga_tts_server.config import ConfigError, Settings
 from wilga_tts_server.synthesis import Engine, InvalidInput, QueueFull, UnknownVoice
 
 RATE = 24000
@@ -112,8 +112,35 @@ def test_default_voice_follows_first_language():
 
 
 def test_default_voice_must_be_loaded():
-    with pytest.raises(ValueError, match="DEFAULT_VOICE"):
+    with pytest.raises(ConfigError, match="DEFAULT_VOICE"):
         make_engine(languages=("pl",), default_voice="emma")
+
+
+def test_load_wilga_passes_data_dir_and_threads(monkeypatch, tmp_path):
+    import huggingface_hub
+
+    downloads, opened = [], []
+
+    def download(repo_id, filename, cache_dir=None):
+        downloads.append((repo_id, filename, cache_dir))
+        return f"{cache_dir}/snapshot/{filename}"
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    monkeypatch.setattr(wilga, "Wilga", lambda *args, **kwargs: opened.append((args, kwargs)))
+    synthesis.load_wilga("en", Settings(data_dir=tmp_path, wilga_threads=3))
+    assert downloads == [
+        (wilga.REPO_ID, "en/model.onnx", str(tmp_path)),
+        (wilga.REPO_ID, "en/config.json", str(tmp_path)),
+    ]
+    assert opened == [(("en",), {"model_dir": f"{tmp_path}/snapshot/en", "threads": 3})]
+
+
+def test_close_makes_engine_not_ready():
+    engine, _ = make_engine()
+    engine.close()
+    assert not engine.ready
+    with pytest.raises(RuntimeError, match="not loaded"):
+        engine.synthesize("Hello.")
 
 
 def test_not_ready_before_load():
@@ -195,6 +222,8 @@ def test_unknown_voice():
         ("Hello.", {"speed": 4.5}),
         ("Hello.", {"speed": float("nan")}),
         ("Hello.", {"speed": "fast"}),
+        ("Hello.", {"speed": True}),
+        ("Hello.", {"sentence_gap": True}),
         ("Hello.", {"pitch_shift": 1.5}),
         ("Hello.", {"pitch_range": -0.1}),
         ("Hello.", {"sentence_gap": 6}),
@@ -282,3 +311,14 @@ def test_cancelled_request_does_not_exceed_bound():
 
     run(scenario())
     assert models["pl"].max_running == 1
+
+
+def test_engine_survives_several_event_loops():
+    """One loaded engine, used by several asyncio.run() calls with contention (tests, bench)."""
+    engine, _ = make_engine(delay=0.01)
+
+    async def two_at_once():
+        await asyncio.gather(*(collect(engine.synthesize("Raz. Dwa.")) for _ in range(2)))
+
+    run(two_at_once())
+    run(two_at_once())

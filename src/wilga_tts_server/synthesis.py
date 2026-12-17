@@ -17,7 +17,7 @@ from typing import Protocol
 import numpy as np
 import wilga
 
-from wilga_tts_server.config import Settings
+from wilga_tts_server.config import ConfigError, Settings
 
 FORMATS = ("wav", "pcm")
 SAMPLE_WIDTH = 2  # bytes per sample: 16-bit signed little-endian mono
@@ -110,6 +110,8 @@ def wav_header(sample_rate: int, data_size: int | None = None) -> bytes:
 
 def _check_range(name: str, value: float, bounds: tuple[float, float]) -> float:
     low, high = bounds
+    if isinstance(value, bool):  # a bool is an int, so float(True) would pass as 1.0
+        raise InvalidInput(f"{name} must be a number")
     try:
         value = float(value)
     except (TypeError, ValueError):
@@ -131,7 +133,10 @@ class Engine:
         self._voices: dict[str, str] = {}  # voice -> language
         self.default_voice = ""
         self.sample_rate = 0
-        self._semaphore = asyncio.Semaphore(settings.max_concurrent_synthesis)
+        # Created per event loop (see `_turn`): an asyncio.Semaphore binds to the first loop
+        # that waits on it, and one loaded engine may outlive a loop (tests, benchmarks).
+        self._semaphore: asyncio.Semaphore | None = None
+        self._semaphore_loop: asyncio.AbstractEventLoop | None = None
         # Inference runs only on these threads. Sized like the semaphore, so a request cancelled
         # mid-sentence (which releases the semaphore while its sentence still runs) cannot push
         # the number of concurrent inferences over the limit. Thread safety of a shared Wilga
@@ -163,7 +168,7 @@ class Engine:
             raise RuntimeError(f"models disagree on the sample rate: {sorted(rates)}")
         default = self.settings.default_voice or models[self.settings.languages[0]].default_voice
         if default not in voices:
-            raise ValueError(
+            raise ConfigError(
                 f"DEFAULT_VOICE {default!r} is not a voice of LANGUAGES; "
                 f"choose from {', '.join(voices)}"
             )
@@ -171,6 +176,7 @@ class Engine:
         self._models = models  # last: `ready` turns true only when everything is set
 
     def close(self) -> None:
+        self._models = {}  # not ready any more; streams in progress keep their own model
         self._executor.shutdown(wait=False, cancel_futures=True)
 
     def synthesize(
@@ -236,12 +242,19 @@ class Engine:
         finally:
             self._in_progress -= 1
 
+    def _turn(self, loop: asyncio.AbstractEventLoop) -> asyncio.Semaphore:
+        """The semaphore of the running event loop."""
+        if self._semaphore_loop is not loop:
+            self._semaphore = asyncio.Semaphore(self.settings.max_concurrent_synthesis)
+            self._semaphore_loop = loop
+        return self._semaphore
+
     async def _speak(
         self, model: Model, sentence: str, voice: str, options: dict
     ) -> np.ndarray | None:
         """One sentence under the semaphore; None if it has nothing Wilga can pronounce."""
         loop = asyncio.get_running_loop()
-        async with self._semaphore:
+        async with self._turn(loop):
             try:
                 return await loop.run_in_executor(
                     self._executor, lambda: model.speak(sentence, voice=voice, **options)
