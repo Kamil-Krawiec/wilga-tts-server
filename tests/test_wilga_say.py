@@ -76,6 +76,13 @@ def test_claude_permission_prompt_names_the_project():
     )
 
 
+@pytest.mark.parametrize("voice", ["emma", "james", "henry"])
+def test_permission_prompt_is_in_english_for_an_english_voice(monkeypatch, voice):
+    monkeypatch.setenv("WILGA_VOICE", voice)
+    stdin = claude({"hook_event_name": "Notification", "notification_type": "permission_prompt"})
+    assert say.event([], stdin)[1] == "I need your permission in the shop-api project."
+
+
 @pytest.mark.parametrize(
     "stdin",
     [

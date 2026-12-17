@@ -27,6 +27,7 @@ import zlib
 from pathlib import Path
 
 VOICES = ("dorota", "marta", "zosia", "nela", "tomasz", "kuba", "jerzy")  # the Polish voices
+ENGLISH = ("emma", "james", "henry")  # the English voices, only through WILGA_VOICE
 EVENTS = ("stop", "notification")
 TIMEOUT = 15  # seconds the server may take to answer
 PLAY_TIMEOUT = 120  # seconds one clip may play; also bounds how long others wait in the queue
@@ -58,7 +59,7 @@ def event(argv: list[str], stdin: str) -> tuple[str, str, str] | None:
     if name == "Stop":
         return "stop", summary(payload.get("last_assistant_message") or ""), cwd
     if name == "Notification" and payload.get("notification_type") == "permission_prompt":
-        return "notification", f"Potrzebuję Twojej zgody w projekcie {project(cwd)}.", cwd
+        return "notification", permission(cwd), cwd
     return None
 
 
@@ -80,6 +81,13 @@ def plain(text: str) -> str:
     """Text without Markdown marks and links, on one line."""
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
     return " ".join(re.sub(r"[*`#>|]+", "", text).split())
+
+
+def permission(cwd: str) -> str:
+    """The permission request, in the language of the voice that speaks it."""
+    if voice(cwd) in ENGLISH:
+        return f"I need your permission in the {Path(cwd).name or 'unnamed'} project."
+    return f"Potrzebuję Twojej zgody w projekcie {project(cwd)}."
 
 
 def project(cwd: str) -> str:
