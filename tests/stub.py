@@ -13,6 +13,18 @@ RATE = 24000
 VOICES = {"pl": ("dorota", "marta"), "en": ("emma",)}
 
 
+class StubFrontend:
+    """Reads words with an ASCII letter or digit; writes `+` out, like Wilga's normalizer."""
+
+    def normalize(self, text):
+        return text.replace("+", "plus")
+
+    def phonemize(self, text):
+        if not any(char.isascii() and char.isalnum() for char in text):
+            raise wilga.NothingToPronounce("nothing")
+        return text
+
+
 class StubModel:
     """Returns 0.1 s of a constant tone per sentence and records what it was asked."""
 
@@ -21,6 +33,7 @@ class StubModel:
         self.voices = VOICES[language]
         self.default_voice = self.voices[0]
         self.sample_rate = RATE
+        self.frontend = StubFrontend()
         self.delay = delay
         self.calls = []
         self.running = 0

@@ -37,6 +37,7 @@ SETTINGS = (
     "API_KEY",
     "PORT",
     "OUTPUT_DIR",
+    "OUTPUT_HOST_DIR",
     "OUTPUT_RETENTION_HOURS",
     "MCP_AUDIO_MODE",
     "ALLOWED_ORIGINS",
@@ -95,6 +96,18 @@ def test_speed_shortens_speech(engine):
     normal = len(synthesize(engine, "Dzień dobry.", "marta", response_format="pcm")[0])
     fast = len(synthesize(engine, "Dzień dobry.", "marta", response_format="pcm", speed=2)[0])
     assert fast < normal * 0.75
+
+
+@pytest.mark.parametrize(
+    ("voice", "text", "skipped"),
+    [
+        ("dorota", "Gotowe 🙂, 2 + 2 = 4, 50% i 10 €. 中文 → koniec.", ["→", "中", "文", "🙂"]),
+        ("emma", "Done 🎉, 2 + 2 = 4.", ["=", "🎉"]),  # English does not read `=`
+        ("dorota", "Zażółć gęślą jaźń.", []),
+    ],
+)
+def test_skipped_names_only_characters_left_out(engine, voice, text, skipped):
+    assert engine.skipped(text, voice) == skipped
 
 
 def test_works_offline_from_cache(engine):

@@ -43,6 +43,8 @@ class Settings:
     port: int = 8000
     # Where MCP `speak` saves files. Relative paths are relative to the working directory.
     output_dir: Path = Path("output")
+    # Where OUTPUT_DIR is on the host (Docker bind mount), for the paths MCP `speak` returns.
+    output_host_dir: str = ""
     # 0 keeps saved files forever; otherwise each save deletes our files older than this.
     output_retention_hours: float = 0
     mcp_audio_mode: str = "file"
@@ -84,6 +86,8 @@ class Settings:
             values["data_dir"] = Path(data_dir)
         if output_dir := env.get("OUTPUT_DIR", "").strip():
             values["output_dir"] = Path(output_dir)
+        if host_dir := env.get("OUTPUT_HOST_DIR", "").strip():
+            values["output_host_dir"] = host_dir
         if mode := env.get("MCP_AUDIO_MODE", "").strip():
             values["mcp_audio_mode"] = mode.lower()
         if origins := env.get("ALLOWED_ORIGINS", "").strip():

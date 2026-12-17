@@ -10,6 +10,7 @@ import logging
 import os
 import time
 import wave
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -21,7 +22,7 @@ from stub import RATE, make_engine
 
 from wilga_tts_server import mcp_server
 from wilga_tts_server.api import create_app
-from wilga_tts_server.mcp_server import CheckOrigin, file_stem, remove_old_files, save
+from wilga_tts_server.mcp_server import CheckOrigin, file_stem, remove_old_files, save, truncate
 
 KEY = "test-key_0123456789"
 AUTH = {"Authorization": f"Bearer {KEY}"}
@@ -71,6 +72,11 @@ def speak(output_dir, arguments, **settings):
     return call(make_app(output_dir, **settings)[0], "speak", {"text": "Raz. Dwa.", **arguments})
 
 
+def basename(info):
+    """The file name in the `path` of a `speak` result."""
+    return os.path.basename(json.loads(info)["path"])
+
+
 def server_logs(caplog):
     """Captured log text without the test client's own records (it logs what it sends)."""
     return "\n".join(
@@ -106,17 +112,39 @@ def test_lists_both_tools_with_server_name(output):
     assert info.name == "wilga-tts"
 
 
-def test_list_voices_has_languages_and_default(output):
+def test_list_voices_has_languages_descriptions_samples_and_default(output):
     result = call(make_app(output, default_voice="marta")[0], "list_voices")
     assert not result.is_error
+    samples = "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/samples"
     assert result.structured_content == {
         "default_voice": "marta",
         "voices": [
-            {"id": "dorota", "language": "pl"},
-            {"id": "marta", "language": "pl"},
-            {"id": "emma", "language": "en"},
+            {
+                "id": "dorota",
+                "language": "pl",
+                "description": "mature woman",
+                "sample": f"{samples}/pl-dorota.mp3",
+            },
+            {
+                "id": "marta",
+                "language": "pl",
+                "description": "woman, warm",
+                "sample": f"{samples}/pl-marta.mp3",
+            },
+            {
+                "id": "emma",
+                "language": "en",
+                "description": "woman",
+                "sample": f"{samples}/en-emma.mp3",
+            },
         ],
     }
+
+
+def test_every_voice_in_the_readme_has_a_description_and_a_sample():
+    samples = Path(__file__).parent.parent / "docs" / "samples"
+    for voice in mcp_server.DESCRIPTIONS:
+        assert len(list(samples.glob(f"*-{voice}.mp3"))) == 1
 
 
 # Audio modes
@@ -129,19 +157,33 @@ def test_file_mode_saves_a_complete_wav_and_describes_it(output):
     assert [block.type for block in result.content] == ["text"]
     info = json.loads(result.content[0].text)
     assert info == {
-        "path": "wilga-intro.wav",
+        "path": str(output / "wilga-intro.wav"),
         "duration_seconds": 0.2,
         "voice": "dorota",
         "format": "wav",
+        "warnings": [],
     }
     assert os.listdir(output) == ["wilga-intro.wav"]
     assert wav_frames((output / "wilga-intro.wav").read_bytes()) == 2 * RATE // 10
     assert models["pl"].calls[-1][2]["speed"] == 2.0
 
 
+def test_path_is_on_the_host_when_output_host_dir_is_set(output):
+    result = speak(output, {"filename": "intro"}, output_host_dir="/home/me/wilga/output/")
+    assert json.loads(result.content[0].text)["path"] == "/home/me/wilga/output/wilga-intro.wav"
+    assert os.listdir(output) == ["wilga-intro.wav"]
+
+
+def test_relative_output_dir_gives_an_absolute_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = speak(Path("out"), {"filename": "intro"})
+    assert json.loads(result.content[0].text)["path"] == str(tmp_path / "out" / "wilga-intro.wav")
+
+
 def test_file_mode_without_filename_gets_a_unique_name(output):
-    first = json.loads(speak(output, {}).content[0].text)["path"]
+    first = basename(speak(output, {}).content[0].text)
     second = json.loads(speak(output, {"voice": "emma", "text": "One."}).content[0].text)
+    second["path"] = os.path.basename(second["path"])
     assert first != second["path"]
     assert first.startswith("wilga-") and first.endswith(".wav")
     assert second["voice"] == "emma"
@@ -177,8 +219,7 @@ def test_both_mode_saves_and_returns_the_same_audio(output):
 )
 def test_format_decides_the_extension(output, arguments, name, magic):
     result = speak(output, arguments)
-    info = json.loads(result.content[0].text)
-    assert info["path"] == name
+    assert basename(result.content[0].text) == name
     assert (output / name).read_bytes().startswith(magic)
 
 
@@ -190,7 +231,6 @@ def test_format_decides_the_extension(output, arguments, name, magic):
     [
         ({"voice": "nobody"}, "unknown voice"),
         ({"format": "aac"}, "response_format must be one of"),
-        ({"text": "x" * 4097}, "longer than 4096"),
         ({"text": ""}, "nothing to pronounce"),
         ({"speed": 0}, "speed must be between"),
         ({"text": f"Longword {SECRET}"}, "word too long"),
@@ -204,6 +244,42 @@ def test_invalid_arguments_are_tool_errors_and_write_nothing(output, caplog, arg
     assert "Tajny" not in result.content[0].text
     assert "Tajny" not in server_logs(caplog)
     assert not output.exists()
+
+
+def test_long_text_is_cut_between_words_with_a_warning(output):
+    result = speak(output, {"text": "Raz dwa. " * 500}, max_input_chars=100)
+    assert not result.is_error
+    info = json.loads(result.content[0].text)
+    assert info["warnings"] == [
+        "text has 4500 characters, more than 100: only the first 98 were spoken"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "limit", "cut"),
+    [
+        ("Raz dwa trzy", 12, "Raz dwa trzy"),
+        ("Raz dwa trzy", 7, "Raz dwa"),
+        ("Raz dwa trzy", 8, "Raz dwa"),
+        ("Raz dwa trzy", 6, "Raz"),
+        ("Razdwatrzy", 4, "Razd"),
+    ],
+)
+def test_truncate(text, limit, cut):
+    assert truncate(text, limit) == cut
+
+
+def test_left_out_characters_are_warned_about(output):
+    result = speak(output, {"text": "Gotowe 🙂 → 2 + 2 i 中文. Dwa."})
+    info = json.loads(result.content[0].text)
+    assert info["warnings"] == ["left out characters the voice cannot read: → 中 文 🙂"]
+
+
+def test_inline_mode_returns_warnings_as_text(output):
+    result = speak(output, {"text": "Gotowe 🙂."}, mcp_audio_mode="inline")
+    text, audio = result.content
+    assert json.loads(text.text) == {"warnings": ["left out characters the voice cannot read: 🙂"]}
+    assert audio.type == "audio"
 
 
 def test_queue_full_is_a_tool_error(output):
@@ -320,7 +396,7 @@ def test_write_error_is_a_tool_error_and_leaves_no_file(output, monkeypatch):
 
 def test_traversal_in_filename_stays_in_output_dir(output):
     result = speak(output, {"filename": "../../escape.wav"})
-    assert json.loads(result.content[0].text)["path"] == "wilga-escape.wav"
+    assert basename(result.content[0].text) == "wilga-escape.wav"
     assert os.listdir(output) == ["wilga-escape.wav"]
     assert sorted(os.listdir(output.parent)) == ["output"]
 
@@ -428,7 +504,7 @@ def test_retention_scan_error_is_logged_not_raised(tmp_path, broken_listing, cap
 def test_retention_scan_error_does_not_fail_speak(output, broken_listing, caplog):
     result = speak(output, {"filename": "x"}, output_retention_hours=2, mcp_audio_mode="both")
     assert not result.is_error
-    assert json.loads(result.content[0].text)["path"] == "wilga-x.wav"
+    assert basename(result.content[0].text) == "wilga-x.wav"
     assert result.content[1].type == "audio"
     assert os.listdir(output) == ["wilga-x.wav"]
     assert "Could not list the output directory" in caplog.text

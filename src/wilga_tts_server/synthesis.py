@@ -12,6 +12,7 @@ import contextlib
 import math
 import os
 import struct
+import unicodedata
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
@@ -57,6 +58,7 @@ class Model(Protocol):
     """The part of `wilga.Wilga` this module uses; unit tests pass a stub."""
 
     language: str
+    frontend: wilga.Frontend  # normalize() writes numbers and symbols out; phonemize()
     voices: tuple[str, ...]
     default_voice: str
     sample_rate: int
@@ -256,6 +258,25 @@ class Engine:
             async with contextlib.aclosing(encoded):
                 return b"".join([chunk async for chunk in encoded]), seconds
         return pcm, seconds
+
+    def skipped(self, text: str, voice: str | None = None) -> list[str]:
+        """Characters of `text` that are left out of the audio: emoji, symbols, other scripts.
+
+        Checked word by word after the language's normalizer has written out what it can read
+        (`2 + 2`, `50%`, `€`), so only words that come out silent count. A character inside a
+        word that is read (`$5`) is not reported.
+        """
+        frontend = self._models[self._voices[voice or self.default_voice]].frontend
+        found = set()
+        for word in set(frontend.normalize(text).split()):
+            characters = [char for char in word if unicodedata.category(char)[0] in "LNS"]
+            if not characters:
+                continue  # punctuation only, never read as a word
+            try:
+                frontend.phonemize(word)
+            except wilga.NothingToPronounce:
+                found.update(characters)
+        return sorted(found)
 
     async def _stream(
         self, model: Model, voice: str, sentences: list[str], options: dict, header: bytes
