@@ -326,7 +326,7 @@ After the first start the models are in the data volume, and the server starts w
 
 ## Performance
 
-Measured results, with the full hardware of each machine, are in [docs/benchmarks.md](docs/benchmarks.md), kept apart from the numbers the model's creators claim. In short: on a 2-vCPU VPS, Wilga synthesizes many times faster than real time, and the first audio of a request arrives after its first sentence instead of after the whole text. Under concurrent load, requests share the CPU sentence by sentence, so a short request does not wait for a long one to finish.
+Measured results, with the full hardware of each machine, are in [docs/benchmarks.md](docs/benchmarks.md), kept apart from the numbers the model's creators claim. In short: on both measured machines (a 2-vCPU x86_64 VPS and an Apple M1 Pro laptop), Wilga synthesizes many times faster than real time, at a speed close to Piper's and with less peak RAM. The first audio of a request arrives after its first sentence instead of after the whole text. Under concurrent load, requests share the CPU sentence by sentence, so a short request does not wait for a long one to finish.
 
 ## Security
 
