@@ -21,3 +21,7 @@ Volume=wilga-tts-data:/data
 Volume=wilga-tts-output:/output
 DropCapability=all
 NoNewPrivileges=true
+
+[Service]
+# The first start pulls the image (about 300 MB) before the server runs; the default is 90 s.
+TimeoutStartSec=900
