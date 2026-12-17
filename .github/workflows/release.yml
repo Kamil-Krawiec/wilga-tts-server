@@ -1,0 +1,94 @@
+name: Release
+
+# Publishes the image only for a version tag (vX.Y.Z) or a published GitHub Release.
+on:
+  push:
+    tags: ["v*.*.*"]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  packages: write # GHCR
+
+# A release and its tag run one after the other, not side by side.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOCKERHUB_IMAGE: kamilkrawiec/wilga-tts-server
+  GHCR_IMAGE: ghcr.io/kamil-krawiec/wilga-tts-server
+  CACHE: kamilkrawiec/wilga-tts-server:buildcache
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Build each platform into the local image store, smoke-test both, then push both.
+      - name: Build amd64 for the smoke test
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: wilga-tts-server:smoke-amd64
+          cache-from: type=registry,ref=${{ env.CACHE }}
+      - name: Build arm64 for the smoke test (QEMU)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: wilga-tts-server:smoke-arm64
+          cache-from: type=registry,ref=${{ env.CACHE }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync
+      - name: Smoke test amd64
+        run: uv run pytest -m image
+        env:
+          WILGA_IMAGE: wilga-tts-server:smoke-amd64
+      - name: Smoke test arm64 (QEMU)
+        run: uv run pytest -m image
+        env:
+          WILGA_IMAGE: wilga-tts-server:smoke-arm64
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            ${{ env.DOCKERHUB_IMAGE }}
+            ${{ env.GHCR_IMAGE }}
+          # X.Y.Z, X.Y and (by default, for these) latest
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          # The action would set MIT from the repo; the image also contains the CC BY-NC 4.0 model code.
+          labels: |
+            org.opencontainers.image.licenses=MIT AND CC-BY-NC-4.0
+      - name: Build and push linux/amd64 and linux/arm64
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-to: type=registry,ref=${{ env.CACHE }},mode=max

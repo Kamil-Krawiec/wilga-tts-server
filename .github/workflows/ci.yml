@@ -31,3 +31,34 @@ jobs:
           restore-keys: hf-wilga-
       - name: Integration tests (real Wilga)
         run: uv run pytest -m integration
+
+  image:
+    # Build the image on each architecture and smoke-test it. Nothing is pushed.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: wilga-tts-server:smoke
+          cache-from: type=gha,scope=${{ matrix.runner }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.runner }}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync
+      - name: Smoke test of the image
+        run: uv run pytest -m image
+        env:
+          WILGA_IMAGE: wilga-tts-server:smoke
+      - name: Compose file is valid
+        run: docker compose config --quiet
+        env:
+          API_KEY: placeholder
