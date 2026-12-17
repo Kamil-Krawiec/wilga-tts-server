@@ -38,6 +38,8 @@ class Settings:
     max_concurrent_synthesis: int = 1
     max_queue: int = 8
     max_input_chars: int = 4096
+    # All lines of one MCP `speak_dialogue` together; each line is also held to max_input_chars.
+    max_dialogue_chars: int = 20000
     # Not validated here: the API fails closed (503) while the key is missing or malformed.
     api_key: str = field(default="", repr=False)
     port: int = 8000
@@ -62,7 +64,13 @@ class Settings:
             )
         if len(set(self.languages)) != len(self.languages):
             raise ConfigError("LANGUAGES must not repeat a language")
-        for name in ("wilga_threads", "max_concurrent_synthesis", "max_queue", "max_input_chars"):
+        for name in (
+            "wilga_threads",
+            "max_concurrent_synthesis",
+            "max_queue",
+            "max_input_chars",
+            "max_dialogue_chars",
+        ):
             if getattr(self, name) < 1:
                 raise ConfigError(f"{name.upper()} must be at least 1")
         if not 1 <= self.port <= 65535:
@@ -106,6 +114,7 @@ class Settings:
             "max_concurrent_synthesis",
             "max_queue",
             "max_input_chars",
+            "max_dialogue_chars",
             "port",
         )
         for name in numbers:

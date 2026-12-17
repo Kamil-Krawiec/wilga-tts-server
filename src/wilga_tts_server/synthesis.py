@@ -4,7 +4,8 @@
 splits text into sentences and synthesizes them one at a time, each under a semaphore, so
 concurrent requests take turns sentence by sentence. A bounded number of requests may be in
 progress at once; one more raises `QueueFull`. `mp3` and `opus` are encoded by an ffmpeg process
-fed through a pipe, so they stream too.
+fed through a pipe, so they stream too. `Engine.dialogue()` joins lines in several voices into
+one file, with a subtitle cue per sentence (`srt()`).
 """
 
 import asyncio
@@ -14,9 +15,9 @@ import math
 import os
 import struct
 import unicodedata
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 import anyio
 import numpy as np
@@ -32,6 +33,7 @@ FFMPEG_OUTPUT = {
     "opus": ("-c:a", "libopus", "-b:a", "32k", "-page_duration", "100000", "-f", "ogg"),
 }
 SAMPLE_WIDTH = 2  # bytes per sample: 16-bit signed little-endian mono
+DIALOGUE_FORMATS = ("wav", "mp3", "opus")  # a file to keep with its subtitles; no raw pcm
 
 # Inclusive bounds for the tuning parameters. Wilga does not check them. These are the ranges
 # tried with both models (finite audio for every tested point); wider ones are unconfirmed.
@@ -39,6 +41,7 @@ SPEED = (0.25, 4.0)
 PITCH_SHIFT = (-1.0, 1.0)
 PITCH_RANGE = (0.0, 2.0)
 SENTENCE_GAP = (0.0, 5.0)  # seconds; also bounds the silence we allocate
+PAUSE_MS = (0.0, 5000.0)  # silence after a dialogue line, bounded like SENTENCE_GAP
 
 WARM_UP = {"pl": "Dzień dobry.", "en": "Good morning."}
 
@@ -53,6 +56,43 @@ class UnknownVoice(LookupError):
 
 class QueueFull(RuntimeError):
     """Too many requests in progress (the API maps this to 503 with Retry-After)."""
+
+
+class Line(NamedTuple):
+    """One line of a dialogue; `pause_after_ms` None means the dialogue's default pause."""
+
+    voice: str
+    text: str
+    pause_after_ms: float | None = None
+
+
+class Cue(NamedTuple):
+    """A subtitle: one sentence and when it is heard, in seconds from the start."""
+
+    start: float
+    end: float
+    voice: str
+    text: str
+
+
+class Dialogue(NamedTuple):
+    audio: bytes  # the whole file in the requested format
+    seconds: float
+    line_starts: list[float]  # seconds, one per line
+    cues: list[Cue]
+
+
+def srt(cues: Sequence[Cue]) -> str:
+    """SubRip subtitles, one numbered cue per sentence, labelled with its voice."""
+
+    def time(seconds: float) -> str:
+        minutes, millis = divmod(round(seconds * 1000), 60000)
+        return f"{minutes // 60:02}:{minutes % 60:02}:{millis // 1000:02},{millis % 1000:03}"
+
+    return "\n".join(
+        f"{number}\n{time(cue.start)} --> {time(cue.end)}\n[{cue.voice}] {cue.text}\n"
+        for number, cue in enumerate(cues, 1)
+    )
 
 
 @functools.lru_cache(maxsize=4096)
@@ -262,13 +302,94 @@ class Engine:
         async with contextlib.aclosing(stream):
             pcm = b"".join([chunk async for chunk in stream])
         seconds = len(pcm) / SAMPLE_WIDTH / self.sample_rate
+        return await self._file(pcm, response_format), seconds
+
+    async def dialogue(
+        self,
+        lines: Sequence[Line],
+        *,
+        pause_ms: float = 500,
+        speed: float = 1.0,
+        response_format: str = "wav",
+        on_line: Callable[[int, int], Awaitable[None]] | None = None,
+    ) -> Dialogue:
+        """Lines in several voices, one after another with a pause between, as one file.
+
+        Every line is checked before any is synthesized (`InvalidInput`, `UnknownVoice`; errors
+        name the line, never its text). The whole dialogue holds one queue slot (`QueueFull`),
+        while each sentence still waits its turn at the semaphore, so other requests interleave.
+        `on_line(done, total)` is awaited after each line. `mp3` and `opus` are encoded once,
+        at the end.
+        """
+        if not self.ready:
+            raise RuntimeError("models are not loaded yet")
+        if response_format not in DIALOGUE_FORMATS:
+            raise InvalidInput(f"format must be one of {', '.join(DIALOGUE_FORMATS)}")
+        if not lines:
+            raise InvalidInput("a dialogue needs at least one line")
+        options = {"speed": _check_range("speed", speed, SPEED)}
+        default_pause = _check_range("pause_ms", pause_ms, PAUSE_MS)
+        limit = self.settings.max_dialogue_chars
+        if (total := sum(len(line.text) for line in lines)) > limit:
+            raise InvalidInput(f"the lines have {total} characters together, more than {limit}")
+        plan = []
+        for number, line in enumerate(lines, 1):
+            if line.voice not in self._voices:
+                raise UnknownVoice(
+                    f"line {number}: unknown voice {line.voice!r}; this server loads "
+                    f"LANGUAGES: {', '.join(self.settings.languages)}, "
+                    f"so choose from {', '.join(self._voices)}"
+                )
+            if len(line.text) > self.settings.max_input_chars:
+                raise InvalidInput(
+                    f"line {number} is longer than {self.settings.max_input_chars} characters"
+                )
+            pause = default_pause
+            if line.pause_after_ms is not None:
+                pause = _check_range(f"line {number} pause_after_ms", line.pause_after_ms, PAUSE_MS)
+            model = self._models[self._voices[line.voice]]
+            if not (sentences := wilga.sentences(line.text, model.language)):
+                raise InvalidInput(f"line {number} has nothing to pronounce")
+            plan.append((model, line.voice, sentences, round(pause / 1000 * self.sample_rate)))
+
+        chunks, starts, cues = [], [], []
+        position = gap = 0  # in samples
+        with self._slot():
+            for number, (model, voice, sentences, pause) in enumerate(plan, 1):
+                chunks.append(bytes(gap * SAMPLE_WIDTH))
+                position += gap
+                starts.append(position / self.sample_rate)
+                spoken = False
+                for sentence in sentences:
+                    try:
+                        audio = await self._speak(model, sentence, voice, options)
+                    except InvalidInput:
+                        raise InvalidInput(f"line {number} has a word too long to speak") from None
+                    if audio is None:
+                        continue
+                    end = position + len(audio)
+                    cues.append(
+                        Cue(position / self.sample_rate, end / self.sample_rate, voice, sentence)
+                    )
+                    chunks.append(pcm16(audio))
+                    position, spoken = end, True
+                if not spoken:
+                    raise InvalidInput(f"line {number} has nothing to pronounce")
+                gap = pause  # silence after the last line would only pad the file
+                if on_line:
+                    await on_line(number, len(plan))
+        audio = await self._file(b"".join(chunks), response_format)
+        return Dialogue(audio, position / self.sample_rate, starts, cues)
+
+    async def _file(self, pcm: bytes, response_format: str) -> bytes:
+        """Whole 16-bit PCM as a file in `response_format`."""
         if response_format == "wav":
-            return wav_header(self.sample_rate, len(pcm)) + pcm, seconds
+            return wav_header(self.sample_rate, len(pcm)) + pcm
         if response_format in FFMPEG_OUTPUT:
             encoded = _encode(_once(pcm), self.sample_rate, FFMPEG_OUTPUT[response_format])
             async with contextlib.aclosing(encoded):
-                return b"".join([chunk async for chunk in encoded]), seconds
-        return pcm, seconds
+                return b"".join([chunk async for chunk in encoded])
+        return pcm
 
     def skipped(self, text: str, voice: str | None = None) -> list[str]:
         """Characters of `text` that are left out of the audio: emoji, symbols, other scripts.
@@ -287,10 +408,7 @@ class Engine:
     async def _stream(
         self, model: Model, voice: str, sentences: list[str], options: dict, header: bytes
     ) -> AsyncIterator[bytes]:
-        if self._in_progress >= self.settings.max_queue:
-            raise QueueFull(f"{self._in_progress} requests in progress")
-        self._in_progress += 1
-        try:
+        with self._slot():
             gap = np.zeros(round(options["sentence_gap"] * self.sample_rate), dtype=np.float32)
             started = False
             for sentence in sentences:
@@ -304,6 +422,15 @@ class Engine:
                     started = True
             if not started:
                 raise InvalidInput("input has nothing to pronounce")
+
+    @contextlib.contextmanager
+    def _slot(self) -> Iterator[None]:
+        """A place in the bounded queue for one request, held until it is done."""
+        if self._in_progress >= self.settings.max_queue:
+            raise QueueFull(f"{self._in_progress} requests in progress")
+        self._in_progress += 1
+        try:
+            yield
         finally:
             self._in_progress -= 1
 
