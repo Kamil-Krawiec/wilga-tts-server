@@ -58,10 +58,15 @@ Clients that run in a web browser need more. Browsers send an `Origin` header, a
   - `both`: does both.
 
   Warnings say when the text was cut, and which characters the voice could not read and left out, such as emoji or other scripts (`left out characters the voice cannot read: 🙂 中`). Numbers and the symbols the language's normalizer writes out (`2 + 2`, `50%`, `€`) are read and not reported.
+- **`speak_dialogue(lines, pause_ms?, speed?, format?, filename?)`**: reads a script in several voices, such as a podcast, into one `wav`, `mp3` or `opus` file with `.srt` subtitles next to it. `lines` is `[{"voice", "text", "pause_after_ms"?}]`; the voice sets each line's language. It reports progress after each line and answers with both paths, the duration and the start time of each line. All lines together have at most `MAX_DIALOGUE_CHARS` characters, each at most `MAX_INPUT_CHARS`. Details, limits and render times: [podcast.md](podcast.md).
 - **`list_voices()`**: the voices with their language, a short description and a link to a sample, and the default voice.
+
+## Prompts
+
+- **`podcast(source, language?, minutes?)`**: tells the agent how to write a two-voice script about `source` (a file, a folder, a URL or a topic) for a narrator, in `pl` (default) or `en`, about `minutes` long (default 5, capped by `MAX_DIALOGUE_CHARS`), and to render it with `speak_dialogue`. In Claude Code it is the command `/mcp__wilga-tts__podcast` (see [podcast.md](podcast.md#make-one)).
 
 ## Saved files
 
-Saved files are named `wilga-<filename>.<format>`. The name is reduced to ASCII letters, digits, `-` and `_`, so it cannot leave `OUTPUT_DIR`, and an existing file is never overwritten (`-2`, `-3`, … is appended). Without `filename` the name is a timestamp. The compose file mounts `./output` next to it as `OUTPUT_DIR`, so the files appear there. The folder must be writable by the container's uid 1000 (see [Docker Compose](install.md#docker-compose)). With `docker run` and no mount, get a file with `docker cp wilga-tts:/output/wilga-intro.mp3 .`.
+Saved files are named `wilga-<filename>.<format>`, and the subtitles of `speak_dialogue` `wilga-<filename>.srt`. The name is reduced to ASCII letters, digits, `-` and `_`, so it cannot leave `OUTPUT_DIR`, and an existing file is never overwritten (`-2`, `-3`, … is appended, to the audio and its subtitles alike). Without `filename` the name is a timestamp. The compose file mounts `./output` next to it as `OUTPUT_DIR`, so the files appear there. The folder must be writable by the container's uid 1000 (see [Docker Compose](install.md#docker-compose)). With `docker run` and no mount, get a file with `docker cp wilga-tts:/output/wilga-intro.mp3 .`.
 
 Give the server a folder of its own: with `OUTPUT_RETENTION_HOURS` set, cleanup deletes any old file there that matches its naming pattern (such as your own `wilga-family.wav`), not only files the server wrote.

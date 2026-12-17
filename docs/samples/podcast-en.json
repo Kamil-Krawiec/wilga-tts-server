@@ -1,0 +1,30 @@
+{
+  "lines": [
+    {
+      "voice": "emma",
+      "text": "Hello, and welcome. I am Emma, and with me is James. We are the English voices of the Wilga server."
+    },
+    {
+      "voice": "james",
+      "text": "This server turns text into speech on an ordinary computer, with no graphics card and no internet connection."
+    },
+    {
+      "voice": "emma",
+      "text": "So how was this episode made?"
+    },
+    {
+      "voice": "james",
+      "text": "An agent wrote the script, and the server read it in two voices and saved one file with subtitles."
+    },
+    {
+      "voice": "emma",
+      "text": "We read like audiobook narrators: calmly, one after the other, without interrupting each other."
+    },
+    {
+      "voice": "james",
+      "text": "Thank you for listening, and goodbye."
+    }
+  ],
+  "format": "mp3",
+  "filename": "podcast-en"
+}

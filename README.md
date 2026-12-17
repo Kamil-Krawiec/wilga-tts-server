@@ -2,7 +2,7 @@
 
 > Offline Polish and English voices for your apps (OpenAI API) and AI agents (MCP).
 
-A small, self-hosted text-to-speech server with the Polish and English voices of [Wilga](https://huggingface.co/lion-ai/wilga). It speaks two protocols: the **OpenAI Speech API** (`POST /v1/audio/speech`) for Open WebUI, n8n and the OpenAI SDK, and **MCP** (`/mcp`) with the tools `speak` and `list_voices` for agents such as Claude Code, Codex and Cursor. It runs on a CPU (amd64 or arm64) and works offline once the models (about 50 MB) are downloaded.
+A small, self-hosted text-to-speech server with the Polish and English voices of [Wilga](https://huggingface.co/lion-ai/wilga). It speaks two protocols: the **OpenAI Speech API** (`POST /v1/audio/speech`) for Open WebUI, n8n and the OpenAI SDK, and **MCP** (`/mcp`) with the tools `speak`, `speak_dialogue` and `list_voices` for agents such as Claude Code, Codex and Cursor. It runs on a CPU (amd64 or arm64) and works offline once the models (about 50 MB) are downloaded.
 
 > **Non-commercial use only.** Wilga is CC BY-NC 4.0, so the Docker image, the model weights and the audio you make are for non-commercial use. Our code is MIT. See [Licenses](#licenses).
 
@@ -39,6 +39,10 @@ claude plugin install wilga@wilga-tts-server
 ```
 
 The key, [the summary instruction](docs/narrator.md#the-summary-line) for your `CLAUDE.md`, Codex and all settings: [docs/narrator.md](docs/narrator.md).
+
+## Podcasts
+
+Your agent writes a script from a PDF, a README or your code, and the server reads it with two or more voices into one file with subtitles. In Claude Code, after adding the [MCP tools](#mcp), run `/mcp__wilga-tts__podcast README.md pl 5`. Samples, limits and render times: [docs/podcast.md](docs/podcast.md).
 
 ## MCP
 

@@ -1,6 +1,6 @@
 # Voice samples
 
-One short clip per voice, made by this server with its default settings. The Polish clips also show how numbers and times are read out.
+One short clip per voice, made by this server with its default settings. The Polish clips also show how numbers and times are read out. Two short [podcasts](#podcasts) follow below.
 
 | Voice | Language | Sample |
 |---|---|---|
@@ -45,6 +45,21 @@ done
 ```
 
 The model does not give bit-identical audio on every run, so new files will differ slightly.
+
+## Podcasts
+
+Two short podcasts made with the MCP tool `speak_dialogue` (see [podcast.md](../podcast.md)), each with its subtitles:
+
+| Language | Voices | Audio | Subtitles | Script |
+|---|---|---|---|---|
+| Polish | `dorota`, `tomasz` | [podcast-pl.mp3](podcast-pl.mp3) | [podcast-pl.srt](podcast-pl.srt) | [podcast-pl.json](podcast-pl.json) |
+| English | `emma`, `james` | [podcast-en.mp3](podcast-en.mp3) | [podcast-en.srt](podcast-en.srt) | [podcast-en.json](podcast-en.json) |
+
+- Server: the Docker image built from commit [`6dc16bd`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/6dc16bd), started with [`compose.yaml`](../../compose.yaml) and no settings other than `API_KEY`.
+- Engine: `wilga` 0.3.0, model `lion-ai/wilga` at revision `21dc156`, onnxruntime 1.32.0; ffmpeg 7.1 from Debian, `mp3` at 64 kbit/s, mono, 24 kHz.
+- Request: each `.json` file holds the exact arguments of the `speak_dialogue` call; `pause_ms` and `speed` left at their defaults (500 ms, 1). The files are renamed from `wilga-podcast-*` and not edited otherwise.
+
+To make them again, pass a script file's arguments to `speak_dialogue` from any MCP client, for example by asking Claude Code: *"Call the wilga-tts tool speak_dialogue with exactly the arguments in docs/samples/podcast-pl.json."*
 
 ## License
 
