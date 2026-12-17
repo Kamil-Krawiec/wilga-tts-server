@@ -7,12 +7,22 @@ The source code of this repository is licensed under the MIT License (see [LICEN
 The Wilga text-to-speech model, its training data and the `wilga` Python package are licensed under [Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/).
 
 - The Docker image of this project and the model weights downloaded at first start are for **non-commercial use only**.
-- Audio generated with Wilga voices should be treated as non-commercial too.
-- Attribution: Wilga by Lion AI. Model: <https://huggingface.co/lion-ai/wilga>. Demo: <https://huggingface.co/spaces/lion-ai/wilga-demo>. Package: <https://pypi.org/project/wilga/>. Check these pages for the authoritative license text and credits.
+- Audio generated with Wilga voices, including the samples in [docs/samples/](docs/samples/README.md), is treated as non-commercial too.
+- Attribution: the [licence and attribution section of the Wilga model card](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L211-L217) (revision `21dc156`) names the datasets and resources Wilga is built from. Model: <https://huggingface.co/lion-ai/wilga>. Package: <https://pypi.org/project/wilga/>. Check these pages for the authoritative license text and credits.
 
 ## tiny-voca: Apache-2.0
 
-Wilga builds on tiny-voca, licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). Check the upstream project for its copyright notice and credits.
+The [Wilga model card](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L179-L186) states that Wilga's architecture builds on [tiny-voca](https://huggingface.co/n4ze3m/tiny-voca), licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), and that no weights come from it. Check the upstream project for its copyright notice and credits.
+
+## piper-tts-http-server: MIT
+
+Parts of this server are adapted from [piper-tts-http-server](https://github.com/Kamil-Krawiec/piper-tts-http-server), licensed under the [MIT License](https://github.com/Kamil-Krawiec/piper-tts-http-server/blob/9eccf27ebf454a56d25e1e7255b2e2f36c30c017/LICENSE). Sources, at commit `9eccf27`:
+
+- Bearer auth middleware ([`server.py` L50–L77](https://github.com/Kamil-Krawiec/piper-tts-http-server/blob/9eccf27ebf454a56d25e1e7255b2e2f36c30c017/server.py#L50-L77)) and its tests ([`tests/test_server_e2e.py` L255–L329](https://github.com/Kamil-Krawiec/piper-tts-http-server/blob/9eccf27ebf454a56d25e1e7255b2e2f36c30c017/tests/test_server_e2e.py#L255-L329)): adapted in `src/wilga_tts_server/api.py` and `tests/test_api.py`.
+- OpenAI request model with `model` as the voice fallback and the `format` alias ([`server.py` L87–L163](https://github.com/Kamil-Krawiec/piper-tts-http-server/blob/9eccf27ebf454a56d25e1e7255b2e2f36c30c017/server.py#L87-L163)): adapted in `src/wilga_tts_server/api.py`.
+- ffmpeg conversion ([`server.py` L279–L331](https://github.com/Kamil-Krawiec/piper-tts-http-server/blob/9eccf27ebf454a56d25e1e7255b2e2f36c30c017/server.py#L279-L331)): reworked into a streaming pipe in `src/wilga_tts_server/synthesis.py`.
+- Socket activation with `--sd-activate` ([`server.py` L502–L526](https://github.com/Kamil-Krawiec/piper-tts-http-server/blob/9eccf27ebf454a56d25e1e7255b2e2f36c30c017/server.py#L502-L526)): adapted in `src/wilga_tts_server/__main__.py`. The systemd units in [`systemd/`](systemd/) link their sources in their headers.
+- CI workflow ([`.github/workflows/tests.yml` L1–L27](https://github.com/Kamil-Krawiec/piper-tts-http-server/blob/9eccf27ebf454a56d25e1e7255b2e2f36c30c017/.github/workflows/tests.yml#L1-L27)): the starting point of `.github/workflows/ci.yml`.
 
 ## Other dependencies
 
