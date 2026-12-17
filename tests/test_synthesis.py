@@ -3,63 +3,16 @@
 import asyncio
 import io
 import struct
-import threading
-import time
 import wave
 
 import numpy as np
 import pytest
 import wilga
+from stub import RATE, make_engine
 
 from wilga_tts_server import synthesis
 from wilga_tts_server.config import ConfigError, Settings
 from wilga_tts_server.synthesis import Engine, InvalidInput, QueueFull, UnknownVoice
-
-RATE = 24000
-VOICES = {"pl": ("dorota", "marta"), "en": ("emma",)}
-
-
-class StubModel:
-    """Returns 0.1 s of a constant tone per sentence and records what it was asked."""
-
-    def __init__(self, language, delay=0.0):
-        self.language = language
-        self.voices = VOICES[language]
-        self.default_voice = self.voices[0]
-        self.sample_rate = RATE
-        self.delay = delay
-        self.calls = []
-        self.running = 0
-        self.max_running = 0
-        self._lock = threading.Lock()
-
-    def speak(self, text, voice=None, **options):
-        with self._lock:
-            self.running += 1
-            self.max_running = max(self.max_running, self.running)
-        try:
-            time.sleep(self.delay)
-            self.calls.append((text, voice, options))
-            if text.startswith("!"):
-                raise wilga.NothingToPronounce("nothing")
-            if text.startswith("Long"):
-                raise ValueError(f"one word is too long to speak: {text!r}")
-            return np.full(RATE // 10, 0.5, dtype=np.float32)
-        finally:
-            with self._lock:
-                self.running -= 1
-
-
-def make_engine(delay=0.0, **settings):
-    models = {}
-
-    def load(language, _settings):
-        models[language] = StubModel(language, delay)
-        return models[language]
-
-    engine = Engine(Settings(wilga_threads=1, **settings), load_model=load)
-    engine.load()
-    return engine, models
 
 
 async def collect(stream):
@@ -217,7 +170,7 @@ def test_unknown_voice():
         ("", {}),
         ("  ...  ", {}),
         ("x" * 4097, {}),
-        ("Hello.", {"response_format": "mp3"}),
+        ("Hello.", {"response_format": "aac"}),
         ("Hello.", {"speed": 0.2}),
         ("Hello.", {"speed": 4.5}),
         ("Hello.", {"speed": float("nan")}),
@@ -322,3 +275,52 @@ def test_engine_survives_several_event_loops():
 
     run(two_at_once())
     run(two_at_once())
+
+
+# ffmpeg pipe (mp3, opus)
+
+
+@pytest.mark.parametrize(("response_format", "magic"), [("mp3", b"ID3"), ("opus", b"OggS")])
+def test_encoded_formats_stream_through_ffmpeg(response_format, magic):
+    engine, _ = make_engine()
+    chunks = run(collect(engine.synthesize("Raz. Dwa.", response_format=response_format)))
+    assert b"".join(chunks).startswith(magic)
+    assert engine._in_progress == 0
+
+
+def test_encoded_queue_full_on_first_chunk():
+    engine, _ = make_engine(delay=0.05, max_queue=1)
+
+    async def scenario():
+        first = engine.synthesize("Raz. Dwa. Trzy. Cztery.", response_format="mp3")
+        await anext(first)
+        with pytest.raises(QueueFull):
+            await anext(engine.synthesize("Trzy.", response_format="mp3"))
+        await first.aclose()
+        await asyncio.sleep(0.1)  # the feeder task closes the PCM stream; ffmpeg is reaped
+        assert engine._in_progress == 0
+
+    run(scenario())
+
+
+def test_encoded_error_in_later_sentence_is_raised_and_slot_freed():
+    engine, _ = make_engine()
+    with pytest.raises(InvalidInput):
+        run(collect(engine.synthesize("Raz. Longword.", response_format="mp3")))
+    assert engine._in_progress == 0
+
+
+def test_ffmpeg_failure_is_raised_and_slot_freed(monkeypatch):
+    monkeypatch.setitem(synthesis.FFMPEG_OUTPUT, "mp3", ("-c:a", "no-such-codec", "-f", "mp3"))
+    engine, _ = make_engine()
+    with pytest.raises(RuntimeError, match="ffmpeg"):
+        run(collect(engine.synthesize("Raz.", response_format="mp3")))
+    assert engine._in_progress == 0
+
+
+def test_missing_ffmpeg_frees_slot(monkeypatch):
+    engine, _ = make_engine()
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(FileNotFoundError):
+        run(collect(engine.synthesize("Raz.", response_format="mp3")))
+    assert engine._in_progress == 0
