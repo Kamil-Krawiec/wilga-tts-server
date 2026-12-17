@@ -154,7 +154,7 @@ With the default settings and **8** concurrent paragraph requests (`MAX_QUEUE`),
 
 ### Machine 2: the maintainer's MacBook, Apple M1 Pro, 8 cores
 
-A laptop, not a server. One run per engine at default settings, no reruns, made with the script from `master` at the merge of PR #6. Only the summary of the run is recorded here, not the full tables of machine 1: the short and paragraph texts, the concurrency tables and the model load time are not included.
+A laptop, not a server. One run per engine at default settings, no reruns. Only the summary of the run is recorded here, not the full tables of machine 1: the short and paragraph texts, the concurrency tables and the model load time are not included.
 
 - Date: 2026-12-17 UTC
 - CPU: Apple M1 Pro
@@ -163,7 +163,7 @@ A laptop, not a server. One run per engine at default settings, no reruns, made 
 - OS: macOS 26.6.1
 - Architecture: arm64
 - Load average (1, 5, 15 min) before the run: 2.20 1.57 1.43, with 80.6% CPU idle
-- CPU used elsewhere: not available on macOS, so the 10% idle threshold could not be verified. The run is not known to be undisturbed.
+- CPU used elsewhere: Linux-only, so interference during the macOS run could not be assessed.
 - Timings: medians of five requests for the long text (4096 characters). Peak RAM covers the full run.
 
 | | Wilga 0.3.0 (`dorota`) | Piper 1.9.2 (`gosia`) |
