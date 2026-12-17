@@ -110,7 +110,7 @@ Clients that run in a web browser need more. Browsers send an `Origin` header, a
 
 ## Voice summaries from Claude Code and Codex
 
-When a coding agent finishes a task, it can say in Polish what it did, and Claude Code can also tell you when it needs your permission (*"Potrzebuję Twojej zgody w projekcie shop-api."*). This uses the HTTP API, not MCP. The script [`wilga-say`](../plugin/scripts/wilga-say) asks the server for the audio and plays it on your computer, so the server never needs speakers. It needs only Python 3 and a player: `afplay` (macOS), `paplay` or `aplay` (Linux), or `ffplay` (comes with ffmpeg). It works on macOS and Linux.
+When a coding agent finishes a task, it can say in Polish what it did, and Claude Code can also tell you when it needs your permission (*"Potrzebuję Twojej zgody w projekcie shop-api."*). This uses the HTTP API, not MCP. The script [`wilga-say`](../plugin/scripts/wilga-say) asks the server for the audio and plays it on your computer, so the server never needs speakers. It needs only Python 3.9 or newer and a player: `afplay` (macOS), `paplay` or `aplay` (Linux), or `ffplay` (comes with ffmpeg). It works on macOS and Linux.
 
 The script never gets in the agent's way: it returns at once, speaks in the background and stays silent when anything fails, such as the server being down (it gives up after 15 seconds). When several sessions finish at once, they speak one after another. Without `WILGA_VOICE`, each project folder gets its own Polish voice, picked from its name, so parallel agents are easy to tell apart.
 

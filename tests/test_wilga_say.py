@@ -193,6 +193,7 @@ def player(tmp_path):
         f"#!{sys.executable}\n"
         "import sys, time\n"
         "start = time.time()\n"
+        f"open({str(tmp_path / 'started.log')!r}, 'a').write('started\\n')\n"
         "import wave\n"
         "header = open(sys.argv[1], 'rb').read(44)\n"
         "frames = wave.open(sys.argv[1]).getnframes()\n"
@@ -266,6 +267,45 @@ def test_parallel_sessions_take_turns(tmp_path, server, player):
     played = sorted(tuple(map(float, line.split()[:2])) for line in wait_for(log, 3))
     for (_, end), (start, _) in zip(played, played[1:], strict=False):
         assert start >= end  # one clip at a time
+
+
+def test_mute_stops_clips_waiting_for_their_turn(tmp_path, server, player):
+    bin_dir, log = player
+    stdin = claude({"hook_event_name": "Stop"}, last_assistant_message="🔊 Gotowe.")
+    env = {"HOME": str(tmp_path), "PATH": str(bin_dir), "WILGA_URL": server}
+    for _ in range(2):
+        subprocess.run([sys.executable, str(SCRIPT)], input=stdin.encode(), env=env, timeout=10)
+    wait_for(tmp_path / "started.log", 1)  # the first clip plays, the second waits for it
+    deadline = time.monotonic() + 5
+    while len(FakeServer.requests) < 2 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert len(FakeServer.requests) == 2  # both passed the first mute check
+    say.STATE = tmp_path / ".local" / "state" / "wilga-say"
+    say.toggle_mute()
+    wait_for(log, 1)
+    time.sleep(1)
+    assert len(log.read_text().splitlines()) == 1
+
+
+@pytest.mark.skipif(
+    subprocess.run(["uv", "python", "find", "3.9"], capture_output=True).returncode != 0,
+    reason="no Python 3.9",
+)
+def test_starts_on_python_3_9(tmp_path, server, player):
+    """macOS still ships Python 3.9 as /usr/bin/python3."""
+    python = subprocess.run(
+        ["uv", "python", "find", "3.9"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    bin_dir, log = player
+    env = {"HOME": str(tmp_path), "PATH": str(bin_dir), "WILGA_URL": server}
+    for stdin in ("", json.dumps(CODEX) + "garbage", claude({"hook_event_name": "Stop"})):
+        result = subprocess.run(
+            [python, str(SCRIPT)], input=stdin, capture_output=True, text=True, env=env
+        )
+        assert (result.returncode, result.stderr) == (0, "")
+    result = subprocess.run([python, str(SCRIPT), json.dumps(CODEX)], env=env, timeout=10)
+    assert result.returncode == 0
+    assert wait_for(log, 1)[0].endswith(" RIFF-236-100")
 
 
 def test_muted_says_nothing(tmp_path, server, player):

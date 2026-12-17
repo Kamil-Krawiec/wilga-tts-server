@@ -7,8 +7,10 @@ argument. Any other arguments are spoken as they are: `wilga-say "Dzień dobry."
 
 The server only synthesizes; this script plays the audio on this machine. It never fails and
 never blocks the agent: it returns at once, speaks in the background, and stays silent when
-anything goes wrong (server down, no player, bad input). Python 3 standard library only.
+anything goes wrong (server down, no player, bad input). Python 3.9+ standard library only.
 """
+
+from __future__ import annotations
 
 import contextlib
 import fcntl
@@ -89,8 +91,12 @@ def voice(cwd: str) -> str:
     return os.environ.get("WILGA_VOICE") or VOICES[zlib.crc32(project(cwd).encode()) % len(VOICES)]
 
 
+def muted() -> bool:
+    return os.environ.get("WILGA_MUTE") == "1" or (STATE / "muted").exists()
+
+
 def wanted(kind: str) -> bool:
-    if os.environ.get("WILGA_MUTE") == "1" or (STATE / "muted").exists():
+    if muted():
         return False
     events = os.environ.get("WILGA_EVENTS", ",".join(EVENTS))
     return kind in {name.strip().lower() for name in events.split(",")}
@@ -144,6 +150,8 @@ def play(audio: bytes) -> None:
         file.flush()
         with open(STATE / "lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another session speaks
+            if muted():  # muted while this clip was fetched or waiting
+                return
             subprocess.run(
                 [*command, file.name],
                 stdin=subprocess.DEVNULL,
