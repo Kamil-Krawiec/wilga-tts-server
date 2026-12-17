@@ -19,9 +19,9 @@ The script is run by hand and never in CI. It prints Markdown that can be pasted
 What it measures:
 
 - **Path.** Requests go through the server's `Engine` in the benchmark process: sentence split, semaphore, queue and 16-bit PCM encoding. HTTP is not included.
-- **Texts.** Our own Polish texts: a short sentence (58 characters), a paragraph (408 characters, 4 sentences) and a long text of 4096 characters (the default `MAX_INPUT_CHARS`). The voice is the default one (`dorota` for Wilga).
+- **Texts.** Our own Polish texts: a short sentence (58 characters), a paragraph (408 characters, 4 sentences) and a long text of 4096 characters (the default `MAX_INPUT_CHARS`). The voice is pinned to `dorota` for Wilga and `gosia` for Piper, whatever `DEFAULT_VOICE` says, and printed as "Voice". The full runs below were made before that line existed. They used the same voices (`LANGUAGES=pl`, no `DEFAULT_VOICE`).
 - **First audio.** Time from the request to the first audio chunk, which is the first sentence.
-- **RTF** (real-time factor). Synthesis time divided by the length of the audio. "Real time" is 1 / RTF: 20× means 1 s of work gives 20 s of speech.
+- **RTF** (real-time factor). Synthesis time divided by the length of the audio. "Real time" is 1 / RTF: 20× means 1 s of work gives 20 s of speech. Voices speak at different rates, so between engines compare the wall time for the same text too.
 - **Throughput.** N requests for the paragraph are started at once, for N = 1, 2 and 4. Throughput is seconds of audio produced per second of wall time.
 - **Peak RAM.** Peak resident set size of the process: after the imports, after the model load, and at the end. Not available on Windows.
 - **CPU used elsewhere** (Linux only). Share of the machine's CPU time during the measurement used by other processes or stolen by the hypervisor. A run with a high value is disturbed and should be repeated.
@@ -81,7 +81,7 @@ Concurrent requests, each the paragraph:
 | 2 | 3 | 3.34 | 18.2× | 0.610 | 0.923 |
 | 4 | 3 | 6.50 | 18.8× | 0.948 | 1.656 |
 
-With both languages loaded (`LANGUAGES=pl,en`, the server default; `--quick` run), peak RAM was 226 MiB after model load and 323 MiB at the end. With Polish only it was 137 and 318 MiB.
+With both languages loaded (`LANGUAGES=pl,en`, the server default; `--quick` run on 2026-12-17 14:51 UTC, voice `dorota`), peak RAM was 226 MiB after model load and 324 MiB at the end. With Polish only it was 137 and 318 MiB.
 
 #### Piper, same machine and settings
 
@@ -122,14 +122,16 @@ Both ran through the same `Engine` with the same texts, 2 ONNX Runtime threads a
 
 | | Wilga 0.3.0 (`dorota`) | Piper 1.9.2 (`pl_PL-gosia-medium`) |
 |---|---|---|
-| Real time, long text | 18.7–19.5× | 17.0–17.3× |
+| Audio seconds per wall second, long text | 18.7–19.5× | 17.0–17.3× |
+| Wall time, long text (s) | 15.3–15.9 | 16.1–16.4 |
+| Audio length, long text (s) | 298.2 | 278.9–279.1 |
 | First audio, short sentence (s) | 0.21–0.22 | 0.22–0.24 |
 | First audio, long text (s) | 0.37–0.42 | 0.40 |
 | Throughput, 4 concurrent requests | 18.1–19.5× | 17.9–18.3× |
 | Peak RAM, one Polish voice (MiB) | 318 | 573–576 |
 | Sample rate | 24 kHz | 22.05 kHz |
 
-On this machine both engines run at about the same speed: Wilga is 5–15% faster per request, and first audio is the same within noise. Wilga's process needs about 255 MiB less peak RAM. This compares speed and memory only, not voice quality.
+On the long text Wilga produces 18.7–19.5 s of audio per wall second and Piper 17.0–17.3 s. Part of that gap is speaking rate: for the same 4096 characters Wilga's voice speaks for 298 s and Piper's for 279 s. The wall time for the same text differs by only about 5% (1–7% across runs). First audio, including the whole short sentence, is the same within noise. Wilga's process needs about 255 MiB less peak RAM. This compares speed and memory only, not voice quality.
 
 #### Settings on this machine
 
@@ -164,10 +166,10 @@ With the default settings and **8** concurrent paragraph requests (`MAX_QUEUE`),
 
 The defaults stay as they are: `WILGA_THREADS` = number of usable cores, `MAX_CONCURRENT_SYNTHESIS=1` and `MAX_QUEUE=8`. The reasons, from machine 1:
 
-- **`WILGA_THREADS` = cores.** With 2 threads instead of 1, a single request runs at about 19× instead of 13.5× real time (+40%). First audio for the paragraph is 0.39 s instead of 0.55–0.58 s. One request at a time, sentence by sentence, is how Open WebUI calls the server.
+- **`WILGA_THREADS` = cores.** With 2 threads instead of 1 (same voice, so the same audio), the long text takes 15.3–15.9 s instead of 21.4 s: about 40% more audio per second. First audio for the paragraph is 0.39 s instead of 0.55–0.58 s. One request at a time, sentence by sentence, is how Open WebUI calls the server.
 - **`MAX_CONCURRENT_SYNTHESIS=1`.**
   - Two syntheses with 2 threads each gained nothing (19.1× at 4 requests), because the cores are already busy.
-  - Two syntheses with 1 thread each raised throughput at 4 requests to 23–25×, against 18–19.5× (about +25%). The cost: a single request drops to about 13.5× real time and its first audio grows by about 45%.
+  - Two syntheses with 1 thread each raised throughput at 4 requests to 23–25×, against 18–19.5× (about +25%). The cost: one request alone takes 22.1–22.4 s for the long text instead of 15.3–15.9 s, and its first audio for the paragraph grows by about 45%.
   - Thread safety of one shared Wilga model is still unconfirmed.
   - So the default stays tuned for one client at a time. A server with several clients at once can try `WILGA_THREADS=1` with `MAX_CONCURRENT_SYNTHESIS` = cores, accepting that risk.
 - **`MAX_QUEUE=8`.**
