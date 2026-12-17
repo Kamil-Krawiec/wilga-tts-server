@@ -823,6 +823,13 @@ def test_podcast_prompt_teaches_the_script_and_names_the_tool(
     assert f"under {chars} characters" in text  # 3 minutes at the language's pace
 
 
+def test_podcast_prompt_does_not_promise_files_in_inline_mode(output):
+    _, prompt = get_prompt(make_app(output, mcp_audio_mode="inline")[0], {"source": "x"})
+    text = prompt.messages[0].content.text
+    assert "If the result gives paths, tell me where the audio and subtitles were saved" in text
+    assert "if it gives none, nothing was saved" in text
+
+
 def test_podcast_prompt_is_capped_by_the_dialogue_limit(output):
     app = make_app(output, max_dialogue_chars=2000)[0]
     _, prompt = get_prompt(app, {"source": "x", "minutes": "60"})

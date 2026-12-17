@@ -104,7 +104,9 @@ spoken in {spoken}.
 {line_chars} characters.
 7. Call the tool speak_dialogue with the lines, for example \
 [{{"voice": "{host}", "text": "..."}}, {{"voice": "{guest}", "text": "..."}}], format "mp3" and \
-a short filename. Then tell me where the audio and subtitles were saved and how long it is.
+a short filename. Then tell me how long it is. If the result gives paths, tell me where the \
+audio and subtitles were saved; if it gives none, nothing was saved: say that they came back in \
+the result.
 """
 
 
