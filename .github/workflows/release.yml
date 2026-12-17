@@ -16,10 +16,12 @@ permissions:
   contents: read
   packages: write # GHCR
 
-# Releases run one at a time, so two tags cannot push X.Y or latest at the same time.
+# Releases run one at a time, so two tags cannot push X.Y or latest at the same time. `queue: max`
+# keeps every waiting release (up to 100) instead of cancelling all but the newest one. GitHub does
+# not guarantee their order, so the release job moves X.Y and latest only for the newest tag.
 concurrency:
   group: release
-  cancel-in-progress: false
+  queue: max
 
 env:
   DOCKERHUB_IMAGE: kamilkrawiec/wilga-tts-server
@@ -30,6 +32,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       digest: ${{ steps.push.outputs.digest }}
+      minor: ${{ steps.moving.outputs.minor }}
+      latest: ${{ steps.moving.outputs.latest }}
     steps:
       # The trigger already filters; still refuse anything but vX.Y.Z before touching credentials.
       - name: Check the tag is vX.Y.Z
@@ -41,6 +45,22 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # all tags, for the next step
+      # A release of an older version (or one that waited behind a newer one) must not move X.Y or
+      # latest back. X.Y moves only for the newest X.Y.* tag, latest only for the newest tag.
+      - name: Decide whether X.Y and latest move
+        id: moving
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          tags=$(git tag --list | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
+          minor=${TAG%.*}
+          newest=$(tail -n 1 <<< "$tags")
+          newest_minor=$(awk -F. -v m="$minor" '$1 "." $2 == m' <<< "$tags" | tail -n 1)
+          echo "minor=$([[ "$TAG" == "$newest_minor" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "latest=$([[ "$TAG" == "$newest" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "$TAG: newest overall $newest, newest in ${minor#v} $newest_minor"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -97,10 +117,12 @@ jobs:
           images: |
             ${{ env.DOCKERHUB_IMAGE }}
             ${{ env.GHCR_IMAGE }}
-          # X.Y.Z, X.Y and (by default, for these) latest
+          # X.Y.Z always; X.Y and latest only when this is the newest tag (see above)
+          flavor: |
+            latest=${{ steps.moving.outputs.latest }}
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.moving.outputs.minor }}
           # The action would set MIT from the repo; the image also contains the CC BY-NC 4.0 model code.
           labels: |
             org.opencontainers.image.licenses=MIT AND CC-BY-NC-4.0
@@ -129,15 +151,20 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           DIGEST: ${{ needs.release.outputs.digest }}
+          MINOR: ${{ needs.release.outputs.minor }}
+          LATEST: ${{ needs.release.outputs.latest }}
         run: |
           if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::No digest from the push step: '$DIGEST'"
             exit 1
           fi
           version=${TAG#v}
+          tags=("$version")
+          [[ "$MINOR" == true ]] && tags+=("${version%.*}")
+          [[ "$LATEST" == true ]] && tags+=(latest)
           failed=0
           for image in "$DOCKERHUB_IMAGE" "$GHCR_IMAGE"; do
-            for tag in "$version" "${version%.*}" latest; do
+            for tag in "${tags[@]}"; do
               ref="$image:$tag"
               if ! found=$(docker buildx imagetools inspect "$ref" \
                   --format '{{.Manifest.Digest}} {{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}} {{end}}'); then
