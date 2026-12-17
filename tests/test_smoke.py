@@ -61,3 +61,9 @@ def test_sd_activate_serves_on_the_socket_from_systemd():
     assert health.json() == {"status": "ok"}
     assert speech.status_code == 200
     assert speech.content.startswith(b"RIFF")
+
+
+def test_readme_compose_block_is_compose_yaml():
+    root = Path(__file__).parent.parent
+    readme = (root / "README.md").read_text()
+    assert f"```yaml\n{(root / 'compose.yaml').read_text()}```" in readme

@@ -33,12 +33,15 @@ In the same shell as the key:
 mkdir wilga-tts && cd wilga-tts
 curl -fsSLO https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/master/compose.yaml
 echo "API_KEY=$API_KEY" > .env
+mkdir -p output
 docker compose up -d
 ```
 
-The `.env` file keeps the key for later `docker compose` commands. The compose file publishes the port on `127.0.0.1` only, drops all capabilities and keeps two named volumes: `data` (models) and `output` (files saved by the MCP tool `speak`).
+The file is the same as in the README's [quick start](../README.md#quick-start), so you can also paste it from there. The `.env` file keeps the key for later `docker compose` commands. The compose file publishes the port on `127.0.0.1` only, drops all capabilities, keeps the models in the named volume `data` and mounts `./output` for the files saved by the MCP tool `speak`. It sets `OUTPUT_HOST_DIR` to that folder, so `speak` answers with paths on your machine. Run `docker compose` in the folder with `compose.yaml`, as `${PWD}` names that folder.
 
-To update to the newest release later, run this next to `compose.yaml`; the volumes, and with them the models, are kept:
+The container runs as uid 1000, so `output` must be writable by it. On Linux that is the case when your own uid (`id -u`) is 1000; otherwise run `chmod a+w output`. If `output` is missing, Docker creates it owned by root and `speak` fails with "Permission denied".
+
+To update to the newest release later, run this next to `compose.yaml`; the volume, and with it the models, is kept:
 
 ```sh
 docker compose pull && docker compose up -d
