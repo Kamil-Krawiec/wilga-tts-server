@@ -1,19 +1,22 @@
 name: Release
 
-# Publishes the image only for a plain version tag (vX.Y.Z) or a GitHub Release with such a tag.
-# Pre-release and build-metadata tags (v1.2.3-rc.1, v1.2.3+test) would overwrite X.Y.Z, X.Y or
-# latest, so they never match.
+# Publishes the image when a plain version tag (vX.Y.Z) is pushed, which also happens when a GitHub
+# Release is created with a new tag. A Release alone does not trigger it: a Release for a pushed tag
+# would publish the same image twice. Pre-release and build-metadata tags (v1.2.3-rc.1, v1.2.3+test)
+# would overwrite X.Y.Z, X.Y or latest, so they never match.
+#
+# GHCR makes a new package private. After the first release, open the package settings
+# (https://github.com/users/Kamil-Krawiec/packages/container/wilga-tts-server/settings), choose
+# "Change visibility" and "Public", then re-run the failed "check" job.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
-  release:
-    types: [published]
 
 permissions:
   contents: read
   packages: write # GHCR
 
-# A release and its tag run one after the other, not side by side.
+# Runs for the same tag go one after the other, not side by side.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -21,13 +24,12 @@ concurrency:
 env:
   DOCKERHUB_IMAGE: kamilkrawiec/wilga-tts-server
   GHCR_IMAGE: ghcr.io/kamil-krawiec/wilga-tts-server
-  CACHE: kamilkrawiec/wilga-tts-server:buildcache
 
 jobs:
   release:
     runs-on: ubuntu-24.04
     steps:
-      # A Release can carry any tag; refuse anything but vX.Y.Z before touching credentials.
+      # The trigger already filters; still refuse anything but vX.Y.Z before touching credentials.
       - name: Check the tag is vX.Y.Z
         env:
           TAG: ${{ github.ref_name }}
@@ -57,7 +59,7 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: wilga-tts-server:smoke-amd64
-          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-from: type=gha,scope=release
       - name: Build arm64 for the smoke test (QEMU)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -65,7 +67,7 @@ jobs:
           platforms: linux/arm64
           load: true
           tags: wilga-tts-server:smoke-arm64
-          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-from: type=gha,scope=release
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           enable-cache: true
@@ -101,5 +103,39 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=registry,ref=${{ env.CACHE }}
-          cache-to: type=registry,ref=${{ env.CACHE }},mode=max
+          # The GitHub Actions cache, so no cache tag shows up in the public repositories.
+          cache-from: type=gha,scope=release
+          cache-to: type=gha,mode=max,scope=release
+
+  check:
+    # Read every published tag without credentials, as a user would, and check both platforms.
+    # The tags are derived from the Git tag again: a job output holding them would be dropped,
+    # because they contain the Docker Hub user name, which is a secret.
+    needs: release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every tag is public and has linux/amd64 and linux/arm64
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          failed=0
+          for image in "$DOCKERHUB_IMAGE" "$GHCR_IMAGE"; do
+            for tag in "$version" "${version%.*}" latest; do
+              ref="$image:$tag"
+              if ! platforms=$(docker buildx imagetools inspect "$ref" \
+                  --format '{{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}} {{end}}'); then
+                echo "::error::$ref cannot be read without credentials. For GHCR, make the package public (see the top of release.yml)."
+                failed=1
+                continue
+              fi
+              echo "$ref: $platforms"
+              for platform in linux/amd64 linux/arm64; do
+                if [[ " $platforms " != *" $platform "* ]]; then
+                  echo "::error::$ref has no $platform image"
+                  failed=1
+                fi
+              done
+            done
+          done
+          exit "$failed"
