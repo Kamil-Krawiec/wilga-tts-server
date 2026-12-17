@@ -14,6 +14,8 @@ def test_defaults():
     assert settings.max_concurrent_synthesis == 1
     assert settings.max_queue == 8
     assert settings.max_input_chars == 4096
+    assert settings.api_key == ""
+    assert settings.port == 8000
 
 
 def test_reads_environment():
@@ -26,6 +28,8 @@ def test_reads_environment():
             "MAX_CONCURRENT_SYNTHESIS": "2",
             "MAX_QUEUE": "16",
             "MAX_INPUT_CHARS": "100",
+            "API_KEY": "secret-key",
+            "PORT": "9000",
         }
     )
     assert settings.languages == ("en", "pl")
@@ -35,6 +39,12 @@ def test_reads_environment():
     assert settings.max_concurrent_synthesis == 2
     assert settings.max_queue == 16
     assert settings.max_input_chars == 100
+    assert settings.api_key == "secret-key"
+    assert settings.port == 9000
+
+
+def test_api_key_is_not_in_repr():
+    assert "secret-key" not in repr(Settings(api_key="secret-key"))
 
 
 def test_blank_values_mean_default():
@@ -51,6 +61,8 @@ def test_blank_values_mean_default():
         {"MAX_CONCURRENT_SYNTHESIS": "-1"},
         {"MAX_QUEUE": "many"},
         {"MAX_INPUT_CHARS": "1.5"},
+        {"PORT": "0"},
+        {"PORT": "65536"},
     ],
 )
 def test_invalid_values(env):
