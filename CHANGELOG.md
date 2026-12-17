@@ -6,7 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
-- MCP tool `speak_dialogue`: a script in several voices (Polish and English may mix) as one `wav`, `mp3` or `opus` file with `.srt` subtitles, one cue per sentence. Progress is reported after each line. `MAX_DIALOGUE_CHARS` (default 20000) limits the whole script.
+- MCP tool `speak_dialogue`: a script in several voices (Polish and English may mix) as one `wav`, `mp3` or `opus` file with `.srt` subtitles, one cue per sentence. Progress is reported after each line. `MAX_DIALOGUE_CHARS` (default 20000) limits the whole script, and its audio is limited to one hour.
 - MCP prompt `podcast`: how an agent writes a two-voice podcast script for a narrator from a source, then renders it.
 - `docs/podcast.md`, `docs/mcp.md` and `docs/narrator.md`; Polish and English podcast samples.
 

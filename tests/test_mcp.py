@@ -747,6 +747,7 @@ def test_speak_dialogue_warns_per_line_about_characters_left_out(output):
         ({"lines": [*DIALOGUE, {"voice": "nobody", "text": SECRET}]}, "line 4: unknown voice"),
         ({"lines": [{"voice": "dorota", "text": "x" * 101}]}, "line 1 is longer than 100"),
         ({"lines": [{"voice": "dorota", "text": f"Longword {SECRET}"}]}, "line 1 has a word"),
+        ({"lines": [*DIALOGUE[:2], {"voice": "dorota", "text": "!Nic."}]}, "line 3 has nothing"),
         ({"format": "pcm"}, "format must be one of wav, mp3, opus"),
         ({"pause_ms": 9000}, "pause_ms must be between 0 and 5000"),
     ],

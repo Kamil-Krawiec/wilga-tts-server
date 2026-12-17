@@ -343,8 +343,9 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
     ) -> list[TextContent | AudioContent]:
         """Render a dialogue in several Wilga voices, such as a podcast, as one audio file.
 
-        Each line's voice sets its language, so Polish and English may alternate. Every line is
-        checked before anything is rendered. The audio comes with .srt subtitles, one cue per
+        Each line's voice sets its language, so Polish and English may alternate. Voices, lengths,
+        pauses, speed and format are checked before anything is rendered; on any error nothing
+        is saved. The audio comes with .srt subtitles, one cue per
         sentence labelled with the voice. Rendering takes about a twentieth of the audio's
         length on two CPU cores; progress is reported after each line. The result gives the
         paths of both files, the duration and when each line starts.

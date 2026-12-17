@@ -64,7 +64,7 @@ The `podcast` prompt asks the agent for all of this. Characters a voice cannot r
 | `format` | from `filename`, else `wav` | `wav`, `mp3` (64 kbit/s) or `opus` |
 | `filename` | a timestamp | Saved as `wilga-<filename>.<format>` and `wilga-<filename>.srt` ([Saved files](mcp.md#saved-files)) |
 
-The voice sets the language of its line, so Polish and English may alternate, for example in a language lesson. Everything is checked before anything is read: an unknown voice, a voice whose language is not in `LANGUAGES`, a line too long or a dialogue too long is an error that names the line, and nothing is saved. In `MCP_AUDIO_MODE=inline` the audio and the subtitles come back in the answer instead of as files.
+The voice sets the language of its line, so Polish and English may alternate, for example in a language lesson. Before anything is read, the server checks the voices (an unknown voice, or one whose language is not in `LANGUAGES`), the length of each line and of the whole script, the pauses, the speed and the format. Two problems show only while reading: a line with nothing a voice can read (only emoji or another script, such as `中文`), and audio over one hour (pauses alone over an hour are caught before). Errors about one line name it (`line 3: unknown voice 'nobody'`); errors about the whole script do not. Whenever there is an error, nothing is saved, even if earlier lines were already read. In `MCP_AUDIO_MODE=inline` the audio and the subtitles come back in the answer instead of as files.
 
 ## Limits
 
@@ -73,6 +73,7 @@ The voice sets the language of its line, so Polish and English may alternate, fo
 | All lines together | 20,000 characters, about 20 to 23 minutes of audio | `MAX_DIALOGUE_CHARS` |
 | One line | 4,096 characters | `MAX_INPUT_CHARS` |
 | Pause after a line | 0 to 5,000 ms | |
+| Audio, pauses included | 1 hour, which also bounds memory (about 170 MB) | |
 
 A dialogue counts as one request in the queue (`MAX_QUEUE`), and each of its sentences waits its turn like any other, so a long podcast does not block Open WebUI or a short `speak`: they take turns sentence by sentence.
 
@@ -88,4 +89,6 @@ The server renders the whole dialogue before it answers. In our [benchmarks](ben
 
 So a podcast of the maximum length takes a little over a minute on two cores; encoding `mp3` adds about a hundredth of the audio length. We did not time a dialogue on the M1 Pro. Other requests at the same time slow it down, as they share the CPU.
 
-The server reports progress after each line (MCP `notifications/progress`). Clients may show it, but in Claude Code it does not extend the tool timeout: `MCP_TOOL_TIMEOUT` is a hard limit on the whole call. With `MCP_TOOL_TIMEOUT=10000`, Claude Code 2.1.352 gave up on a 36-second render after 10 seconds, although progress came every 4 to 5 seconds. Without it, renders of 36 seconds and two and a half minutes came back normally. If you set `MCP_TOOL_TIMEOUT`, or your client has a short timeout of its own, keep it above the render time or ask for shorter parts. A render the client gave up on still finishes, and its files appear in `output`.
+The server reports progress after each line (MCP `notifications/progress`). Clients may show it, but in Claude Code it does not extend the tool timeout: `MCP_TOOL_TIMEOUT` is a hard limit on the whole call. With `MCP_TOOL_TIMEOUT=10000`, Claude Code 2.1.352 gave up on a 36-second render after 10 seconds, although progress came every 4 to 5 seconds. Without it, renders of 36 seconds and two and a half minutes came back normally. If you set `MCP_TOOL_TIMEOUT`, or your client has a short timeout of its own, keep it above the render time or ask for shorter parts.
+
+What happens to a render the client gave up on depends on the connection. In the test above, Claude Code stopped waiting but kept the connection, so the render finished and its files appeared in `output` 26 seconds later. When the client closes the connection (it is stopped, killed or loses the network), the server stops the render after the sentence it is reading, frees its place in the queue and saves nothing: we closed a client after line 1 of 10 and no file appeared. Look in `output` before you ask for the same podcast again.
