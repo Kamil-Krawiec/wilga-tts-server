@@ -8,6 +8,7 @@ fed through a pipe, so they stream too.
 """
 
 import asyncio
+import contextlib
 import math
 import os
 import struct
@@ -22,6 +23,7 @@ import wilga
 from wilga_tts_server.config import ConfigError, Settings
 
 FORMATS = ("wav", "pcm", "mp3", "opus")
+MEDIA_TYPES = {"wav": "audio/wav", "pcm": "audio/pcm", "mp3": "audio/mpeg", "opus": "audio/ogg"}
 # ffmpeg output options per encoded format; the input is our 16-bit mono PCM on stdin.
 FFMPEG_OUTPUT = {
     "mp3": ("-c:a", "libmp3lame", "-q:a", "4", "-f", "mp3"),
@@ -113,6 +115,11 @@ def wav_header(sample_rate: int, data_size: int | None = None) -> bytes:
         b"data",
         data_size,
     )
+
+
+def _check_format(response_format: str) -> None:
+    if response_format not in FORMATS:
+        raise InvalidInput(f"response_format must be one of {', '.join(FORMATS)}")
 
 
 def _check_range(name: str, value: float, bounds: tuple[float, float]) -> float:
@@ -209,8 +216,7 @@ class Engine:
         voice = voice or self.default_voice
         if voice not in self._voices:
             raise UnknownVoice(f"unknown voice {voice!r}; choose from {', '.join(self._voices)}")
-        if response_format not in FORMATS:
-            raise InvalidInput(f"response_format must be one of {', '.join(FORMATS)}")
+        _check_format(response_format)
         if len(text) > self.settings.max_input_chars:
             raise InvalidInput(f"input is longer than {self.settings.max_input_chars} characters")
         options = {
@@ -228,6 +234,28 @@ class Engine:
         if response_format in FFMPEG_OUTPUT:
             return _encode(stream, self.sample_rate, FFMPEG_OUTPUT[response_format])
         return stream
+
+    async def render(
+        self, text: str, voice: str | None = None, *, response_format: str = "wav", **options
+    ) -> tuple[bytes, float]:
+        """The whole audio as one file, and its length in seconds; for callers that cannot stream.
+
+        Takes the arguments of `synthesize` and raises the same errors. Unlike the stream, `wav`
+        has a header with the real sizes. `mp3` and `opus` are encoded once synthesis is done,
+        so the length is that of the synthesized audio.
+        """
+        _check_format(response_format)
+        stream = self.synthesize(text, voice, response_format="pcm", **options)
+        async with contextlib.aclosing(stream):
+            pcm = b"".join([chunk async for chunk in stream])
+        seconds = len(pcm) / SAMPLE_WIDTH / self.sample_rate
+        if response_format == "wav":
+            return wav_header(self.sample_rate, len(pcm)) + pcm, seconds
+        if response_format in FFMPEG_OUTPUT:
+            encoded = _encode(_once(pcm), self.sample_rate, FFMPEG_OUTPUT[response_format])
+            async with contextlib.aclosing(encoded):
+                return b"".join([chunk async for chunk in encoded]), seconds
+        return pcm, seconds
 
     async def _stream(
         self, model: Model, voice: str, sentences: list[str], options: dict, header: bytes
@@ -275,6 +303,10 @@ class Engine:
                 # The only one left after our checks: a word too long to speak. Wilga's message
                 # quotes the word; ours does not, so request text cannot reach a log.
                 raise InvalidInput("input contains a word too long to speak") from None
+
+
+async def _once(data: bytes) -> AsyncIterator[bytes]:
+    yield data
 
 
 async def _encode(

@@ -18,13 +18,18 @@ from pydantic import BaseModel
 from starlette.datastructures import Headers
 
 from wilga_tts_server.config import Settings
-from wilga_tts_server.synthesis import Engine, InvalidInput, QueueFull, UnknownVoice
+from wilga_tts_server.synthesis import (
+    MEDIA_TYPES,
+    Engine,
+    InvalidInput,
+    QueueFull,
+    UnknownVoice,
+)
 
 # Voices of OpenAI's speech API; clients written for it get the default Wilga voice.
 OPENAI_VOICES = frozenset(
     "alloy ash ballad cedar coral echo fable marin nova onyx sage shimmer verse".split()
 )
-MEDIA_TYPES = {"wav": "audio/wav", "pcm": "audio/pcm", "mp3": "audio/mpeg", "opus": "audio/ogg"}
 MODEL_ID = "wilga"
 RETRY_AFTER = "1"  # seconds; a queue slot frees up as soon as any request finishes
 
