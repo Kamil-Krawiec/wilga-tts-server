@@ -9,7 +9,7 @@
     {
       "name": "wilga",
       "source": "./plugin",
-      "description": "Claude Code says a short summary aloud when it finishes, and tells you when it needs your permission, with a Polish voice from your wilga-tts-server."
+      "description": "Claude Code says a short summary aloud when it finishes, and tells you when it needs your permission, with a Polish or English voice from your wilga-tts-server."
     }
   ]
 }

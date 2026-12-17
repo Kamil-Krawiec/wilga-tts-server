@@ -68,9 +68,9 @@ docker compose up -d
 
 More ways to run it (GHCR, uv, systemd, offline use) are in [docs/install.md](docs/install.md).
 
-## Your agent speaks Polish
+## Your agent speaks
 
-Claude Code and Codex can say in Polish what they did when they finish a task, and Claude Code also tells you when it needs your permission. The audio plays on your computer; each project gets its own voice, so parallel agents are easy to tell apart.
+Claude Code and Codex can say aloud, in Polish or English, what they did when they finish a task, and Claude Code also tells you when it needs your permission. The audio plays on your computer; each project gets its own Polish voice, so parallel agents are easy to tell apart, or set `WILGA_VOICE` to an English voice such as `emma`.
 
 For Claude Code, install the plugin:
 

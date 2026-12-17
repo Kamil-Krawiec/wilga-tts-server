@@ -6,7 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
-- `wilga-say`, a script that speaks a coding agent's summary aloud on your computer, and a Claude Code plugin (`wilga`) that runs it when Claude Code stops or asks for permission, with `/wilga:mute`. Codex runs it through `notify`.
+- `wilga-say`, a script that speaks a coding agent's summary aloud on your computer, in Polish or English, and a Claude Code plugin (`wilga`) that runs it when Claude Code stops or asks for permission, with `/wilga:mute`. Codex runs it through `notify`.
 - `OUTPUT_HOST_DIR`: MCP `speak` answers with the file's path on the host.
 - MCP `speak` returns warnings: text cut at `MAX_INPUT_CHARS`, and characters the voice could not read.
 - MCP `list_voices` returns a description and a sample link for each voice.

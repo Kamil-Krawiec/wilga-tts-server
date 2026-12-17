@@ -110,9 +110,9 @@ Clients that run in a web browser need more. Browsers send an `Origin` header, a
 
 ## Voice summaries from Claude Code and Codex
 
-When a coding agent finishes a task, it can say in Polish what it did, and Claude Code can also tell you when it needs your permission (*"Potrzebuję Twojej zgody w projekcie shop-api."*). This uses the HTTP API, not MCP. The script [`wilga-say`](../plugin/scripts/wilga-say) asks the server for the audio and plays it on your computer, so the server never needs speakers. It needs only Python 3.9 or newer and a player: `afplay` (macOS), `paplay` or `aplay` (Linux), or `ffplay` (comes with ffmpeg). It works on macOS and Linux.
+When a coding agent finishes a task, it can say aloud, in Polish or English, what it did, and Claude Code can also tell you when it needs your permission (*"Potrzebuję Twojej zgody w projekcie shop-api."*, or with an English voice *"I need your permission in the shop-api project."*). This uses the HTTP API, not MCP. The script [`wilga-say`](../plugin/scripts/wilga-say) asks the server for the audio and plays it on your computer, so the server never needs speakers. It needs only Python 3.9 or newer and a player: `afplay` (macOS), `paplay` or `aplay` (Linux), or `ffplay` (comes with ffmpeg). It works on macOS and Linux. Python 3.9 is the floor only for this client script, so it runs on the system `python3` (such as the one macOS ships); the server itself needs Python 3.12.
 
-The script never gets in the agent's way: it returns at once, speaks in the background and stays silent when anything fails, such as the server being down (it gives up after 15 seconds). When several sessions finish at once, they speak one after another. Without `WILGA_VOICE`, each project folder gets its own Polish voice, picked from its name, so parallel agents are easy to tell apart.
+The script never gets in the agent's way: it returns at once, speaks in the background and stays silent when anything fails, such as the server being down (it gives up after 15 seconds). When several sessions finish at once, they speak one after another. Without `WILGA_VOICE`, each project folder gets its own Polish voice, picked from its name, so parallel agents are easy to tell apart. For English, set `WILGA_VOICE` to `emma`, `james` or `henry`.
 
 ### Claude Code
 
@@ -160,6 +160,8 @@ The agent writes its own summary: add this to your `CLAUDE.md` (Claude Code) or 
 End every final reply with one last line that starts with `🔊 ` and says in Polish, in one or two short sentences, what you did or what you need from me. It is read aloud, so write it for the ear: no code, file paths, links or Markdown.
 ```
 
+With an English voice, write "in English" instead of "in Polish": the voice reads the line in its own language.
+
 `wilga-say` speaks the last `🔊` line of the reply. A reply without one gets its first sentence read, cut to about 200 characters.
 
 ### Settings
@@ -170,9 +172,9 @@ All optional, as environment variables:
 |---|---|---|
 | `WILGA_URL` | `http://127.0.0.1:8000` | The server |
 | `WILGA_API_KEY` | none | The server's `API_KEY` |
-| `WILGA_VOICE` | one per project | A [voice](../README.md#voices). Without it, one of the seven Polish voices, the same every time for a project folder name |
+| `WILGA_VOICE` | one per project | A [voice](../README.md#voices), Polish or English. Without it, one of the seven Polish voices, the same every time for a project folder name |
 | `WILGA_SPEED` | the server's | Speech speed, as `speed` in the [speech request](api.md#speech-request) |
 | `WILGA_EVENTS` | `stop,notification` | What to speak: `stop` (the summary), `notification` (permission requests, Claude Code only) |
 | `WILGA_MUTE` | none | `1` keeps it silent |
 
-To try it by hand: `WILGA_API_KEY=<your key> python3 wilga-say "Dzień dobry."`.
+To try it by hand: `WILGA_API_KEY=<your key> python3 wilga-say "Dzień dobry."`, or in English `WILGA_VOICE=emma WILGA_API_KEY=<your key> python3 wilga-say "Good morning."`.
