@@ -70,7 +70,7 @@ The voice sets the language of its line, so Polish and English may alternate, fo
 
 | Limit | Default | Setting |
 |---|---|---|
-| All lines together | 20,000 characters, about 20 minutes of audio | `MAX_DIALOGUE_CHARS` |
+| All lines together | 20,000 characters, about 20 to 23 minutes of audio | `MAX_DIALOGUE_CHARS` |
 | One line | 4,096 characters | `MAX_INPUT_CHARS` |
 | Pause after a line | 0 to 5,000 ms | |
 
@@ -78,6 +78,14 @@ A dialogue counts as one request in the queue (`MAX_QUEUE`), and each of its sen
 
 ## How long it takes
 
-The server renders the whole dialogue before it answers. In our [benchmarks](benchmarks.md#measured-by-us) Wilga makes about 19 seconds of speech per second on a 2-vCPU VPS and about 40 on an Apple M1 Pro. A 20-minute podcast therefore takes about a minute on the VPS and about half a minute on the M1 Pro, plus about a hundredth of the audio length to encode `mp3`. Measured on the same VPS for this page: 275 seconds of dialogue in 13.6 s as `wav` and 16.7 s as `mp3`, and the same dialogue through the Docker image in 13.4 to 14 s. Other requests at the same time slow it down, as they share the CPU.
+The server renders the whole dialogue before it answers. In our [benchmarks](benchmarks.md#measured-by-us) Wilga makes about 19 seconds of speech per second on a 2-vCPU VPS (machine 1) and about 40 on an Apple M1 Pro (machine 2). Measured on machine 1 for this page, with the default settings:
 
-The server reports progress after each line (MCP `notifications/progress`). Clients may show it, but in Claude Code it does not extend the tool timeout: `MCP_TOOL_TIMEOUT` is a hard limit on the whole call. With `MCP_TOOL_TIMEOUT=10000`, Claude Code 2.1.352 gave up on a 36-second render after 10 seconds, although progress came every 4 seconds. Without it, renders of 36 seconds and two and a half minutes came back normally. If you set `MCP_TOOL_TIMEOUT`, or your client has a short timeout of its own, keep it above the render time or ask for shorter parts. A render the client gave up on still finishes, and its files appear in `output`.
+| Dialogue | Audio | Render time | Real time |
+|---|---|---|---|
+| 20 Polish lines, 19,921 characters, `dorota` and `tomasz`, `mp3` | 23.0 min | 76.5 s | 18× |
+| 4 lines, Polish and English, `dorota` and `james`, `wav` / `mp3` | 4.6 min | 13.6 s / 16.7 s | 20× / 16.5× |
+| The same 4 lines, `wav`, through the Docker image | 4.6 min | 13.4–14.0 s | 20× |
+
+So a podcast of the maximum length takes a little over a minute on two cores; encoding `mp3` adds about a hundredth of the audio length. We did not time a dialogue on the M1 Pro. Other requests at the same time slow it down, as they share the CPU.
+
+The server reports progress after each line (MCP `notifications/progress`). Clients may show it, but in Claude Code it does not extend the tool timeout: `MCP_TOOL_TIMEOUT` is a hard limit on the whole call. With `MCP_TOOL_TIMEOUT=10000`, Claude Code 2.1.352 gave up on a 36-second render after 10 seconds, although progress came every 4 to 5 seconds. Without it, renders of 36 seconds and two and a half minutes came back normally. If you set `MCP_TOOL_TIMEOUT`, or your client has a short timeout of its own, keep it above the render time or ask for shorter parts. A render the client gave up on still finishes, and its files appear in `output`.
