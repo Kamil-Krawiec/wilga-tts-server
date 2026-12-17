@@ -10,7 +10,9 @@ Instructions for anyone (human or AI agent) working on this repo.
 
 ```sh
 uv sync                          # install deps (incl. dev)
-uv run pytest                    # tests
+uv run pytest                    # tests (all layers)
+uv run pytest -m "not integration"  # unit and stubbed tests only
+uv run pytest -m integration     # real Wilga (downloads models on first run)
 uv run ruff check .              # lint
 uv run ruff format .             # format (CI uses --check)
 uv run python -m wilga_tts_server  # run (currently prints the version)
