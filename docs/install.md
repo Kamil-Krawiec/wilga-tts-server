@@ -39,7 +39,7 @@ docker compose up -d
 
 The file is the same as in the README's [quick start](../README.md#quick-start), so you can also paste it from there. The `.env` file keeps the key for later `docker compose` commands. The compose file publishes the port on `127.0.0.1` only, drops all capabilities, keeps the models in the named volume `data` and mounts `./output` for the files saved by the MCP tool `speak`. It sets `OUTPUT_HOST_DIR` to that folder, so `speak` answers with paths on your machine. Run `docker compose` in the folder with `compose.yaml`, as `${PWD}` names that folder.
 
-The container runs as uid 1000, so `output` must be writable by it. On Linux that is the case when your own uid (`id -u`) is 1000; otherwise run `chmod a+w output`. If `output` is missing, Docker creates it owned by root and `speak` fails with "Permission denied".
+The container runs as uid 1000, so `output` must be writable by it. On Linux that is the case when your own uid (`id -u`) is 1000. Otherwise give uid 1000, and no one else, write access with `setfacl -m u:1000:rwx output` (from the `acl` package); you keep yours, and other local users cannot replace the files. On a filesystem without ACLs, use `sudo chown 1000 output` instead, and delete old files with `sudo`. Do not make the folder writable by everyone (`chmod a+w`): any local user could then swap a file before your agent reads it. On a shared machine, uid 1000 on the host is a real user too, who gets the same access. If `output` is missing, Docker creates it owned by root and `speak` fails with "Permission denied".
 
 To update to the newest release later, run this next to `compose.yaml`; the volume, and with it the models, is kept:
 

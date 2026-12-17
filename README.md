@@ -57,7 +57,7 @@ volumes:
   data:
 ```
 
-Then start it in that folder. On Linux the `output` folder must be writable by the container's uid 1000: if `id -u` is not 1000, also run `chmod a+w output`.
+Then start it in that folder. On Linux the `output` folder must be writable by the container's uid 1000: if `id -u` is not 1000, also run `setfacl -m u:1000:rwx output`, which gives only that user write access.
 
 ```sh
 export API_KEY=$(openssl rand -hex 32)
