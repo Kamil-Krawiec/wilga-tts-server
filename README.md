@@ -7,7 +7,7 @@ A small, self-hosted text-to-speech server with the Polish and English voices of
 - **OpenAI Speech API** (`POST /v1/audio/speech`): works with Open WebUI, n8n, the OpenAI SDK and plain `curl`.
 - **MCP** (Streamable HTTP at `/mcp`): tools `speak` and `list_voices` for AI agents such as Claude Code, Claude Desktop and Cursor.
 
-It runs on a CPU, needs no GPU, and works offline once the models (about 50 MB) are downloaded on the first start. Audio is streamed sentence by sentence as `wav`, `pcm`, `mp3` or `opus`. Images are built for amd64 and arm64.
+It runs on a CPU, needs no GPU, and works offline once the models (about 50 MB) are downloaded on the first start. Text is synthesized sentence by sentence and the audio is streamed as it is ready, as `wav`, `pcm`, `mp3` or `opus`. Images are built for amd64 and arm64.
 
 > **Non-commercial use only.** Wilga is licensed under CC BY-NC 4.0, so the Docker image, the model weights it downloads and the audio you make with it are for non-commercial use. Our own code is MIT. See [Licenses and attributions](#licenses-and-attributions).
 
@@ -31,7 +31,13 @@ Listen first: [voice samples](docs/samples/README.md).
 
 ## Quick start
 
-Every request except `GET /healthz` needs the API key as a Bearer token. Pick any long random string; the server only accepts letters, digits and `._~+/-` (as in a Bearer token).
+Every request except `GET /healthz` needs the API key as a Bearer token. Create one first, in the shell where you run the commands below (any long random string of letters, digits and `._~+/-` works):
+
+```sh
+export API_KEY=$(openssl rand -hex 32)
+```
+
+Then start the server in one of three ways.
 
 ### Docker Compose
 
@@ -41,49 +47,52 @@ Until the first release is published, build the image under the name the compose
 docker build -t kamilkrawiec/wilga-tts-server:latest https://github.com/Kamil-Krawiec/wilga-tts-server.git
 ```
 
-Then:
+Then, in the same shell:
 
 ```sh
 mkdir wilga-tts && cd wilga-tts
 curl -fsSLO https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/master/compose.yaml
-export API_KEY=$(openssl rand -hex 32)
 echo "API_KEY=$API_KEY" > .env
 docker compose up -d
 ```
 
-The first start downloads the models into the `data` volume. The server is ready when `/healthz` answers `{"status":"ok"}`:
-
-```sh
-curl http://127.0.0.1:8000/healthz
-curl http://127.0.0.1:8000/v1/audio/speech \
-  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
-  -d '{"model": "wilga", "voice": "marta", "input": "Dzień dobry! Spotkanie jest o 14:30."}' \
-  -o hello.wav
-```
-
-The compose file publishes the port on `127.0.0.1` only, drops all capabilities and keeps two named volumes: `data` (models) and `output` (files saved by the MCP tool `speak`).
+The `.env` file keeps the key for later `docker compose` commands. The compose file publishes the port on `127.0.0.1` only, drops all capabilities and keeps two named volumes: `data` (models) and `output` (files saved by the MCP tool `speak`).
 
 ### Docker
+
+With the image built as above, in the same shell:
 
 ```sh
 docker run -d --name wilga-tts -e API_KEY=$API_KEY -p 127.0.0.1:8000:8000 \
   -v wilga-data:/data -v wilga-output:/output kamilkrawiec/wilga-tts-server
 ```
 
-The image is also published as `ghcr.io/kamil-krawiec/wilga-tts-server`. The container runs as uid 1000.
+The container runs as uid 1000. From the first release on, the image will be published on Docker Hub as `kamilkrawiec/wilga-tts-server` and on GHCR as `ghcr.io/kamil-krawiec/wilga-tts-server`.
 
 ### From source with uv
 
-Needs [uv](https://docs.astral.sh/uv/) and, for `mp3` and `opus`, `ffmpeg` on `PATH`.
+Needs [uv](https://docs.astral.sh/uv/) and, for `mp3` and `opus`, `ffmpeg` on `PATH`. In the same shell:
 
 ```sh
 git clone https://github.com/Kamil-Krawiec/wilga-tts-server.git
 cd wilga-tts-server
 uv sync
-API_KEY=$API_KEY uv run python -m wilga_tts_server
+uv run python -m wilga_tts_server
 ```
 
-Without `DATA_DIR` the models go to the Hugging Face cache (`~/.cache/huggingface/hub`), and MCP files to `./output`.
+The server runs in the foreground, so send the requests below from a second terminal, after `export API_KEY=` with the same key. Without `DATA_DIR` the models go to the Hugging Face cache (`~/.cache/huggingface/hub`), and MCP files to `./output`.
+
+### First request
+
+The first start downloads the models (about 50 MB). The server accepts connections only once they are loaded, so until then `curl` reports a refused or reset connection. Wait until `/healthz` answers `{"status":"ok"}`, then synthesize:
+
+```sh
+until curl -sf http://127.0.0.1:8000/healthz; do sleep 2; done
+curl http://127.0.0.1:8000/v1/audio/speech \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"model": "wilga", "voice": "marta", "input": "Dzień dobry! Spotkanie jest o 14:30."}' \
+  -o hello.wav
+```
 
 ### systemd socket activation
 
@@ -197,7 +206,7 @@ Any client that speaks MCP over Streamable HTTP needs only the URL and a header.
 }
 ```
 
-Clients that run in a web browser send an `Origin` header; add their origin to `ALLOWED_ORIGINS` or `/mcp` answers 403.
+Clients that run in a web browser need more. Browsers send an `Origin` header, and `/mcp` answers 403 unless that origin is in `ALLOWED_ORIGINS`. That check is not CORS: the server sends no CORS headers, and a browser's preflight request (`OPTIONS` without the key) gets 401. So a browser client on another origin also needs a reverse proxy in front of the server that answers the preflight and adds the CORS headers, or it must be served from the same origin as `/mcp`.
 
 ### Voice notifications from Claude Code
 
@@ -241,7 +250,7 @@ A [hook](https://code.claude.com/docs/en/hooks) can say something when Claude Co
 | `james` | English | man | [listen](docs/samples/en-james.mp3) |
 | `henry` | English | man | [listen](docs/samples/en-henry.mp3) |
 
-Descriptions are from the [Wilga model card](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L124-L137). The language follows from the voice. Without a voice, the server uses `DEFAULT_VOICE`, which defaults to `dorota` (the default voice of the first language in `LANGUAGES`). `GET /v1/audio/voices` and the MCP tool `list_voices` list the voices of the loaded languages.
+Descriptions are from the [Wilga model card](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L124-L137). The language follows from the voice. `DEFAULT_VOICE` (by default `dorota`, the default voice of the first language in `LANGUAGES`) is used when the MCP tool `speak` gets no voice, and for OpenAI voice names such as `alloy` in the HTTP API. An HTTP request without `voice` uses the value of `model` as the voice (see [API](#api)), so always send `voice`. `GET /v1/audio/voices` and the MCP tool `list_voices` list the voices of the loaded languages.
 
 ## API
 
@@ -251,7 +260,7 @@ Descriptions are from the [Wilga model card](https://huggingface.co/lion-ai/wilg
 | `GET /v1/audio/voices` | Voices with their language |
 | `GET /v1/models` | One model, `wilga`, in OpenAI's list format |
 | `GET /v1/audio/models` | The same model in the format Open WebUI reads |
-| `GET /healthz` | `200 {"status":"ok"}` once the models are loaded, `503` before; no key needed |
+| `GET /healthz` | `200 {"status":"ok"}` when the server is ready; no key needed. The server accepts connections only after the models are loaded, so retry refused or reset connections until it answers 200 |
 | `GET /docs` | Interactive OpenAPI docs (needs the key) |
 | `/mcp` | MCP, Streamable HTTP |
 
@@ -261,16 +270,16 @@ Body of `POST /v1/audio/speech`:
 |---|---|---|
 | `model` | required | Ignored, except that it is used as the voice when `voice` is missing |
 | `input` | required | Text, at most `MAX_INPUT_CHARS` characters |
-| `voice` | `DEFAULT_VOICE` | A Wilga voice. OpenAI names (`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`, `onyx`, `sage`, `shimmer`, `verse`) get `DEFAULT_VOICE`; other unknown names get 404 |
+| `voice` | the value of `model` | A Wilga voice. OpenAI names (`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`, `onyx`, `sage`, `shimmer`, `verse`) get `DEFAULT_VOICE`; other unknown names get 404. Without `voice`, `model` is the voice, so `{"model": "wilga", "input": "..."}` gets 404 and `{"model": "dorota", "input": "..."}` works |
 | `response_format` | `wav` | `wav`, `pcm` (16-bit signed little-endian mono), `mp3` or `opus` (in Ogg). `format` is accepted as an alias |
 | `speed` | `1.0` | 0.25 to 4; larger is faster |
 | `pitch_shift` | `0.0` | -1 to 1, added to the log of the pitch (about 0.058 per semitone) |
 | `pitch_range` | `1.0` | 0 to 2, scales pitch movement |
 | `sentence_gap` | `0.0` | 0 to 5 seconds of silence between sentences |
 
-Audio is 24 kHz mono, streamed with one chunk per sentence. A streamed `wav` has a header with unknown length, which players and ffmpeg accept.
+Text is synthesized sentence by sentence, and audio is sent as soon as each sentence is ready, so playback can start before the whole text is done. HTTP chunks do not match sentences (an `mp3` or `opus` stream arrives in many small chunks), so play or save the stream as one continuous file. The audio is synthesized as 24 kHz mono; `wav`, `pcm` and `mp3` keep that rate, while Opus decoders usually output 48 kHz. A streamed `wav` has a header with unknown length, which players and ffmpeg accept.
 
-Errors are JSON `{"detail": "..."}`:
+Errors of the HTTP API are JSON `{"detail": "..."}`:
 
 | Status | When |
 |---|---|
@@ -282,7 +291,7 @@ Errors are JSON `{"detail": "..."}`:
 
 ## MCP tools
 
-The MCP server is called `wilga-tts`. It shares the engine, the queue and the limits with the HTTP API.
+The MCP server is called `wilga-tts`. It shares the engine, the queue and the limits with the HTTP API. Its errors are tool errors, not HTTP status codes: text that is too long, an unknown voice or a full queue comes back as a tool result with `isError: true` and a message, over a normal HTTP 200. MCP callers should check the tool result.
 
 - **`speak(text, voice?, speed?, format?, filename?)`**: speaks `text` (at most `MAX_INPUT_CHARS` characters). `format` is `wav`, `pcm`, `mp3` or `opus`; without it, the extension of `filename` decides, else `wav`. What it returns depends on `MCP_AUDIO_MODE`:
   - `file` (default): saves the audio in `OUTPUT_DIR` and returns JSON with the file name, duration in seconds, voice and format, e.g. `{"path": "wilga-intro.mp3", "duration_seconds": 4.2, "voice": "jerzy", "format": "mp3"}`.
@@ -296,7 +305,7 @@ Saved files are named `wilga-<filename>.<format>`. The name is reduced to ASCII 
 docker compose cp wilga-tts:/output/wilga-intro.mp3 .
 ```
 
-To have them in a host folder instead, mount one (writable by uid 1000) in place of the volume, e.g. `./output:/output`.
+To have them in a host folder instead, mount one (writable by uid 1000) in place of the volume, e.g. `./output:/output`. Give the server a folder of its own: with `OUTPUT_RETENTION_HOURS` set, cleanup deletes any old file there that matches its naming pattern (such as your own `wilga-family.wav`), not only files the server wrote.
 
 ## Configuration
 
@@ -308,15 +317,15 @@ All settings are environment variables. Invalid values stop the server at startu
 | `PORT` | `8000` | Port to listen on (all interfaces). Not used with `--sd-activate` |
 | `DATA_DIR` | Hugging Face cache; `/data` in the image | Where the models are downloaded and cached |
 | `LANGUAGES` | `pl,en` | Languages to load, comma-separated: `pl`, `en` or both. Each costs RAM |
-| `DEFAULT_VOICE` | default voice of the first language (`dorota`) | Voice for requests without one and for OpenAI voice names. Must belong to a loaded language |
+| `DEFAULT_VOICE` | default voice of the first language (`dorota`) | Voice for MCP `speak` without a voice and for OpenAI voice names in the HTTP API. Must belong to a loaded language |
 | `WILGA_THREADS` | number of CPUs the process may use | ONNX Runtime threads per synthesis |
 | `MAX_CONCURRENT_SYNTHESIS` | `1` | Sentences synthesized at the same time. Requests take turns sentence by sentence |
-| `MAX_QUEUE` | `8` | Requests in progress at once (API and MCP together); one more gets 503 with `Retry-After` |
-| `MAX_INPUT_CHARS` | `4096` | Longest `input` (API) or `text` (MCP); longer gets 400 |
+| `MAX_QUEUE` | `8` | Requests in progress at once (API and MCP together). One more gets 503 with `Retry-After` from the speech API, or a tool error from MCP `speak` |
+| `MAX_INPUT_CHARS` | `4096` | Longest `input` (speech API) or `text` (MCP `speak`). Longer gets 400 from the speech API, or a tool error from MCP |
 | `OUTPUT_DIR` | `output` (relative to the working directory); `/output` in the image | Where MCP `speak` saves files |
-| `OUTPUT_RETENTION_HOURS` | `0` | `0` keeps files forever. Otherwise each save deletes our files (`wilga-*` with an audio extension) older than this many hours; never other files or subdirectories |
+| `OUTPUT_RETENTION_HOURS` | `0` | `0` keeps files forever. Otherwise each save deletes every regular file directly in `OUTPUT_DIR` named `wilga-*` with an audio extension (`.wav`, `.pcm`, `.mp3`, `.opus`) and older than this many hours, whoever wrote it. Subdirectories, symlinks and other names are left alone. Use a directory only for this server |
 | `MCP_AUDIO_MODE` | `file` | `file`, `inline` or `both` (see [MCP tools](#mcp-tools)) |
-| `ALLOWED_ORIGINS` | none | Comma-separated origins (`scheme://host[:port]`) allowed to call `/mcp` from a browser. Requests without an `Origin` header are always allowed |
+| `ALLOWED_ORIGINS` | none | Comma-separated origins (`scheme://host[:port]`) allowed to call `/mcp` from a browser. Requests without an `Origin` header are always allowed. This is not CORS (see [Cursor and other MCP clients](#cursor-and-other-mcp-clients)) |
 
 The Hugging Face variables also apply, e.g. `HF_HUB_OFFLINE=1` (below) or `HF_HOME` when `DATA_DIR` is not set. Tuning advice for the concurrency settings is in [docs/benchmarks.md](docs/benchmarks.md#default-settings).
 
@@ -339,7 +348,7 @@ Measured results, with the full hardware of each machine, are in [docs/benchmark
 - **Browsers.** `/mcp` rejects requests whose `Origin` is not in `ALLOWED_ORIGINS`, which stops web pages (including DNS rebinding) from driving it.
 - **Least privilege.** The container runs as uid 1000; the compose file drops all capabilities and sets `no-new-privileges`.
 - **Privacy.** Request text is never logged. Error messages do not echo it.
-- **Files.** MCP output stays in `OUTPUT_DIR`, never overwrites a file and retention deletes only files the server wrote.
+- **Files.** MCP output stays in `OUTPUT_DIR` and never overwrites a file. Retention (off by default) deletes old files by name pattern (`wilga-*` with an audio extension), not by who wrote them, so keep `OUTPUT_DIR` for this server only.
 - **Load.** Input length and the number of requests in progress are bounded (`MAX_INPUT_CHARS`, `MAX_QUEUE`).
 
 Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
@@ -351,7 +360,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) (commands, lay
 ## Licenses and attributions
 
 - **Our code** is released under the [MIT License](LICENSE). It covers only the code in this repository.
-- **Wilga** (model, data and the `wilga` package) is licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/); see its [licence and attribution section](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L211-L217). The Docker image and the model weights it downloads are therefore for **non-commercial use only**, and so is the audio you generate, including the [samples](docs/samples/README.md) in this repository.
+- **Wilga**: its code, models and front-end data (the `wilga` package and the weights) are licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). The datasets it was trained on keep their own licenses (Hi-Fi TTS: CC BY 4.0; MC Speech: CC0), and it includes CMUdict and tables derived from PoliMorf (both BSD-2-Clause); see the model card's [licence and attribution section](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L211-L217). The Docker image and the model weights it downloads are therefore for **non-commercial use only**. This project also treats the audio you generate as non-commercial, including the [samples](docs/samples/README.md) in this repository (CC BY-NC 4.0).
 - Wilga's architecture [builds on tiny-voca](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L179-L186) (Apache-2.0).
 - Parts of the server are adapted from [piper-tts-http-server](https://github.com/Kamil-Krawiec/piper-tts-http-server) (MIT); the list, with links to the exact lines, is in [NOTICE.md](NOTICE.md).
 

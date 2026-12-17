@@ -4,11 +4,11 @@ The source code of this repository is licensed under the MIT License (see [LICEN
 
 ## Wilga: CC BY-NC 4.0 (non-commercial)
 
-The Wilga text-to-speech model, its training data and the `wilga` Python package are licensed under [Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/).
+The code, the models and the front-end data of the Wilga text-to-speech model (the `wilga` Python package and the weights it downloads) are licensed under [Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/). The training datasets and bundled resources keep their own licenses, as listed in the model card: Hi-Fi TTS (CC BY 4.0, the English voices), MC Speech (CC0), CMUdict (BSD-2-Clause, included) and PoliMorf (BSD-2-Clause, two tables of the Polish front end are derived from it).
 
 - The Docker image of this project and the model weights downloaded at first start are for **non-commercial use only**.
-- Audio generated with Wilga voices, including the samples in [docs/samples/](docs/samples/README.md), is treated as non-commercial too.
-- Attribution: the [licence and attribution section of the Wilga model card](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L211-L217) (revision `21dc156`) names the datasets and resources Wilga is built from. Model: <https://huggingface.co/lion-ai/wilga>. Package: <https://pypi.org/project/wilga/>. Check these pages for the authoritative license text and credits.
+- This project treats audio generated with Wilga voices as non-commercial too. The samples in [docs/samples/](docs/samples/README.md) are released under CC BY-NC 4.0.
+- Attribution: the [licence and attribution section of the Wilga model card](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L211-L217) (revision `21dc156`), lines 211–217, is the source of the categories above. Model: <https://huggingface.co/lion-ai/wilga>. Package: <https://pypi.org/project/wilga/>. Check these pages for the authoritative license text and credits.
 
 ## tiny-voca: Apache-2.0
 
