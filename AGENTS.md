@@ -13,6 +13,7 @@ uv sync                          # install deps (incl. dev); mp3/opus and their 
 uv run pytest                    # tests (all layers)
 uv run pytest -m "not integration"  # unit and stubbed tests only
 uv run pytest -m integration     # real Wilga (downloads models on first run)
+docker build -t wilga-tts-server:smoke . && WILGA_IMAGE=wilga-tts-server:smoke uv run pytest -m image  # image smoke test
 uv run ruff check .              # lint
 uv run ruff format .             # format (CI uses --check)
 API_KEY=... uv run python -m wilga_tts_server  # run the HTTP server on PORT (default 8000)
