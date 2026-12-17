@@ -1,6 +1,6 @@
 # systemd socket for wilga-tts-server: systemd listens and starts the container on the first
 # connection (socket activation).
-# Adapted from the Piper TTS server units by Piotr Minkina <piotrminkina@users.noreply.github.com>.
+# Adapted from the Piper TTS server unit (MIT): https://github.com/Kamil-Krawiec/piper-tts-http-server/blob/9eccf27ebf454a56d25e1e7255b2e2f36c30c017/systemd/piper-tts.socket#L4-L16
 #
 # Install: ~/.config/systemd/user/wilga-tts.socket, next to wilga-tts.container (see there).
 # Enable:  systemctl --user daemon-reload && systemctl --user enable --now wilga-tts.socket

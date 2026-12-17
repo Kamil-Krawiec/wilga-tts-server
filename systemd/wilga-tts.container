@@ -1,5 +1,5 @@
 # Podman Quadlet unit for wilga-tts-server, started by wilga-tts.socket on the first connection.
-# Adapted from the Piper TTS server units by Piotr Minkina <piotrminkina@users.noreply.github.com>.
+# Adapted from the Piper TTS server unit (MIT): https://github.com/Kamil-Krawiec/piper-tts-http-server/blob/9eccf27ebf454a56d25e1e7255b2e2f36c30c017/systemd/piper-tts.container#L4-L18
 #
 # Install: ~/.config/containers/systemd/wilga-tts.container
 # API key: printf '%s' "$API_KEY" | podman secret create wilga-tts-api-key -
