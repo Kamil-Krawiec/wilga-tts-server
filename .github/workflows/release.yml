@@ -16,9 +16,9 @@ permissions:
   contents: read
   packages: write # GHCR
 
-# Runs for the same tag go one after the other, not side by side.
+# Releases run one at a time, so two tags cannot push X.Y or latest at the same time.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 env:
@@ -28,6 +28,8 @@ env:
 jobs:
   release:
     runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       # The trigger already filters; still refuse anything but vX.Y.Z before touching credentials.
       - name: Check the tag is vX.Y.Z
@@ -103,6 +105,7 @@ jobs:
           labels: |
             org.opencontainers.image.licenses=MIT AND CC-BY-NC-4.0
       - name: Build and push linux/amd64 and linux/arm64
+        id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -115,28 +118,40 @@ jobs:
             type=gha,scope=ubuntu-24.04-arm
 
   check:
-    # Read every published tag without credentials, as a user would, and check both platforms.
+    # Read every published tag without credentials, as a user would. Each one must be the image
+    # index this run pushed (so a stale X.Y or latest fails) and hold linux/amd64 and linux/arm64.
     # The tags are derived from the Git tag again: a job output holding them would be dropped,
     # because they contain the Docker Hub user name, which is a secret.
     needs: release
     runs-on: ubuntu-24.04
     steps:
-      - name: Every tag is public and has linux/amd64 and linux/arm64
+      - name: Every tag is public, points to this release and has both platforms
         env:
           TAG: ${{ github.ref_name }}
+          DIGEST: ${{ needs.release.outputs.digest }}
         run: |
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::No digest from the push step: '$DIGEST'"
+            exit 1
+          fi
           version=${TAG#v}
           failed=0
           for image in "$DOCKERHUB_IMAGE" "$GHCR_IMAGE"; do
             for tag in "$version" "${version%.*}" latest; do
               ref="$image:$tag"
-              if ! platforms=$(docker buildx imagetools inspect "$ref" \
-                  --format '{{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}} {{end}}'); then
+              if ! found=$(docker buildx imagetools inspect "$ref" \
+                  --format '{{.Manifest.Digest}} {{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}} {{end}}'); then
                 echo "::error::$ref cannot be read without credentials. For GHCR, make the package public (see the top of release.yml)."
                 failed=1
                 continue
               fi
-              echo "$ref: $platforms"
+              digest=${found%% *}
+              platforms=${found#* }
+              echo "$ref: $digest $platforms"
+              if [[ "$digest" != "$DIGEST" ]]; then
+                echo "::error::$ref is $digest, not $DIGEST pushed by this run"
+                failed=1
+              fi
               for platform in linux/amd64 linux/arm64; do
                 if [[ " $platforms " != *" $platform "* ]]; then
                   echo "::error::$ref has no $platform image"
