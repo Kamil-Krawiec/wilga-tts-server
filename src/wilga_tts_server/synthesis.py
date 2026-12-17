@@ -28,8 +28,10 @@ from wilga_tts_server.config import ConfigError, Settings
 FORMATS = ("wav", "pcm", "mp3", "opus")
 MEDIA_TYPES = {"wav": "audio/wav", "pcm": "audio/pcm", "mp3": "audio/mpeg", "opus": "audio/ogg"}
 # ffmpeg output options per encoded format; the input is our 16-bit mono PCM on stdin.
+# mp3 has a constant bitrate: written to a pipe, a variable one gets no header with the length,
+# and players would guess the length (and seek) from the first frames' bitrate.
 FFMPEG_OUTPUT = {
-    "mp3": ("-c:a", "libmp3lame", "-q:a", "4", "-f", "mp3"),
+    "mp3": ("-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3"),
     "opus": ("-c:a", "libopus", "-b:a", "32k", "-page_duration", "100000", "-f", "ogg"),
 }
 SAMPLE_WIDTH = 2  # bytes per sample: 16-bit signed little-endian mono

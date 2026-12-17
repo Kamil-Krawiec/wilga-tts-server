@@ -2,7 +2,9 @@
 
 import asyncio
 import io
+import shutil
 import struct
+import subprocess
 import wave
 
 import numpy as np
@@ -599,3 +601,16 @@ def test_dialogue_and_a_short_request_take_turns_sentence_by_sentence():
 
     run(scenario())
     assert finished == ["short", "dialogue"]
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs ffprobe")
+def test_dialogue_mp3_tells_players_its_real_length(tmp_path):
+    # A pipe gives ffmpeg no way to write a VBR length header, so players estimate the length
+    # from the bitrate; it is right only for a constant bitrate.
+    engine, _ = make_engine()
+    lines = [("dorota", "Raz. " * 20), ("emma", "One. " * 40)]
+    result = dialogue(engine, lines, pause_ms=0, response_format="mp3")
+    (tmp_path / "a.mp3").write_bytes(result.audio)
+    probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]
+    seconds = float(subprocess.run([*probe, tmp_path / "a.mp3"], capture_output=True).stdout)
+    assert seconds == pytest.approx(result.seconds, abs=0.1)  # 6 s of audio
