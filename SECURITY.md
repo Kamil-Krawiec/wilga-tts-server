@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The project is a work in progress. Only the latest release (and `master`) receives security fixes.
+Only the latest release and `master` receive security fixes.
 
 ## Reporting a vulnerability
 
