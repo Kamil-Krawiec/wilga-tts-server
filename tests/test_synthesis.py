@@ -253,6 +253,40 @@ def test_render_queue_full_and_slot_released():
     run(scenario())
 
 
+@pytest.mark.parametrize("response_format", ["wav", "mp3"])
+def test_render_error_in_later_sentence_frees_the_slot(response_format):
+    engine, models = make_engine(max_queue=1)
+
+    async def scenario():
+        with pytest.raises(InvalidInput):
+            await engine.render("Raz. Longword.", response_format=response_format)
+        assert engine._in_progress == 0
+        assert (await engine.render("Dwa.", response_format=response_format))[1] > 0
+
+    run(scenario())
+    assert [call[0] for call in models["pl"].calls[1:]] == ["Raz.", "Longword.", "Dwa."]
+
+
+@pytest.mark.parametrize("response_format", ["wav", "mp3"])
+def test_cancelled_render_frees_the_slot(response_format):
+    engine, models = make_engine(delay=0.05, max_queue=1)
+
+    async def scenario():
+        task = asyncio.create_task(
+            engine.render("Raz. Dwa. Trzy. Cztery.", response_format=response_format)
+        )
+        await asyncio.sleep(0.08)  # mid-way through the second sentence
+        assert engine._in_progress == 1
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert engine._in_progress == 0
+        assert (await engine.render("Pięć.", response_format=response_format))[1] > 0
+
+    run(scenario())
+    assert "Cztery." not in [call[0] for call in models["pl"].calls]
+
+
 # Concurrency and queue
 
 

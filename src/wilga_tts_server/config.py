@@ -88,11 +88,8 @@ class Settings:
             values["mcp_audio_mode"] = mode.lower()
         if origins := env.get("ALLOWED_ORIGINS", "").strip():
             # Browsers send origins without a trailing slash; scheme and host are case-insensitive.
-            values["allowed_origins"] = tuple(
-                origin.strip().rstrip("/").lower()
-                for origin in origins.split(",")
-                if origin.strip()
-            )
+            cleaned = (origin.strip().rstrip("/").lower() for origin in origins.split(","))
+            values["allowed_origins"] = tuple(origin for origin in cleaned if origin)
         if hours := env.get("OUTPUT_RETENTION_HOURS", "").strip():
             try:
                 values["output_retention_hours"] = float(hours)

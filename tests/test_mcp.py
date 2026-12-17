@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import contextlib
+import errno
 import io
 import json
 import logging
@@ -15,10 +16,12 @@ import pytest
 from fastapi.testclient import TestClient
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from stub import RATE, make_engine
 
+from wilga_tts_server import mcp_server
 from wilga_tts_server.api import create_app
-from wilga_tts_server.mcp_server import file_stem, remove_old_files, save
+from wilga_tts_server.mcp_server import CheckOrigin, file_stem, remove_old_files, save
 
 KEY = "test-key_0123456789"
 AUTH = {"Authorization": f"Bearer {KEY}"}
@@ -277,6 +280,42 @@ def test_save_does_not_follow_a_planted_symlink(tmp_path):
     assert not (tmp_path / "missing.wav").exists()
 
 
+def fail_writes(monkeypatch):
+    """Make every file `save` opens fail on write, as a full disk would."""
+    real_fdopen = os.fdopen
+
+    class FullDisk:
+        def __init__(self, fd, mode):
+            self.file = real_fdopen(fd, mode)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            self.file.close()
+
+        def write(self, _data):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(mcp_server.os, "fdopen", FullDisk)
+
+
+def test_save_removes_a_partial_file_on_write_error(tmp_path, monkeypatch):
+    fail_writes(monkeypatch)
+    with pytest.raises(OSError) as error:
+        save(tmp_path, "wilga-a", ".wav", b"data")
+    assert error.value.errno == errno.ENOSPC
+    assert os.listdir(tmp_path) == []
+
+
+def test_write_error_is_a_tool_error_and_leaves_no_file(output, monkeypatch):
+    fail_writes(monkeypatch)
+    result = speak(output, {"filename": "x"})
+    assert result.is_error
+    assert "Could not save the file: No space left on device" in result.content[0].text
+    assert os.listdir(output) == []
+
+
 def test_traversal_in_filename_stays_in_output_dir(output):
     result = speak(output, {"filename": "../../escape.wav"})
     assert json.loads(result.content[0].text)["path"] == "wilga-escape.wav"
@@ -348,6 +387,29 @@ def test_retention_runs_on_every_save(retention_dir):
     assert (retention_dir.parent / "outside.wav").exists()
 
 
+def fail_scandir(monkeypatch):
+    def scandir(_path):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+
+    monkeypatch.setattr(mcp_server.os, "scandir", scandir)
+
+
+def test_retention_scan_error_is_logged_not_raised(tmp_path, monkeypatch, caplog):
+    fail_scandir(monkeypatch)
+    remove_old_files(tmp_path, 2)
+    assert "Could not list the output directory" in caplog.text
+
+
+def test_retention_scan_error_does_not_fail_speak(output, monkeypatch, caplog):
+    fail_scandir(monkeypatch)
+    result = speak(output, {"filename": "x"}, output_retention_hours=2, mcp_audio_mode="both")
+    assert not result.is_error
+    assert json.loads(result.content[0].text)["path"] == "wilga-x.wav"
+    assert result.content[1].type == "audio"
+    assert os.listdir(output) == ["wilga-x.wav"]
+    assert "Could not list the output directory" in caplog.text
+
+
 def test_no_retention_by_default(retention_dir):
     speak(retention_dir, {"filename": "fresh"})
     assert {"wilga-old.wav", "wilga-old.mp3"} <= set(os.listdir(retention_dir))
@@ -414,6 +476,20 @@ def test_duplicate_origin_headers_are_rejected(http):
     assert http.post("/mcp", json=INITIALIZE, headers=headers).status_code == 403
 
 
+def test_empty_origin_is_rejected_even_if_listed():
+    async def app(_scope, _receive, _send):
+        raise AssertionError("must not be reached")
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "headers": [(b"origin", b"")]}
+    asyncio.run(CheckOrigin(app, ("",))(scope, None, send))
+    assert sent[0]["status"] == 403
+
+
 def test_any_origin_is_rejected_by_default(output):
     with TestClient(make_app(output)[0]) as client:
         assert post_mcp(client, Origin="http://localhost:3000").status_code == 403
@@ -423,3 +499,25 @@ def test_any_origin_is_rejected_by_default(output):
 def test_origin_check_applies_only_to_mcp(http):
     response = http.get("/v1/models", headers={**AUTH, "Origin": "https://evil.example.com"})
     assert response.status_code == 200
+
+
+# Lifespan
+
+
+def test_engine_is_closed_when_the_mcp_session_manager_fails(output, monkeypatch):
+    app, engine, _ = make_app(output)
+
+    @contextlib.asynccontextmanager
+    async def broken_run(_self):
+        raise RuntimeError("session manager failed")
+        yield
+
+    monkeypatch.setattr(StreamableHTTPSessionManager, "run", broken_run)
+
+    async def scenario():
+        async with app.router.lifespan_context(app):
+            pass
+
+    with pytest.raises(RuntimeError, match="session manager failed"):
+        asyncio.run(scenario())
+    assert not engine.ready

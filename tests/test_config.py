@@ -59,6 +59,18 @@ def test_api_key_is_not_in_repr():
     assert "secret-key" not in repr(Settings(api_key="secret-key"))
 
 
+@pytest.mark.parametrize(
+    ("value", "origins"),
+    [
+        ("/", ()),
+        (" / , , //", ()),
+        ("https://app.example.com, /", ("https://app.example.com",)),
+    ],
+)
+def test_allowed_origins_drop_entries_left_empty(value, origins):
+    assert Settings.from_env({"ALLOWED_ORIGINS": value}).allowed_origins == origins
+
+
 def test_blank_values_mean_default():
     assert Settings.from_env({"LANGUAGES": " ", "MAX_QUEUE": ""}) == Settings.from_env({})
 

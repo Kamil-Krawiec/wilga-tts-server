@@ -118,10 +118,12 @@ def create_app(engine: Engine | None = None) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
-        await asyncio.to_thread(engine.load)  # the server accepts connections once loaded
-        async with mcp_server.session_manager.run():
-            yield
-        engine.close()
+        try:
+            await asyncio.to_thread(engine.load)  # the server accepts connections once loaded
+            async with mcp_server.session_manager.run():
+                yield
+        finally:
+            engine.close()
 
     app = FastAPI(title="wilga-tts-server", lifespan=lifespan)
 

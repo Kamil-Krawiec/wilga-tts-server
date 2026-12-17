@@ -60,7 +60,9 @@ class CheckOrigin:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         origins = Headers(scope=scope).getlist("origin")
-        if origins and (len(origins) > 1 or origins[0].lower() not in self.allowed):
+        if origins and (
+            len(origins) > 1 or not origins[0] or origins[0].lower() not in self.allowed
+        ):
             response = JSONResponse({"detail": "Origin is not allowed"}, status_code=403)
             return await response(scope, receive, send)
         await self.app(scope, receive, send)
@@ -118,7 +120,13 @@ def remove_old_files(output_dir: Path, hours: float) -> None:
     never subdirectories, symlinks (nor what they point to) or anybody else's files.
     """
     cutoff = time.time() - hours * 3600
-    with os.scandir(output_dir) as entries:
+    try:
+        entries = os.scandir(output_dir)
+    except OSError as exc:
+        # The new file is already saved; a failed cleanup must not fail the request.
+        logger.warning("Could not list the output directory: %s", exc.strerror)
+        return
+    with entries:
         for entry in entries:
             if not (entry.name.startswith(PREFIX) and entry.name.endswith(EXTENSIONS)):
                 continue
