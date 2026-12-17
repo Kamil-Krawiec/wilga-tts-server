@@ -297,8 +297,7 @@ def test_encoded_queue_full_on_first_chunk():
         with pytest.raises(QueueFull):
             await anext(engine.synthesize("Trzy.", response_format="mp3"))
         await first.aclose()
-        await asyncio.sleep(0.1)  # the feeder task closes the PCM stream; ffmpeg is reaped
-        assert engine._in_progress == 0
+        assert engine._in_progress == 0  # freed when aclose() returns
 
     run(scenario())
 

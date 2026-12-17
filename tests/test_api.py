@@ -161,22 +161,12 @@ def test_queue_full_is_503_with_retry_after():
     assert long.status_code == 200
 
 
-@pytest.mark.parametrize("response_format", ["wav", "mp3"])
-@pytest.mark.parametrize("spec_version", ["2.3", "2.4"])
-def test_client_disconnect_frees_queue_slot(response_format, spec_version):
-    """The response is abandoned mid-stream; the stream must give its queue slot back."""
-    engine, models = make_engine(delay=0.02, max_queue=1, api_key=KEY)
-    engine.load()
-    app = create_app(engine)
-    sentences = 20  # ffmpeg holds back the first few of these short stub sentences
-    request = json.dumps(
-        {
-            "model": "tts-1",
-            "voice": "dorota",
-            "input": " ".join(["Zdanie."] * sentences),
-            "response_format": response_format,
-        }
-    ).encode()
+def call_asgi(app, body, spec_version="2.4", disconnect_after=None):
+    """POST `body` to the speech endpoint the way a server would; the messages sent back.
+
+    With `disconnect_after` (seconds) the client goes away mid-stream: ASGI 2.4 servers report
+    that by failing `send`, older ones with an `http.disconnect` message.
+    """
     scope = {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": spec_version},
@@ -194,6 +184,7 @@ def test_client_disconnect_frees_queue_slot(response_format, spec_version):
         "client": ("127.0.0.1", 1234),
         "server": ("test", 80),
     }
+    request = json.dumps({"model": "tts-1", "voice": "dorota", **body}).encode()
 
     async def scenario():
         sent = []
@@ -202,27 +193,47 @@ def test_client_disconnect_frees_queue_slot(response_format, spec_version):
         async def receive():
             if received:
                 return received.pop()
-            await asyncio.sleep(0.03)  # disconnect while sentences are still coming
+            if disconnect_after is None:
+                await asyncio.Event().wait()  # the client stays
+            await asyncio.sleep(disconnect_after)
             return {"type": "http.disconnect"}
 
         async def send(message):
-            # With ASGI 2.4 a server reports a gone client by failing the send.
-            if spec_version == "2.4" and message["type"] == "http.response.body":
-                raise OSError("client disconnected")
+            if disconnect_after is not None and spec_version == "2.4":
+                if message["type"] == "http.response.body":
+                    raise OSError("client disconnected")
             sent.append(message)
 
         with contextlib.suppress(Exception):
             await app(scope, receive, send)
-        for _ in range(100):  # the mp3 feeder task closes the stream a moment later
-            if engine._in_progress == 0:
-                break
-            await asyncio.sleep(0.01)
-        await asyncio.sleep(0.1)  # let asyncio reap a killed ffmpeg before the loop closes
         return sent
 
-    sent = asyncio.run(scenario())
+    return asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("response_format", ["wav", "mp3"])
+@pytest.mark.parametrize("spec_version", ["2.3", "2.4"])
+def test_client_disconnect_frees_queue_slot(response_format, spec_version):
+    """The response is abandoned mid-stream; the stream gives its queue slot back at once."""
+    engine, models = make_engine(delay=0.02, max_queue=1, api_key=KEY)
+    engine.load()
+    sentences = 20  # ffmpeg holds back the first few of these short stub sentences
+    body = {"input": " ".join(["Zdanie."] * sentences), "response_format": response_format}
+    sent = call_asgi(create_app(engine), body, spec_version, disconnect_after=0.03)
     assert sent[0]["status"] == 200
     assert len(models["pl"].calls) < 1 + sentences  # warm-up + sentences: synthesis stopped early
+    assert engine._in_progress == 0
+
+
+@pytest.mark.parametrize("response_format", ["wav", "mp3"])
+def test_mid_stream_error_does_not_end_the_response_cleanly(response_format):
+    """A later sentence fails after headers: the client must see a broken stream, not EOF."""
+    engine, _ = make_engine(api_key=KEY)
+    engine.load()
+    body = {"input": "Raz. Longword.", "response_format": response_format}
+    sent = call_asgi(create_app(engine), body)
+    assert sent[0]["status"] == 200
+    assert not any(message.get("more_body") is False for message in sent)
     assert engine._in_progress == 0
 
 
@@ -275,6 +286,17 @@ def test_routes_require_api_key(anonymous, method, path):
 def test_documentation_with_valid_key(anonymous, path):
     response = anonymous.get(path, headers={"Authorization": f"Bearer {KEY}"})
     assert response.status_code == 200
+
+
+def test_healthz_is_503_until_models_are_loaded_and_after_close():
+    client, engine, _ = make_client()
+    assert client.get("/healthz").status_code == 503  # lifespan not run: nothing loaded
+    with client:
+        assert client.get("/healthz").status_code == 200
+    engine.close()
+    response = client.get("/healthz")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Models are not loaded"}
 
 
 def test_healthz_is_public(anonymous):

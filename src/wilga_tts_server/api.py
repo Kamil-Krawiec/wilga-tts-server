@@ -15,6 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
+from starlette.datastructures import Headers
 
 from wilga_tts_server.config import Settings
 from wilga_tts_server.synthesis import Engine, InvalidInput, QueueFull, UnknownVoice
@@ -71,9 +72,42 @@ def _error(status: int, detail: str, headers: dict[str, str] | None = None) -> J
     return JSONResponse({"detail": detail}, status_code=status, headers=headers)
 
 
+class RequireApiKey:
+    """Bearer auth for everything but `GET /healthz`; fails closed while the key is unusable.
+
+    Plain ASGI rather than `@app.middleware("http")`: that one ends a stream cleanly when it
+    fails mid-way, so a client would take truncated audio for a complete response.
+    """
+
+    def __init__(self, app, api_key: str) -> None:
+        self.app = app
+        self.api_key = api_key
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "lifespan" or (
+            scope.get("method") == "GET" and scope["path"] == "/healthz"
+        ):
+            return await self.app(scope, receive, send)
+        if not BEARER_TOKEN.fullmatch(self.api_key):
+            return await _error(503, "API key is not configured")(scope, receive, send)
+        headers = Headers(scope=scope).getlist("authorization")
+        scheme, _, token = headers[0].partition(" ") if len(headers) == 1 else ("", "", "")
+        token = token.lstrip(" ")
+        if (
+            scheme.lower() != "bearer"
+            or not BEARER_TOKEN.fullmatch(token)
+            or not hmac.compare_digest(
+                hashlib.sha256(token.encode("ascii")).digest(),
+                hashlib.sha256(self.api_key.encode("ascii")).digest(),
+            )
+        ):
+            response = _error(401, "Invalid or missing API key", {"WWW-Authenticate": "Bearer"})
+            return await response(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
 def create_app(engine: Engine | None = None) -> FastAPI:
     engine = engine or Engine(Settings.from_env())
-    api_key = engine.settings.api_key
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -83,25 +117,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
 
     app = FastAPI(title="wilga-tts-server", lifespan=lifespan)
 
-    @app.middleware("http")
-    async def require_api_key(request: Request, call_next):
-        if request.method == "GET" and request.scope["path"] == "/healthz":
-            return await call_next(request)
-        if not BEARER_TOKEN.fullmatch(api_key):
-            return _error(503, "API key is not configured")
-        headers = request.headers.getlist("authorization")
-        scheme, _, token = headers[0].partition(" ") if len(headers) == 1 else ("", "", "")
-        token = token.lstrip(" ")
-        if (
-            scheme.lower() != "bearer"
-            or not BEARER_TOKEN.fullmatch(token)
-            or not hmac.compare_digest(
-                hashlib.sha256(token.encode("ascii")).digest(),
-                hashlib.sha256(api_key.encode("ascii")).digest(),
-            )
-        ):
-            return _error(401, "Invalid or missing API key", {"WWW-Authenticate": "Bearer"})
-        return await call_next(request)
+    app.add_middleware(RequireApiKey, api_key=engine.settings.api_key)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request: Request, exc: RequestValidationError):
@@ -126,6 +142,8 @@ def create_app(engine: Engine | None = None) -> FastAPI:
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz():
+        if not engine.ready:
+            return _error(503, "Models are not loaded")
         return {"status": "ok"}
 
     @app.post("/audio/speech", include_in_schema=False)

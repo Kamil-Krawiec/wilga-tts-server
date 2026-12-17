@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
 
+import anyio
 import numpy as np
 import wilga
 
@@ -282,8 +283,8 @@ async def _encode(
     """Pipe `pcm` through ffmpeg and yield its output as it comes.
 
     The first PCM chunk is awaited before ffmpeg starts, so `QueueFull` and the first
-    sentence's errors surface on the first chunk, as with `wav` and `pcm`. Cleanup does not
-    await, so it completes even inside a cancelled task (a disconnected client).
+    sentence's errors surface on the first chunk, as with `wav` and `pcm`. Cleanup waits for the
+    feeder and ffmpeg, so the queue slot is free and ffmpeg reaped once `aclose()` returns.
     """
     try:
         first = await anext(pcm)
@@ -310,6 +311,11 @@ async def _encode(
         feeder.cancel()  # the feeder closes `pcm` itself
         if process.returncode is None:
             process.kill()
+        # Shielded: a cancelled caller (a client gone under ASGI < 2.4) still frees the slot
+        # and reaps ffmpeg before this returns. Both steps finish quickly after cancel/kill.
+        with anyio.CancelScope(shield=True):
+            await asyncio.wait([feeder])
+            await process.wait()
 
 
 async def _feed(stdin: asyncio.StreamWriter, first: bytes, pcm: AsyncIterator[bytes]) -> None:
