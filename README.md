@@ -159,7 +159,7 @@ Use an **HTTP Request** node (or any HTTP client) with:
 
 - Method `POST`, URL `http://127.0.0.1:8000/v1/audio/speech`
 - Header `Authorization: Bearer <your key>`
-- JSON body `{"model": "wilga", "voice": "dorota", "input": "...", "response_format": "mp3"}`
+- JSON body `{"model": "wilga", "voice": "dorota", "input": "Dzień dobry.", "response_format": "mp3"}`
 - Response format: file (binary)
 
 This is the same request as the `curl` example in [Quick start](#quick-start).
@@ -270,7 +270,7 @@ Body of `POST /v1/audio/speech`:
 |---|---|---|
 | `model` | required | Ignored, except that it is used as the voice when `voice` is missing |
 | `input` | required | Text, at most `MAX_INPUT_CHARS` characters |
-| `voice` | the value of `model` | A Wilga voice. OpenAI names (`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`, `onyx`, `sage`, `shimmer`, `verse`) get `DEFAULT_VOICE`; other unknown names get 404. Without `voice`, `model` is the voice, so `{"model": "wilga", "input": "..."}` gets 404 and `{"model": "dorota", "input": "..."}` works |
+| `voice` | the value of `model` | A Wilga voice. OpenAI names (`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`, `onyx`, `sage`, `shimmer`, `verse`) get `DEFAULT_VOICE`; other unknown names get 404. Without `voice`, `model` is the voice, so `{"model": "wilga", "input": "Dzień dobry."}` gets 404 and `{"model": "dorota", "input": "Dzień dobry."}` works |
 | `response_format` | `wav` | `wav`, `pcm` (16-bit signed little-endian mono), `mp3` or `opus` (in Ogg). `format` is accepted as an alias |
 | `speed` | `1.0` | 0.25 to 4; larger is faster |
 | `pitch_shift` | `0.0` | -1 to 1, added to the log of the pitch (about 0.058 per semitone) |
