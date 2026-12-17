@@ -152,15 +152,28 @@ One more run with the default settings is left out. Its concurrency part was cle
 
 With the default settings and **8** concurrent paragraph requests (`MAX_QUEUE`), measured with the script's `measure()` over 3 rounds, throughput was 18.5×. First audio had a median of 1.77 s and a maximum of 3.33 s.
 
-### Machine 2: the maintainer's PC
+### Machine 2: the maintainer's MacBook, Apple M1 Pro, 8 cores
 
-> **Placeholder: not measured yet.** The maintainer runs the commands below on their PC and pastes both outputs here (one Wilga block and one Piper block), as for machine 1:
->
-> ```sh
-> uv sync
-> uv run scripts/bench.py
-> uv run --with piper-tts==1.9.2 scripts/bench.py --engine piper
-> ```
+A laptop, not a server. One run per engine at default settings, no reruns. Only the summary of the run is recorded here, not the full tables of machine 1: the short and paragraph texts, the concurrency tables and the model load time are not included.
+
+- Date: 2026-12-17 UTC
+- CPU: Apple M1 Pro
+- Cores: 8
+- RAM: 16 GiB
+- OS: macOS 26.6.1
+- Architecture: arm64
+- Load average (1, 5, 15 min) before the run: 2.20 1.57 1.43, with 80.6% CPU idle
+- CPU used elsewhere: Linux-only, so interference during the macOS run could not be assessed.
+- Timings: medians of five requests for the long text (4096 characters). Peak RAM covers the full run.
+
+| | Wilga 0.3.0 (`dorota`) | Piper 1.9.2 (`gosia`) |
+|---|---|---|
+| Real time, long text | 40.7× | 40.8× |
+| First audio, long text (s) | 0.195 | 0.175 |
+| Total, long text (s) | 7.335 | 6.843 |
+| Peak RAM (MiB) | 365 | 550 |
+
+On the long text Piper took about 6.7% less wall time (6.843 s against 7.335 s), and Wilga's process needed about 185 MiB less peak RAM. The real-time figures are within 0.1× of each other. This is one run per engine, so differences of a few percent may be noise. It compares speed and memory only, not voice quality.
 
 ## Default settings
 
@@ -177,4 +190,4 @@ The defaults stay as they are: `WILGA_THREADS` = number of usable cores, `MAX_CO
   - Throughput does not change with load (18–19.5×).
   - Eight requests in progress still give first audio within a few seconds on 2 cores. A larger queue would only make waits longer on such a machine. A faster machine can raise it.
 
-These are numbers from one 2-core machine. They should be checked against machine 2 before anyone changes a default.
+The reasons come from one 2-core machine. Machine 2 ran only the default settings, so it does not test them. Check them on a machine with more cores before anyone changes a default.
