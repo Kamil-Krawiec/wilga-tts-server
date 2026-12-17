@@ -220,7 +220,11 @@ A [hook](https://code.claude.com/docs/en/hooks) can say something when Claude Co
 }
 ```
 
-`ffplay` comes with ffmpeg. Any player that reads WAV from standard input works too, such as `paplay` or `aplay` on Linux.
+`ffplay` comes with ffmpeg. Any player that reads WAV from standard input works too, such as `paplay` or `aplay` on Linux. On macOS without ffmpeg, save an MP3 and play it with `afplay`:
+
+```json
+"command": "curl -sS http://127.0.0.1:8000/v1/audio/speech -H \"Authorization: Bearer $WILGA_API_KEY\" -H 'Content-Type: application/json' -d '{\"model\": \"wilga\", \"voice\": \"zosia\", \"input\": \"Gotowe.\", \"response_format\": \"mp3\"}' -o /tmp/wilga-done.mp3 && afplay /tmp/wilga-done.mp3"
+```
 
 ## Voices
 
