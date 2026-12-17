@@ -194,6 +194,99 @@ def test_input_limit_is_inclusive():
     assert run(collect(engine.synthesize("Raz dwa 3.")))
 
 
+# Whole files (render)
+
+
+def test_render_wav_has_real_sizes_and_duration():
+    engine, models = make_engine()
+    data, seconds = run(engine.render("Raz. Dwa.", "marta", speed=2))
+    with wave.open(io.BytesIO(data)) as f:
+        assert f.getnframes() == 2 * RATE // 10
+    assert struct.unpack_from("<I", data, 40)[0] == len(data) - 44
+    assert seconds == pytest.approx(0.2)
+    assert models["pl"].calls[-1][1] == "marta"
+    assert models["pl"].calls[-1][2]["speed"] == 2.0
+
+
+def test_render_pcm_is_raw():
+    engine, _ = make_engine()
+    data, seconds = run(engine.render("Raz.", response_format="pcm"))
+    assert len(data) == RATE // 10 * 2
+    assert seconds == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize(("response_format", "magic"), [("mp3", b"ID3"), ("opus", b"OggS")])
+def test_render_encoded(response_format, magic):
+    engine, _ = make_engine()
+    data, seconds = run(engine.render("Raz. Dwa.", response_format=response_format))
+    assert data.startswith(magic) and len(data) > 100
+    assert seconds == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        ({"response_format": "aac"}, InvalidInput),
+        ({"voice": "nobody"}, UnknownVoice),
+        ({"text": "x" * 4097}, InvalidInput),
+        ({"speed": 0}, InvalidInput),
+    ],
+)
+def test_render_errors(args, error):
+    engine, models = make_engine()
+    with pytest.raises(error):
+        run(engine.render(**{"text": "Raz.", **args}))
+    assert not models["pl"].calls[1:]  # only the warm-up: rejected before synthesis
+
+
+def test_render_queue_full_and_slot_released():
+    engine, _ = make_engine(max_queue=1)
+
+    async def scenario():
+        first = engine.synthesize("Raz. Dwa.")
+        await anext(first)
+        with pytest.raises(QueueFull):
+            await engine.render("Trzy.")
+        await first.aclose()
+        assert (await engine.render("Cztery."))[1] > 0
+
+    run(scenario())
+
+
+@pytest.mark.parametrize("response_format", ["wav", "mp3"])
+def test_render_error_in_later_sentence_frees_the_slot(response_format):
+    engine, models = make_engine(max_queue=1)
+
+    async def scenario():
+        with pytest.raises(InvalidInput):
+            await engine.render("Raz. Longword.", response_format=response_format)
+        assert engine._in_progress == 0
+        assert (await engine.render("Dwa.", response_format=response_format))[1] > 0
+
+    run(scenario())
+    assert [call[0] for call in models["pl"].calls[1:]] == ["Raz.", "Longword.", "Dwa."]
+
+
+@pytest.mark.parametrize("response_format", ["wav", "mp3"])
+def test_cancelled_render_frees_the_slot(response_format):
+    engine, models = make_engine(delay=0.05, max_queue=1)
+
+    async def scenario():
+        task = asyncio.create_task(
+            engine.render("Raz. Dwa. Trzy. Cztery.", response_format=response_format)
+        )
+        await asyncio.sleep(0.08)  # mid-way through the second sentence
+        assert engine._in_progress == 1
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert engine._in_progress == 0
+        assert (await engine.render("Pięć.", response_format=response_format))[1] > 0
+
+    run(scenario())
+    assert "Cztery." not in [call[0] for call in models["pl"].calls]
+
+
 # Concurrency and queue
 
 

@@ -1,0 +1,547 @@
+"""MCP tests through the SDK client, with a stubbed Wilga model (mp3/opus use the real ffmpeg)."""
+
+import asyncio
+import base64
+import contextlib
+import errno
+import io
+import json
+import logging
+import os
+import time
+import wave
+
+import httpx2
+import pytest
+from fastapi.testclient import TestClient
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from stub import RATE, make_engine
+
+from wilga_tts_server import mcp_server
+from wilga_tts_server.api import create_app
+from wilga_tts_server.mcp_server import CheckOrigin, file_stem, remove_old_files, save
+
+KEY = "test-key_0123456789"
+AUTH = {"Authorization": f"Bearer {KEY}"}
+SECRET = "Tajny tekst."  # request text that must never show up in logs
+# A JSON-RPC message the endpoint answers without a session (stateless mode).
+INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"},
+    },
+}
+MCP_HEADERS = {"Accept": "application/json, text/event-stream", **AUTH}
+
+
+@pytest.fixture
+def output(tmp_path):
+    return tmp_path / "output"
+
+
+def make_app(output_dir, **settings):
+    engine, models = make_engine(load=False, api_key=KEY, output_dir=output_dir, **settings)
+    return create_app(engine), engine, models
+
+
+@contextlib.asynccontextmanager
+async def connect(app):
+    """An SDK client talking Streamable HTTP to `app`, with the app's lifespan running."""
+    async with app.router.lifespan_context(app):
+        http = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), headers=AUTH)
+        async with http, Client(streamable_http_client("http://test/mcp", http_client=http)) as c:
+            yield c
+
+
+def call(app, tool, arguments=None):
+    async def scenario():
+        async with connect(app) as client:
+            return await client.call_tool(tool, arguments or {})
+
+    return asyncio.run(scenario())
+
+
+def speak(output_dir, arguments, **settings):
+    return call(make_app(output_dir, **settings)[0], "speak", {"text": "Raz. Dwa.", **arguments})
+
+
+def server_logs(caplog):
+    """Captured log text without the test client's own records (it logs what it sends)."""
+    return "\n".join(
+        record.getMessage() for record in caplog.records if not record.name.startswith("mcp.client")
+    )
+
+
+def wav_frames(data):
+    with wave.open(io.BytesIO(data)) as f:
+        assert (f.getnchannels(), f.getsampwidth(), f.getframerate()) == (1, 2, RATE)
+        return f.getnframes()
+
+
+# Tools
+
+
+def test_lists_both_tools_with_server_name(output):
+    async def scenario():
+        async with connect(make_app(output)[0]) as client:
+            return await client.list_tools(), client.server_info
+
+    tools, info = asyncio.run(scenario())
+    assert {tool.name for tool in tools.tools} == {"speak", "list_voices"}
+    speak_tool = next(tool for tool in tools.tools if tool.name == "speak")
+    assert set(speak_tool.input_schema["properties"]) == {
+        "text",
+        "voice",
+        "speed",
+        "format",
+        "filename",
+    }
+    assert speak_tool.input_schema["required"] == ["text"]
+    assert info.name == "wilga-tts"
+
+
+def test_list_voices_has_languages_and_default(output):
+    result = call(make_app(output, default_voice="marta")[0], "list_voices")
+    assert not result.is_error
+    assert result.structured_content == {
+        "default_voice": "marta",
+        "voices": [
+            {"id": "dorota", "language": "pl"},
+            {"id": "marta", "language": "pl"},
+            {"id": "emma", "language": "en"},
+        ],
+    }
+
+
+# Audio modes
+
+
+def test_file_mode_saves_a_complete_wav_and_describes_it(output):
+    app, _, models = make_app(output)
+    result = call(app, "speak", {"text": "Raz. Dwa.", "speed": 2, "filename": "intro"})
+    assert not result.is_error
+    assert [block.type for block in result.content] == ["text"]
+    info = json.loads(result.content[0].text)
+    assert info == {
+        "path": "wilga-intro.wav",
+        "duration_seconds": 0.2,
+        "voice": "dorota",
+        "format": "wav",
+    }
+    assert os.listdir(output) == ["wilga-intro.wav"]
+    assert wav_frames((output / "wilga-intro.wav").read_bytes()) == 2 * RATE // 10
+    assert models["pl"].calls[-1][2]["speed"] == 2.0
+
+
+def test_file_mode_without_filename_gets_a_unique_name(output):
+    first = json.loads(speak(output, {}).content[0].text)["path"]
+    second = json.loads(speak(output, {"voice": "emma", "text": "One."}).content[0].text)
+    assert first != second["path"]
+    assert first.startswith("wilga-") and first.endswith(".wav")
+    assert second["voice"] == "emma"
+    assert sorted(os.listdir(output)) == sorted([first, second["path"]])
+
+
+def test_inline_mode_returns_audio_and_writes_nothing(output):
+    result = speak(output, {"filename": "x"}, mcp_audio_mode="inline")
+    assert not result.is_error
+    [audio] = result.content
+    assert audio.type == "audio" and audio.mime_type == "audio/wav"
+    assert wav_frames(base64.b64decode(audio.data)) == 2 * RATE // 10
+    assert not output.exists()
+
+
+def test_both_mode_saves_and_returns_the_same_audio(output):
+    result = speak(output, {"format": "mp3"}, mcp_audio_mode="both")
+    text, audio = result.content
+    path = json.loads(text.text)["path"]
+    assert audio.mime_type == "audio/mpeg"
+    assert base64.b64decode(audio.data) == (output / path).read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "name", "magic"),
+    [
+        ({"format": "opus", "filename": "a"}, "wilga-a.opus", b"OggS"),
+        ({"format": "pcm", "filename": "a"}, "wilga-a.pcm", b""),
+        ({"filename": "a.MP3"}, "wilga-a.mp3", b"ID3"),  # format from the extension
+        ({"format": "wav", "filename": "a.mp3"}, "wilga-a.wav", b"RIFF"),  # format wins
+        ({"filename": "a.txt"}, "wilga-a-txt.wav", b"RIFF"),  # not an audio extension
+    ],
+)
+def test_format_decides_the_extension(output, arguments, name, magic):
+    result = speak(output, arguments)
+    info = json.loads(result.content[0].text)
+    assert info["path"] == name
+    assert (output / name).read_bytes().startswith(magic)
+
+
+# Errors
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"voice": "nobody"}, "unknown voice"),
+        ({"format": "aac"}, "response_format must be one of"),
+        ({"text": "x" * 4097}, "longer than 4096"),
+        ({"text": ""}, "nothing to pronounce"),
+        ({"speed": 0}, "speed must be between"),
+        ({"text": f"Longword {SECRET}"}, "word too long"),
+    ],
+)
+def test_invalid_arguments_are_tool_errors_and_write_nothing(output, caplog, arguments, message):
+    with caplog.at_level(logging.DEBUG):
+        result = speak(output, arguments)
+    assert result.is_error
+    assert message in result.content[0].text
+    assert "Tajny" not in result.content[0].text
+    assert "Tajny" not in server_logs(caplog)
+    assert not output.exists()
+
+
+def test_queue_full_is_a_tool_error(output):
+    app, engine, _ = make_app(output, max_queue=1)
+
+    async def scenario():
+        async with connect(app) as client:
+            busy = engine.synthesize("Raz. Dwa.")
+            await anext(busy)  # holds the only slot
+            try:
+                return await client.call_tool("speak", {"text": "Trzy."})
+            finally:
+                await busy.aclose()
+
+    result = asyncio.run(scenario())
+    assert result.is_error
+    assert "busy" in result.content[0].text
+    assert not output.exists()
+
+
+def test_request_text_is_not_logged(output, caplog):
+    with caplog.at_level(logging.DEBUG):
+        result = speak(output, {"text": SECRET}, mcp_audio_mode="both")
+    assert not result.is_error
+    assert "Tajny" not in server_logs(caplog)
+
+
+# File names
+
+
+@pytest.mark.parametrize(
+    ("filename", "stem"),
+    [
+        ("intro", "wilga-intro"),
+        ("Odcinek 1: wstęp!.wav", "wilga-Odcinek-1-wstep"),
+        ("Dzień dobry", "wilga-Dzien-dobry"),
+        ("Głos.wav", "wilga-Glos"),
+        ("Łódź", "wilga-Lodz"),
+        ("../../etc/passwd", "wilga-etc-passwd"),
+        ("/tmp/abs.mp3", "wilga-tmp-abs"),
+        ("..\\..\\win.opus", "wilga-win"),
+        ("a/../../b", "wilga-a-b"),
+        ("my.episode.v2", "wilga-my-episode-v2"),
+        ("wilga-already", "wilga-already"),
+        ("nul\x00byte", "wilga-nul-byte"),
+        ("x" * 200, "wilga-" + "x" * 64),
+    ],
+)
+def test_file_stem_is_sanitized(filename, stem):
+    assert file_stem(filename) == stem
+
+
+@pytest.mark.parametrize("filename", [None, "", "..", ".", "/", ".wav", "日本", "---"])
+def test_file_stem_falls_back_to_a_generated_name(filename):
+    stem = file_stem(filename)
+    assert stem.startswith("wilga-2") and len(stem) == len("wilga-20261217-120000-abcdef")
+
+
+def test_save_never_overwrites(tmp_path):
+    (tmp_path / "wilga-a.wav").write_bytes(b"old")
+    assert save(tmp_path, "wilga-a", ".wav", b"new") == "wilga-a-2.wav"
+    assert save(tmp_path, "wilga-a", ".wav", b"newer") == "wilga-a-3.wav"
+    assert (tmp_path / "wilga-a.wav").read_bytes() == b"old"
+    assert (tmp_path / "wilga-a-2.wav").read_bytes() == b"new"
+
+
+def test_save_does_not_follow_a_planted_symlink(tmp_path):
+    output, outside = tmp_path / "output", tmp_path / "outside.wav"
+    output.mkdir()
+    outside.write_bytes(b"precious")
+    (output / "wilga-a.wav").symlink_to(outside)
+    (output / "wilga-b.wav").symlink_to(tmp_path / "missing.wav")  # dangling
+    assert save(output, "wilga-a", ".wav", b"new") == "wilga-a-2.wav"
+    assert save(output, "wilga-b", ".wav", b"new") == "wilga-b-2.wav"
+    assert outside.read_bytes() == b"precious"
+    assert not (tmp_path / "missing.wav").exists()
+
+
+def fail_writes(monkeypatch):
+    """Make every file `save` opens fail on write, as a full disk would."""
+    real_fdopen = os.fdopen
+
+    class FullDisk:
+        def __init__(self, fd, mode):
+            self.file = real_fdopen(fd, mode)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            self.file.close()
+
+        def write(self, _data):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(mcp_server.os, "fdopen", FullDisk)
+
+
+def test_save_removes_a_partial_file_on_write_error(tmp_path, monkeypatch):
+    fail_writes(monkeypatch)
+    with pytest.raises(OSError) as error:
+        save(tmp_path, "wilga-a", ".wav", b"data")
+    assert error.value.errno == errno.ENOSPC
+    assert os.listdir(tmp_path) == []
+
+
+def test_write_error_is_a_tool_error_and_leaves_no_file(output, monkeypatch):
+    fail_writes(monkeypatch)
+    result = speak(output, {"filename": "x"})
+    assert result.is_error
+    assert "Could not save the file: No space left on device" in result.content[0].text
+    assert os.listdir(output) == []
+
+
+def test_traversal_in_filename_stays_in_output_dir(output):
+    result = speak(output, {"filename": "../../escape.wav"})
+    assert json.loads(result.content[0].text)["path"] == "wilga-escape.wav"
+    assert os.listdir(output) == ["wilga-escape.wav"]
+    assert sorted(os.listdir(output.parent)) == ["output"]
+
+
+def test_unwritable_output_dir_is_a_tool_error(tmp_path):
+    (tmp_path / "file").write_bytes(b"")
+    result = speak(tmp_path / "file" / "output", {})  # cannot create a directory under a file
+    assert result.is_error
+    assert "Could not save the file" in result.content[0].text
+
+
+def test_output_dir_is_created(tmp_path):
+    output = tmp_path / "a" / "b"
+    speak(output, {"filename": "x"})
+    assert os.listdir(output) == ["wilga-x.wav"]
+
+
+# Retention
+
+
+def age(path, hours):
+    old = time.time() - hours * 3600
+    os.utime(path, (old, old), follow_symlinks=False)
+
+
+@pytest.fixture
+def retention_dir(tmp_path):
+    """An output directory with our old and new files and things retention must not touch."""
+    output = tmp_path / "output"
+    (output / "wilga-dir.wav").mkdir(parents=True)  # a directory with our name
+    (output / "wilga-dir.wav" / "wilga-inner.wav").write_bytes(b"")
+    (tmp_path / "outside.wav").write_bytes(b"precious")
+    (output / "wilga-link.wav").symlink_to(tmp_path / "outside.wav")
+    for name in ["wilga-old.wav", "wilga-old.mp3", "wilga-new.wav", "notes.txt", "other.wav"]:
+        (output / name).write_bytes(b"")
+    for name in ["wilga-old.wav", "wilga-old.mp3", "notes.txt", "other.wav", "wilga-dir.wav"]:
+        age(output / name, 3)
+    age(output / "wilga-dir.wav" / "wilga-inner.wav", 3)
+    age(output / "wilga-link.wav", 3)
+    age(tmp_path / "outside.wav", 3)
+    (output / "wilga-x.txt").write_bytes(b"")  # our prefix, not our extension
+    age(output / "wilga-x.txt", 3)
+    return output
+
+
+def test_retention_deletes_only_our_old_files(retention_dir):
+    remove_old_files(retention_dir, 2)
+    assert sorted(os.listdir(retention_dir)) == [
+        "notes.txt",
+        "other.wav",
+        "wilga-dir.wav",
+        "wilga-link.wav",
+        "wilga-new.wav",
+        "wilga-x.txt",
+    ]
+    assert os.listdir(retention_dir / "wilga-dir.wav") == ["wilga-inner.wav"]
+    assert (retention_dir.parent / "outside.wav").read_bytes() == b"precious"
+
+
+def test_retention_runs_on_every_save(retention_dir):
+    result = speak(retention_dir, {"filename": "fresh"}, output_retention_hours=2)
+    assert not result.is_error
+    names = set(os.listdir(retention_dir))
+    assert "wilga-fresh.wav" in names and "wilga-new.wav" in names
+    assert not names & {"wilga-old.wav", "wilga-old.mp3"}
+    assert (retention_dir.parent / "outside.wav").exists()
+
+
+@pytest.fixture(params=["open", "iterate"])
+def broken_listing(request, monkeypatch):
+    """Listing OUTPUT_DIR fails when it is opened, or later while reading its entries."""
+    real_scandir = os.scandir
+
+    class FailsWhileReading:
+        def __init__(self, path):
+            self.listing = real_scandir(path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            self.listing.close()
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+        def close(self):
+            self.listing.close()
+
+    def fails_on_open(_path):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+
+    scandir = fails_on_open if request.param == "open" else FailsWhileReading
+    monkeypatch.setattr(mcp_server.os, "scandir", scandir)
+
+
+def test_retention_scan_error_is_logged_not_raised(tmp_path, broken_listing, caplog):
+    remove_old_files(tmp_path, 2)
+    assert "Could not list the output directory" in caplog.text
+
+
+def test_retention_scan_error_does_not_fail_speak(output, broken_listing, caplog):
+    result = speak(output, {"filename": "x"}, output_retention_hours=2, mcp_audio_mode="both")
+    assert not result.is_error
+    assert json.loads(result.content[0].text)["path"] == "wilga-x.wav"
+    assert result.content[1].type == "audio"
+    assert os.listdir(output) == ["wilga-x.wav"]
+    assert "Could not list the output directory" in caplog.text
+
+
+def test_no_retention_by_default(retention_dir):
+    speak(retention_dir, {"filename": "fresh"})
+    assert {"wilga-old.wav", "wilga-old.mp3"} <= set(os.listdir(retention_dir))
+
+
+def test_no_retention_in_inline_mode(retention_dir):
+    speak(retention_dir, {}, output_retention_hours=2, mcp_audio_mode="inline")
+    assert {"wilga-old.wav", "wilga-old.mp3"} <= set(os.listdir(retention_dir))
+
+
+# Auth and Origin
+
+
+@pytest.fixture
+def http(output):
+    with TestClient(make_app(output, allowed_origins=("https://app.example.com",))[0]) as client:
+        yield client
+
+
+def post_mcp(client, **headers):
+    return client.post("/mcp", json=INITIALIZE, headers={**MCP_HEADERS, **headers})
+
+
+def test_mcp_requires_api_key(http):
+    response = http.post("/mcp", json=INITIALIZE, headers={"Authorization": "Bearer wrong"})
+    assert response.status_code == 401
+    assert http.post("/mcp", json=INITIALIZE).status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+
+
+def test_mcp_fails_closed_without_configured_key(output):
+    engine, _ = make_engine(load=False, output_dir=output)
+    with TestClient(create_app(engine)) as client:
+        assert post_mcp(client).status_code == 503
+
+
+@pytest.mark.parametrize("origin", [None, "https://app.example.com", "HTTPS://App.Example.com"])
+def test_known_or_missing_origin_passes(http, origin):
+    headers = {"Origin": origin} if origin else {}
+    response = post_mcp(http, **headers)
+    assert response.status_code == 200
+    assert "wilga-tts" in response.text
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://evil.example.com",
+        "http://app.example.com",  # other scheme
+        "https://app.example.com:8443",  # other port
+        "https://app.example.com.evil.com",
+        "null",
+        "",
+    ],
+)
+def test_unknown_origin_is_rejected(http, origin):
+    response = post_mcp(http, Origin=origin)
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Origin is not allowed"}
+
+
+def test_duplicate_origin_headers_are_rejected(http):
+    headers = [(k, v) for k, v in MCP_HEADERS.items()] + [("Origin", "https://app.example.com")] * 2
+    assert http.post("/mcp", json=INITIALIZE, headers=headers).status_code == 403
+
+
+def test_empty_origin_is_rejected_even_if_listed():
+    async def app(_scope, _receive, _send):
+        raise AssertionError("must not be reached")
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "headers": [(b"origin", b"")]}
+    asyncio.run(CheckOrigin(app, ("",))(scope, None, send))
+    assert sent[0]["status"] == 403
+
+
+def test_any_origin_is_rejected_by_default(output):
+    with TestClient(make_app(output)[0]) as client:
+        assert post_mcp(client, Origin="http://localhost:3000").status_code == 403
+        assert post_mcp(client).status_code == 200
+
+
+def test_origin_check_applies_only_to_mcp(http):
+    response = http.get("/v1/models", headers={**AUTH, "Origin": "https://evil.example.com"})
+    assert response.status_code == 200
+
+
+# Lifespan
+
+
+def test_engine_is_closed_when_the_mcp_session_manager_fails(output, monkeypatch):
+    app, engine, _ = make_app(output)
+
+    @contextlib.asynccontextmanager
+    async def broken_run(_self):
+        raise RuntimeError("session manager failed")
+        yield
+
+    monkeypatch.setattr(StreamableHTTPSessionManager, "run", broken_run)
+
+    async def scenario():
+        async with app.router.lifespan_context(app):
+            pass
+
+    with pytest.raises(RuntimeError, match="session manager failed"):
+        asyncio.run(scenario())
+    assert not engine.ready
