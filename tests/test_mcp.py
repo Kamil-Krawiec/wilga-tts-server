@@ -263,6 +263,8 @@ def test_long_text_is_cut_between_words_with_a_warning(output):
         ("Raz dwa trzy", 8, "Raz dwa"),
         ("Raz dwa trzy", 6, "Raz"),
         ("Razdwatrzy", 4, "Razd"),
+        (" abcdefg", 5, " abcd"),
+        ("   abc def", 5, "   ab"),
     ],
 )
 def test_truncate(text, limit, cut):

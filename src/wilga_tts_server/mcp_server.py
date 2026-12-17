@@ -111,8 +111,9 @@ def truncate(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     cut = text[:limit]
-    if not text[limit].isspace() and (last_word := re.search(r"\s\S*$", cut)):
-        cut = cut[: last_word.start()]
+    # Drop the word cut in half, unless it is the first word: then keep its start.
+    if not text[limit].isspace() and (last_word := re.search(r"\S\s+\S*$", cut)):
+        cut = cut[: last_word.start() + 1]
     return cut.rstrip()
 
 
