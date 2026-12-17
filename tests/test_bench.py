@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 from pathlib import Path
 
+import pytest
 from stub import make_engine
 
 from wilga_tts_server.config import Settings
@@ -45,6 +46,16 @@ def test_cpu_model_from_proc_cpuinfo():
     x86 = "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD EPYC 7B13\nflags\t: fpu\n"
     assert bench.cpu_model(x86) == "AMD EPYC 7B13"
     assert bench.cpu_model("processor\t: 0\nBogoMIPS\t: 50.00\n") is None
+
+
+def test_disturbance_subtracts_this_process_and_reports_steal():
+    # /proc/stat "cpu" ticks: user nice system idle iowait irq softirq steal guest guest_nice
+    before = [100, 0, 50, 1000, 0, 0, 0, 10, 0, 0]
+    after = [400, 0, 150, 1100, 5, 0, 0, 30, 0, 0]
+    # 4 s busy on the machine, 3 s of it ours, during 2 s on 2 cores; 0.2 s stolen
+    others, steal = bench.disturbance(before, after, own=3.0, wall=2.0, cores=2, hz=100)
+    assert others == pytest.approx(0.25)
+    assert steal == pytest.approx(0.05)
 
 
 def test_single_rows_take_the_median_per_text():

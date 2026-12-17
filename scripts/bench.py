@@ -259,6 +259,25 @@ def peak_rss() -> str:
     return f"{peak / (2**20 if sys.platform == 'darwin' else 2**10):.0f}"  # bytes on macOS
 
 
+def proc_stat() -> list[int] | None:
+    """The machine's CPU time counters, in ticks (Linux only)."""
+    try:
+        return [int(n) for n in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:]]
+    except OSError:
+        return None
+
+
+def disturbance(before, after, own: float, wall: float, cores: int, hz: int):
+    """Shares of the machine's CPU time during a run used by other processes and stolen by the
+    hypervisor (a VPS neighbour). `own` is this process's CPU seconds over the same `wall`."""
+    user, nice, system, _idle, _iowait, irq, softirq, steal = (
+        b - a for a, b in zip(before[:8], after[:8], strict=True)
+    )
+    capacity = wall * cores
+    busy = (user + nice + system + irq + softirq) / hz
+    return (busy - own) / capacity, steal / hz / capacity
+
+
 def loadavg() -> str:
     try:
         return " ".join(f"{load:.2f}" for load in os.getloadavg())
@@ -384,10 +403,23 @@ def main(argv: list[str]) -> None:
     engine.load()
     facts["Model load and warm-up"] = f"{time.perf_counter() - start:.1f} s"
     rss_loaded = peak_rss()
+    stat, cpu, wall = proc_stat(), time.process_time(), time.perf_counter()
     try:
         single, rounds = asyncio.run(measure(engine, the_plan))
     finally:
         engine.close()
+    if stat:
+        others, steal = disturbance(
+            stat,
+            proc_stat(),
+            own=time.process_time() - cpu,
+            wall=time.perf_counter() - wall,
+            cores=os.cpu_count(),
+            hz=os.sysconf("SC_CLK_TCK"),
+        )
+        facts["CPU used elsewhere during the measurement"] = (
+            f"{others:.0%} by other processes, {steal:.0%} hypervisor steal"
+        )
     facts["Peak RAM (MiB)"] = (
         f"{rss_imports} after imports, {rss_loaded} after model load, {peak_rss()} at the end"
     )
