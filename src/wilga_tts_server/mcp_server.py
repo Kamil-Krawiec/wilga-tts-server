@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 PREFIX = "wilga-"
 EXTENSIONS = tuple(f".{fmt}" for fmt in FORMATS)
 MAX_STEM = 64  # characters of a caller's file name we keep
+POLISH_L = str.maketrans("łŁ", "lL")
 MAX_SUFFIX = 1000  # name-2 ... name-999 are tried before giving up
 
 
@@ -80,6 +81,8 @@ def file_stem(filename: str | None) -> str:
         base, dot, extension = filename.rpartition(".")
         if dot and extension.lower() in FORMATS:
             filename = base
+        # NFKD splits ą, ć, ń, ó, ... into a letter and an accent; ł has no decomposition.
+        filename = filename.translate(POLISH_L)
         ascii_name = unicodedata.normalize("NFKD", filename).encode("ascii", "ignore").decode()
         stem = re.sub(r"[^A-Za-z0-9_-]+", "-", ascii_name).strip("-_")
         stem = stem.removeprefix(PREFIX)[:MAX_STEM].strip("-_")

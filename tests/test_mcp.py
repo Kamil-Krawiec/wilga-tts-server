@@ -240,6 +240,8 @@ def test_request_text_is_not_logged(output, caplog):
         ("intro", "wilga-intro"),
         ("Odcinek 1: wstęp!.wav", "wilga-Odcinek-1-wstep"),
         ("Dzień dobry", "wilga-Dzien-dobry"),
+        ("Głos.wav", "wilga-Glos"),
+        ("Łódź", "wilga-Lodz"),
         ("../../etc/passwd", "wilga-etc-passwd"),
         ("/tmp/abs.mp3", "wilga-tmp-abs"),
         ("..\\..\\win.opus", "wilga-win"),
@@ -254,7 +256,7 @@ def test_file_stem_is_sanitized(filename, stem):
     assert file_stem(filename) == stem
 
 
-@pytest.mark.parametrize("filename", [None, "", "..", ".", "/", ".wav", "łł", "---"])
+@pytest.mark.parametrize("filename", [None, "", "..", ".", "/", ".wav", "日本", "---"])
 def test_file_stem_falls_back_to_a_generated_name(filename):
     stem = file_stem(filename)
     assert stem.startswith("wilga-2") and len(stem) == len("wilga-20261217-120000-abcdef")
