@@ -5,9 +5,10 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-from stub import make_engine
+from stub import StubModel, make_engine
 
-from wilga_tts_server.config import Settings
+from wilga_tts_server.config import ConfigError, Settings
+from wilga_tts_server.synthesis import Engine
 
 SCRIPT = Path(__file__).parent.parent / "scripts" / "bench.py"
 spec = importlib.util.spec_from_file_location("bench", SCRIPT)
@@ -95,9 +96,10 @@ def test_table_is_markdown():
 
 
 def test_measure_and_report_on_a_stub():
-    engine, _ = make_engine()
+    engine, models = make_engine(delay=0.02, max_concurrent_synthesis=2)
     plan = bench.Plan(texts=("short",), repeats=1, rounds=1, concurrency=(1, 2))
     single, rounds = asyncio.run(bench.measure(engine, plan))
+    assert models["pl"].max_running == 2  # the concurrent requests really overlapped
     assert [len(runs) for runs in single.values()] == [1]
     assert [len(runs) for runs, _ in rounds[2]] == [2]
     run = single["short"][0]
@@ -107,3 +109,53 @@ def test_measure_and_report_on_a_stub():
     assert "- Engine: stub" in text
     assert "| short |" in text
     assert "| 2 | 1 |" in text
+
+
+@pytest.mark.parametrize(
+    ("engine", "env", "languages", "voice"),
+    [
+        ("wilga", {}, ("pl",), "dorota"),
+        ("wilga", {"LANGUAGES": "en,pl", "DEFAULT_VOICE": "emma"}, ("en", "pl"), "dorota"),
+        ("piper", {"LANGUAGES": "pl,en", "DEFAULT_VOICE": "dorota"}, ("pl",), "gosia"),
+    ],
+)
+def test_settings_pin_the_polish_voice(engine, env, languages, voice):
+    settings = bench.bench_settings(engine, {"MAX_QUEUE": "4", **env})
+    assert settings.languages == languages
+    assert settings.default_voice == voice
+    assert settings.max_queue == 4  # the rest still comes from the environment
+
+
+def test_wilga_settings_require_polish():
+    with pytest.raises(ConfigError, match="pl"):
+        bench.bench_settings("wilga", {"LANGUAGES": "en"})
+
+
+def load_stub(engine, env):
+    """An engine on stub models with the benchmark's settings; Piper's stub has one voice."""
+    loaded = {}
+
+    def load_model(language, _settings):
+        loaded[language] = StubModel(language)
+        if engine == "piper":
+            loaded[language].voices = ("gosia",)
+            loaded[language].default_voice = "gosia"
+        return loaded[language]
+
+    stub = Engine(bench.bench_settings(engine, env), load_model=load_model)
+    stub.load()
+    return stub, loaded
+
+
+def test_wilga_with_english_first_still_speaks_polish():
+    engine, models = load_stub("wilga", {"LANGUAGES": "en,pl", "DEFAULT_VOICE": "emma"})
+    plan = bench.Plan(texts=("short",), repeats=1, rounds=1, concurrency=(1,))
+    asyncio.run(bench.measure(engine, plan))
+    assert len(models["en"].calls) == 1  # the warm-up only
+    assert {voice for _, voice, _ in models["pl"].calls[1:]} == {"dorota"}
+
+
+def test_piper_loads_polish_once_whatever_the_environment():
+    engine, models = load_stub("piper", {"LANGUAGES": "pl,en", "DEFAULT_VOICE": "dorota"})
+    assert list(models) == ["pl"]
+    assert engine.default_voice == "gosia"

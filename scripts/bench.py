@@ -12,7 +12,9 @@ then Markdown tables ready for docs/benchmarks.md.
     uv run --with piper-tts==1.9.2 scripts/bench.py --engine piper   # the same with Piper
 
 WILGA_THREADS, MAX_CONCURRENT_SYNTHESIS, MAX_QUEUE and DATA_DIR are read from the environment as
-in the server (WILGA_THREADS also limits Piper's threads). LANGUAGES defaults to `pl` here.
+in the server (WILGA_THREADS also limits Piper's threads). The voice is pinned to `dorota`
+(Wilga) or `gosia` (Piper), as the texts are Polish. LANGUAGES defaults to `pl` and must include
+it; Piper loads its one Polish voice whatever LANGUAGES says.
 """
 
 import argparse
@@ -34,7 +36,7 @@ import numpy as np
 import wilga
 from huggingface_hub import hf_hub_download
 
-from wilga_tts_server.config import Settings
+from wilga_tts_server.config import ConfigError, Settings
 from wilga_tts_server.synthesis import SAMPLE_WIDTH, Engine, load_wilga
 
 # Our own text (about the golden oriole, "wilga" in Polish), wrapped here only to fit the source;
@@ -114,6 +116,9 @@ TEXTS = {
 }
 CONCURRENT_TEXT = "paragraph"
 
+# Polish voices, pinned so the environment cannot switch the benchmark to another voice.
+VOICES = {"wilga": "dorota", "piper": "gosia"}
+
 # Piper voice for the comparison: the one piper-tts-http-server uses, pinned to a repo commit.
 PIPER_REPO = "rhasspy/piper-voices"
 PIPER_REVISION = "614fc090ceb399b07c52e6c9e4c8cc6523a44b9f"
@@ -139,6 +144,17 @@ class Run:
     first: float  # seconds to the first audio chunk
     total: float  # seconds to the end of the stream
     audio: float  # seconds of audio
+
+
+def bench_settings(engine: str, env) -> Settings:
+    """The server's settings from `env`, with the engine's Polish voice pinned."""
+    pinned = {"DEFAULT_VOICE": VOICES[engine]}
+    if engine == "piper":
+        pinned["LANGUAGES"] = "pl"  # one Polish voice; a second language would load it again
+    settings = Settings.from_env({"LANGUAGES": "pl", **env, **pinned})
+    if "pl" not in settings.languages:
+        raise ConfigError("LANGUAGES must include pl: the benchmark texts are Polish")
+    return settings
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -185,8 +201,8 @@ class Piper:
     """A Piper voice behind the engine's `Model` interface, so both engines take the same path."""
 
     language = "pl"
-    voices = ("gosia",)
-    default_voice = "gosia"
+    voices = (VOICES["piper"],)
+    default_voice = VOICES["piper"]
 
     def __init__(self, settings: Settings) -> None:
         import onnxruntime
@@ -365,7 +381,10 @@ def report(facts: dict[str, str], single, rounds) -> str:
 def main(argv: list[str]) -> None:
     args = parse_args(argv)
     the_plan = plan(args.quick)
-    settings = Settings.from_env({"LANGUAGES": "pl", **os.environ})
+    try:
+        settings = bench_settings(args.engine, os.environ)
+    except ConfigError as error:
+        sys.exit(str(error))
     if settings.max_queue < max(the_plan.concurrency):
         sys.exit(f"MAX_QUEUE must be at least {max(the_plan.concurrency)} for this benchmark")
     facts = {
@@ -390,6 +409,7 @@ def main(argv: list[str]) -> None:
             f"wilga {version('wilga')}, model {wilga.REPO_ID}@{Path(model).parts[-3][:7]}, "
             f"onnxruntime {version('onnxruntime')}"
         )
+    facts["Voice"] = settings.default_voice
     facts["Settings"] = (
         f"WILGA_THREADS={settings.wilga_threads}, "
         f"MAX_CONCURRENT_SYNTHESIS={settings.max_concurrent_synthesis}, "
