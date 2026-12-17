@@ -56,6 +56,7 @@ def test_disturbance_subtracts_this_process_and_reports_steal():
     others, steal = bench.disturbance(before, after, own=3.0, wall=2.0, cores=2, hz=100)
     assert others == pytest.approx(0.25)
     assert steal == pytest.approx(0.05)
+    assert bench.disturbance(before, after, own=4.5, wall=2.0, cores=2, hz=100)[0] == 0
 
 
 def test_single_rows_take_the_median_per_text():

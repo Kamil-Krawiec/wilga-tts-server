@@ -275,7 +275,8 @@ def disturbance(before, after, own: float, wall: float, cores: int, hz: int):
     )
     capacity = wall * cores
     busy = (user + nice + system + irq + softirq) / hz
-    return (busy - own) / capacity, steal / hz / capacity
+    # max(): ticks are coarser than process_time, so an idle machine can come out slightly < 0
+    return max(0.0, busy - own) / capacity, steal / hz / capacity
 
 
 def loadavg() -> str:
