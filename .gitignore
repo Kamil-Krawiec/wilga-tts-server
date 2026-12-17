@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# uv
+.python-version
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Local agent / editor config
+CLAUDE.local.md
+AGENTS.local.md
+.claude/settings.local.json
+.idea/
+.vscode/
+
+# Maintainer's private notes and plan (never commit)
+.local/
+
+# Runtime
+output/
+data/

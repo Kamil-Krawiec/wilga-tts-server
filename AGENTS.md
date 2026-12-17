@@ -1,0 +1,50 @@
+# AGENTS.md
+
+Instructions for anyone (human or AI agent) working on this repo.
+
+## Project
+
+`wilga-tts-server`: self-hosted TTS server with Wilga voices (PL/EN, CPU, offline after first model download). One engine, two protocols: OpenAI Speech API (`/v1/audio/speech`) and MCP (`/mcp`, Streamable HTTP). Unofficial community project; never call it "official".
+
+## Commands
+
+```sh
+uv sync                          # install deps (incl. dev)
+uv run pytest                    # tests
+uv run ruff check .              # lint
+uv run ruff format .             # format (CI uses --check)
+uv run python -m wilga_tts_server  # run (currently prints the version)
+uv run scripts/bench.py --quick  # benchmark (once it exists)
+```
+
+## Scope
+
+In: `POST /v1/audio/speech`, `GET /v1/audio/voices`, `GET /v1/models`, public `GET /healthz`, MCP tools `speak` and `list_voices`; formats `wav`, `pcm` (native), `mp3`, `opus` (ffmpeg pipe); Polish and English Wilga voices; weights downloaded on first start, offline afterwards.
+
+Out (do not add without an issue and agreement): STT, Realtime API, WebSocket, Wyoming / Home Assistant, other TTS backends, `aac`/`flac`, per-client rate limiting, per-OpenAI-voice mapping, file download links for MCP output.
+
+Design constraints: only `synthesis.py` touches Wilga; the synthesis semaphore covers a single sentence so requests interleave; the queue is bounded (overflow returns 503 with `Retry-After`); input is capped by `MAX_INPUT_CHARS`; auth is a single `API_KEY` (Bearer) and fails closed; the container runs as a non-root user.
+
+## Layout (src/wilga_tts_server/)
+
+| Module | Role |
+|---|---|
+| `config.py` | Environment variables and validation |
+| `synthesis.py` | The only module touching Wilga: model loading, sentence split, semaphore, queue, wav/pcm encoding, ffmpeg pipe |
+| `api.py` | FastAPI app, auth middleware, OpenAI endpoints |
+| `mcp_server.py` | MCP tools `speak` and `list_voices`, mounted at `/mcp`, calls `synthesis.py` |
+| `__main__.py` | HTTP start and `--sd-activate` |
+
+Create modules only when a change needs them.
+
+## Rules
+
+- KISS and YAGNI. Check "Scope" above before adding a feature.
+- Python 3.12, `uv`, ruff clean. Add dependencies only when the step needs them.
+- Never log request text. Never write outside `OUTPUT_DIR`. Auth is fail-closed.
+- **Every PR passes all three test layers**: unit with stubbed Wilga, API/MCP with stub, integration with real Wilga. Put the result in the PR description. Layers not built yet are skipped; say so.
+- **A PR touching synthesis, concurrency, encoding or dependencies also runs `scripts/bench.py --quick`** and pastes the result together with the hardware (CPU, cores, RAM, OS, arch).
+- **Never present claimed performance as measured.** Keep creator-claimed and our-measured numbers separate.
+- Do not use the word "official" for this project. Image and model are non-commercial only (see [NOTICE.md](NOTICE.md)).
+- Keep personal or machine-specific config out of git: use `CLAUDE.local.md`, `AGENTS.local.md`, `.claude/settings.local.json` (all git-ignored).
+- Work in small PRs from a branch; open as Draft, mark Ready when CI is green.
