@@ -5,6 +5,8 @@ Two kinds of numbers live here, and they are kept apart:
 - **Claimed by the creators**: what the authors of Wilga and Piper publish, with a link to the source. We did not reproduce these.
 - **Measured by us**: output of [`scripts/bench.py`](../scripts/bench.py) on a named machine, with its full hardware.
 
+In short: on both measured machines (a 2-vCPU x86_64 VPS and an Apple M1 Pro laptop), Wilga synthesizes many times faster than real time, at a speed close to Piper's and with less peak RAM. The first audio of a request arrives after its first sentence instead of after the whole text. Under concurrent load, requests share the CPU sentence by sentence, so a short request does not wait for a long one to finish.
+
 ## How to run
 
 ```sh
