@@ -1,33 +1,41 @@
 name: Release
 
-# Publishes the image only for a plain version tag (vX.Y.Z) or a GitHub Release with such a tag.
-# Pre-release and build-metadata tags (v1.2.3-rc.1, v1.2.3+test) would overwrite X.Y.Z, X.Y or
-# latest, so they never match.
+# Publishes the image when a plain version tag (vX.Y.Z) is pushed, which also happens when a GitHub
+# Release is created with a new tag. A Release alone does not trigger it: a Release for a pushed tag
+# would publish the same image twice. Pre-release and build-metadata tags (v1.2.3-rc.1, v1.2.3+test)
+# would overwrite X.Y.Z, X.Y or latest, so they never match.
+#
+# GHCR makes a new package private. After the first release, open the package settings
+# (https://github.com/users/Kamil-Krawiec/packages/container/wilga-tts-server/settings), choose
+# "Change visibility" and "Public", then re-run the failed "check" job.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
-  release:
-    types: [published]
 
 permissions:
   contents: read
   packages: write # GHCR
 
-# A release and its tag run one after the other, not side by side.
+# Releases run one at a time, so two tags cannot push X.Y or latest at the same time. `queue: max`
+# keeps every waiting release (up to 100) instead of cancelling all but the newest one. GitHub does
+# not guarantee their order, so the release job moves X.Y and latest only for the newest tag.
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: release
+  queue: max
 
 env:
   DOCKERHUB_IMAGE: kamilkrawiec/wilga-tts-server
   GHCR_IMAGE: ghcr.io/kamil-krawiec/wilga-tts-server
-  CACHE: kamilkrawiec/wilga-tts-server:buildcache
 
 jobs:
   release:
     runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      minor: ${{ steps.moving.outputs.minor }}
+      latest: ${{ steps.moving.outputs.latest }}
     steps:
-      # A Release can carry any tag; refuse anything but vX.Y.Z before touching credentials.
+      # The trigger already filters; still refuse anything but vX.Y.Z before touching credentials.
       - name: Check the tag is vX.Y.Z
         env:
           TAG: ${{ github.ref_name }}
@@ -37,6 +45,22 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # all tags, for the next step
+      # A release of an older version (or one that waited behind a newer one) must not move X.Y or
+      # latest back. X.Y moves only for the newest X.Y.* tag, latest only for the newest tag.
+      - name: Decide whether X.Y and latest move
+        id: moving
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          tags=$(git tag --list | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
+          minor=${TAG%.*}
+          newest=$(tail -n 1 <<< "$tags")
+          newest_minor=$(awk -F. -v m="$minor" '$1 "." $2 == m' <<< "$tags" | tail -n 1)
+          echo "minor=$([[ "$TAG" == "$newest_minor" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "latest=$([[ "$TAG" == "$newest" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "$TAG: newest overall $newest, newest in ${minor#v} $newest_minor"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -50,6 +74,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Build each platform into the local image store, smoke-test both, then push both.
+      # The layers come from the caches the CI image job writes on master for the same Dockerfile
+      # (a tag run can read the default branch's caches). Nothing is cached in a registry, so no
+      # cache tag shows up next to the published images.
       - name: Build amd64 for the smoke test
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -57,7 +84,9 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: wilga-tts-server:smoke-amd64
-          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-from: |
+            type=gha,scope=ubuntu-24.04
+            type=gha,scope=ubuntu-24.04-arm
       - name: Build arm64 for the smoke test (QEMU)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -65,7 +94,9 @@ jobs:
           platforms: linux/arm64
           load: true
           tags: wilga-tts-server:smoke-arm64
-          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-from: |
+            type=gha,scope=ubuntu-24.04
+            type=gha,scope=ubuntu-24.04-arm
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           enable-cache: true
@@ -86,14 +117,17 @@ jobs:
           images: |
             ${{ env.DOCKERHUB_IMAGE }}
             ${{ env.GHCR_IMAGE }}
-          # X.Y.Z, X.Y and (by default, for these) latest
+          # X.Y.Z always; X.Y and latest only when this is the newest tag (see above)
+          flavor: |
+            latest=${{ steps.moving.outputs.latest }}
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.moving.outputs.minor }}
           # The action would set MIT from the repo; the image also contains the CC BY-NC 4.0 model code.
           labels: |
             org.opencontainers.image.licenses=MIT AND CC-BY-NC-4.0
       - name: Build and push linux/amd64 and linux/arm64
+        id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -101,5 +135,56 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=registry,ref=${{ env.CACHE }}
-          cache-to: type=registry,ref=${{ env.CACHE }},mode=max
+          cache-from: |
+            type=gha,scope=ubuntu-24.04
+            type=gha,scope=ubuntu-24.04-arm
+
+  check:
+    # Read every published tag without credentials, as a user would. Each one must be the image
+    # index this run pushed (so a stale X.Y or latest fails) and hold linux/amd64 and linux/arm64.
+    # The tags are derived from the Git tag again: a job output holding them would be dropped,
+    # because they contain the Docker Hub user name, which is a secret.
+    needs: release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every tag is public, points to this release and has both platforms
+        env:
+          TAG: ${{ github.ref_name }}
+          DIGEST: ${{ needs.release.outputs.digest }}
+          MINOR: ${{ needs.release.outputs.minor }}
+          LATEST: ${{ needs.release.outputs.latest }}
+        run: |
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::No digest from the push step: '$DIGEST'"
+            exit 1
+          fi
+          version=${TAG#v}
+          tags=("$version")
+          [[ "$MINOR" == true ]] && tags+=("${version%.*}")
+          [[ "$LATEST" == true ]] && tags+=(latest)
+          failed=0
+          for image in "$DOCKERHUB_IMAGE" "$GHCR_IMAGE"; do
+            for tag in "${tags[@]}"; do
+              ref="$image:$tag"
+              if ! found=$(docker buildx imagetools inspect "$ref" \
+                  --format '{{.Manifest.Digest}} {{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}} {{end}}'); then
+                echo "::error::$ref cannot be read without credentials. For GHCR, make the package public (see the top of release.yml)."
+                failed=1
+                continue
+              fi
+              digest=${found%% *}
+              platforms=${found#* }
+              echo "$ref: $digest $platforms"
+              if [[ "$digest" != "$DIGEST" ]]; then
+                echo "::error::$ref is $digest, not $DIGEST pushed by this run"
+                failed=1
+              fi
+              for platform in linux/amd64 linux/arm64; do
+                if [[ " $platforms " != *" $platform "* ]]; then
+                  echo "::error::$ref has no $platform image"
+                  failed=1
+                fi
+              done
+            done
+          done
+          exit "$failed"

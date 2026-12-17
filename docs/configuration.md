@@ -1,0 +1,21 @@
+# Configuration
+
+All settings are environment variables. Invalid values stop the server at startup with a message. With Docker Compose, put them in the `environment:` section of `compose.yaml` (or in `.env` and reference them there); with `docker run`, pass them with `-e`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `API_KEY` | none | Bearer key for everything except `GET /healthz`. While it is unset or not a valid token, every protected request gets 503. Any long random string of letters, digits and `._~+/-` works, e.g. `openssl rand -hex 32` |
+| `PORT` | `8000` | Port to listen on (all interfaces). Not used with `--sd-activate` |
+| `DATA_DIR` | Hugging Face cache; `/data` in the image | Where the models are downloaded and cached |
+| `LANGUAGES` | `pl,en` | Languages to load, comma-separated: `pl`, `en` or both. Each costs RAM |
+| `DEFAULT_VOICE` | default voice of the first language (`dorota`) | Voice for MCP `speak` without a voice and for OpenAI voice names in the HTTP API. Must belong to a loaded language |
+| `WILGA_THREADS` | number of CPUs the process may use | ONNX Runtime threads per synthesis |
+| `MAX_CONCURRENT_SYNTHESIS` | `1` | Sentences synthesized at the same time. Requests take turns sentence by sentence |
+| `MAX_QUEUE` | `8` | Requests in progress at once (API and MCP together). One more gets 503 with `Retry-After` from the speech API, or a tool error from MCP `speak` |
+| `MAX_INPUT_CHARS` | `4096` | Longest `input` (speech API) or `text` (MCP `speak`). Longer gets 400 from the speech API, or a tool error from MCP |
+| `OUTPUT_DIR` | `output` (relative to the working directory); `/output` in the image | Where MCP `speak` saves files |
+| `OUTPUT_RETENTION_HOURS` | `0` | `0` keeps files forever. Otherwise each save deletes every regular file directly in `OUTPUT_DIR` named `wilga-*` with an audio extension (`.wav`, `.pcm`, `.mp3`, `.opus`) and older than this many hours, whoever wrote it. Subdirectories, symlinks and other names are left alone. Use a directory only for this server |
+| `MCP_AUDIO_MODE` | `file` | `file`, `inline` or `both` (see [MCP tools](api.md#mcp-tools)) |
+| `ALLOWED_ORIGINS` | none | Comma-separated origins (`scheme://host[:port]`) allowed to call `/mcp` from a browser. Requests without an `Origin` header are always allowed. This is not CORS (see [Cursor and other MCP clients](clients.md#cursor-and-other-mcp-clients)) |
+
+The Hugging Face variables also apply, e.g. `HF_HUB_OFFLINE=1` (see [Offline and air-gapped use](install.md#offline-and-air-gapped-use)) or `HF_HOME` when `DATA_DIR` is not set. Tuning advice for the concurrency settings is in [benchmarks.md](benchmarks.md#default-settings).

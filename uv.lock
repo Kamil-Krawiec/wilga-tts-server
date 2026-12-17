@@ -773,7 +773,7 @@ wheels = [
 
 [[package]]
 name = "wilga-tts-server"
-version = "0.0.1"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
@@ -794,7 +794,7 @@ dev = [
 requires-dist = [
     { name = "anyio", specifier = ">=4" },
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "mcp", specifier = ">=2.3.0" },
+    { name = "mcp", specifier = ">=2.3" },
     { name = "uvicorn", specifier = ">=0.32" },
     { name = "wilga", specifier = ">=0.3,<0.4" },
 ]
