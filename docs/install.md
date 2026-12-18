@@ -109,7 +109,7 @@ uv sync
 uv run python -m wilga_tts_server
 ```
 
-The server runs in the foreground, so send requests from a second terminal, after `export API_KEY=` with the same key. Without `DATA_DIR` the models go to the Hugging Face cache (`~/.cache/huggingface/hub`), and MCP files to `./output`. All settings are in [configuration.md](configuration.md).
+Started this way, the server listens on all IPv4 interfaces (`0.0.0.0`) on `PORT`, so other machines can reach it unless a firewall blocks the port. It runs in the foreground, so send requests from a second terminal, after `export API_KEY=` with the same key. Without `DATA_DIR` the models go to the Hugging Face cache (`~/.cache/huggingface/hub`), and MCP files to `./output`. All settings are in [configuration.md](configuration.md).
 
 ## First request
 

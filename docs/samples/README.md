@@ -1,6 +1,6 @@
 # Listen
 
-Everything on this page was made by this server and is not edited afterwards: [every voice](#all-voices) reading the same sentence, a [technical text](#technical-text) that is also our pronunciation audit, [Wilga next to Piper](#wilga-and-piper) on the same paragraph, and two short [podcasts](#podcasts). All clips are mono mp3 at 64 kbit/s.
+This server made all the clips except the Piper comparison recording, and none is edited afterwards. The page has [every voice](#all-voices) reading the same sentence, a [technical text](#technical-text) that is also our pronunciation audit, [Wilga next to Piper](#wilga-and-piper) on the same paragraph, and two short [podcasts](#podcasts). All clips are mono mp3 at 64 kbit/s.
 
 ## All voices
 

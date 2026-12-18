@@ -21,7 +21,7 @@ Polish and English voices for your AI agents and your apps, running on your own 
 |---|---|
 | **Talking agents** | Claude Code and Codex say aloud what they did when they finish a task, and Claude Code tells you when it needs your permission. Each project gets its own voice, so parallel agents are easy to tell apart. [Your agent speaks](https://kamil-krawiec.github.io/wilga-tts-server/narrator/) |
 | **Podcasts with subtitles** | Your agent writes a script from a PDF, a README or your code, and the server reads it with two or more voices into one audio file with `.srt` subtitles. The audio is made on your machine; the script is written by your agent, so with a cloud agent your source goes to its provider. [Podcasts](https://kamil-krawiec.github.io/wilga-tts-server/podcast/) |
-| **OpenAI-compatible, self-hosted** | `POST /v1/audio/speech` for any OpenAI-compatible app, and the MCP tools `speak`, `speak_dialogue` and `list_voices` for agents. One API key, bound to `127.0.0.1` by default. [OpenAI API](https://kamil-krawiec.github.io/wilga-tts-server/clients/) · [MCP](https://kamil-krawiec.github.io/wilga-tts-server/mcp/) |
+| **OpenAI-compatible, self-hosted** | `POST /v1/audio/speech` for any OpenAI-compatible app, and the MCP tools `speak`, `speak_dialogue` and `list_voices` for agents. One API key; the Docker and Compose examples publish the port on `127.0.0.1` only. [OpenAI API](https://kamil-krawiec.github.io/wilga-tts-server/clients/) · [MCP](https://kamil-krawiec.github.io/wilga-tts-server/mcp/) |
 | **Offline on a CPU** | amd64 or arm64, no GPU. About 50 MB of models are downloaded on the first start; after that no network is needed. Measured by us: about 19× faster than real time on a 2-vCPU VPS and 40× on an Apple M1 Pro. [Benchmarks](https://kamil-krawiec.github.io/wilga-tts-server/benchmarks/) |
 
 ## Quick start
@@ -36,7 +36,7 @@ curl -sSf --retry 60 --retry-all-errors --retry-delay 2 http://127.0.0.1:8000/v1
   -o hello.wav
 ```
 
-The first start downloads the models; until they are loaded, `curl` prints an error and tries again every 2 seconds. Then play `hello.wav`. Docker Compose, which also keeps the files your agent makes, is in [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/).
+This publishes the port on `127.0.0.1` only. The first start downloads the models; until they are loaded, `curl` prints an error and tries again every 2 seconds. Then play `hello.wav`. Docker Compose, which also keeps the files your agent makes, is in [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/).
 
 ## Voices
 
@@ -69,7 +69,7 @@ The full docs are at **[kamil-krawiec.github.io/wilga-tts-server](https://kamil-
 
 ## Security
 
-One `API_KEY` protects everything except `/healthz` and fails closed (503 without a key). The port is bound to `127.0.0.1`; put a TLS reverse proxy in front for remote access. The container runs without root, and request text is never logged. More, and how to report a vulnerability privately: [SECURITY.md](SECURITY.md).
+One `API_KEY` protects everything except `/healthz` and fails closed (503 without a key). The Docker and Compose examples publish the port on `127.0.0.1` only. Started directly with Python (`python -m wilga_tts_server`), the server listens on all IPv4 interfaces (`0.0.0.0`), so other machines can reach it unless a firewall blocks the port. For remote access, put a TLS reverse proxy in front. The container runs without root, and request text is never logged. More, and how to report a vulnerability privately: [SECURITY.md](SECURITY.md).
 
 ## Contributing
 

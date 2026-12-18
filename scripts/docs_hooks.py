@@ -64,6 +64,10 @@ def on_page_markdown(markdown, page, config, files):
                 return f"]({relative(ROOT_PAGES[path], anchor)})"
             kind = "tree" if target.is_dir() else "blob"
             return f"]({REPO}/{kind}/master/{path}" + (f"#{anchor}" if anchor else "") + ")"
+        if not src_dir.is_relative_to(docs):
+            # A root page: MkDocs would resolve the link from docs/ and could find a namesake there
+            # (api.md -> docs/api.md), although the link is broken on GitHub.
+            log.warning("%s: link to a missing file: %s", page.file.src_uri, url)
         return match.group(0)  # broken: --strict reports it
 
     return LINK.sub(fix, markdown)
