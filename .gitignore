@@ -32,3 +32,6 @@ AGENTS.local.md
 # Runtime
 output/
 data/
+
+# Docs site build output
+site/

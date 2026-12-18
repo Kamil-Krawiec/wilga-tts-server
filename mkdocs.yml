@@ -1,0 +1,91 @@
+# The docs site, built from docs/ plus README.md, SECURITY.md and CHANGELOG.md (see scripts/docs_hooks.py).
+# Preview: uv run --group docs mkdocs serve. CI builds it with --strict and deploys master to GitHub Pages.
+site_name: wilga-tts-server
+site_description: Fast, offline Polish and English text-to-speech for apps (OpenAI API) and AI agents (MCP).
+site_url: https://kamil-krawiec.github.io/wilga-tts-server/
+repo_url: https://github.com/Kamil-Krawiec/wilga-tts-server
+repo_name: Kamil-Krawiec/wilga-tts-server
+edit_uri: ""
+copyright: Unofficial community project. Code MIT; Wilga voices and audio CC BY-NC 4.0, non-commercial use only.
+
+# The Docker Hub overview (published by the release workflow), not a page of the site.
+exclude_docs: |
+  dockerhub.md
+
+nav:
+  - Home: index.md
+  - Install: install.md
+  - Your agent speaks: narrator.md
+  - Podcasts: podcast.md
+  - MCP: mcp.md
+  - OpenAI API:
+      - Clients: clients.md
+      - API reference: api.md
+  - Listen: samples/README.md
+  - Configuration: configuration.md
+  - Benchmarks: benchmarks.md
+  - Security: security.md
+  - Changelog: changelog.md
+
+theme:
+  name: material
+  icon:
+    logo: material/bird
+    repo: fontawesome/brands/github
+  palette:
+    # The wilga (golden oriole) is black and yellow.
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: black
+      accent: amber
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: amber
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+  features:
+    - content.code.copy
+    - navigation.footer
+    - navigation.instant
+    - navigation.top
+    - search.highlight
+    - search.suggest
+
+plugins:
+  - search
+
+hooks:
+  - scripts/docs_hooks.py
+
+# Files outside docs/ that mkdocs serve reloads on.
+watch:
+  - README.md
+  - SECURITY.md
+  - CHANGELOG.md
+  - scripts/docs_hooks.py
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.details
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn

@@ -8,6 +8,7 @@ The code, the models and the front-end data of the Wilga text-to-speech model (t
 
 - The Docker image of this project and the model weights downloaded at first start are for **non-commercial use only**.
 - This project treats audio generated with Wilga voices as non-commercial too. The samples in [docs/samples/](docs/samples/README.md) are released under CC BY-NC 4.0.
+- One of those samples, `compare-piper.mp3`, is made with Piper and its voice `pl_PL-gosia-medium` for comparison and is released under the same license; its credits are in the [samples' license section](docs/samples/README.md#license).
 - Attribution: the [licence and attribution section of the Wilga model card](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L211-L217) (revision `21dc156`), lines 211–217, is the source of the categories above. Model: <https://huggingface.co/lion-ai/wilga>. Package: <https://pypi.org/project/wilga/>. Check these pages for the authoritative license text and credits.
 
 ## tiny-voca: Apache-2.0

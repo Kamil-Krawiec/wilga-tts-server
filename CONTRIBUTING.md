@@ -9,6 +9,7 @@ Thanks for helping! Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first.
 3. Set up: `uv sync`.
 4. Make a focused change. Keep it simple (KISS, YAGNI) and stay within scope (see "Scope" in [AGENTS.md](AGENTS.md)).
 5. Run `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest`.
+   For changes to `docs/`, the README, `SECURITY.md` or `CHANGELOG.md`, also run `uv run --group docs mkdocs build --strict` (or `mkdocs serve` to preview the docs site).
 6. Open a pull request using the template. Start as Draft; mark Ready when checks are green.
 
 ## Pull request rules
