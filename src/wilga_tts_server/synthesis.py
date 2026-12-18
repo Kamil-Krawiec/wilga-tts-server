@@ -49,8 +49,8 @@ DEFAULT_SENTENCE_GAP = 0.15  # seconds between the sentences of one text or dial
 DEFAULT_PAUSE_MS = 300.0  # between dialogue lines
 # Wilga starts and ends every sentence with about 0.2 s of silence, which made sentence
 # boundaries drag. `trim()` cuts it down to SILENCE_MARGIN around the samples louder than
-# SILENCE_THRESHOLD (-30 dBFS). On the voice samples the audio cut away stayed below 0.023
-# (about -33 dBFS) while speech peaks near 0.46, so no onset or word ending is lost.
+# SILENCE_THRESHOLD (-30 dBFS). Over the sentences of docs/samples in all ten voices, the audio
+# cut away stayed below 0.023 (about -33 dBFS), so no onset or word ending is lost.
 SILENCE_THRESHOLD = 10 ** (-30 / 20)
 SILENCE_MARGIN = 0.06  # seconds
 # Audio of one dialogue, pauses included. The character limits do not bound it: speed 0.25 or

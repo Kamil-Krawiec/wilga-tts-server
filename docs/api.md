@@ -31,10 +31,10 @@ Body of `POST /v1/audio/speech`:
 | `input` | required | Text, at most `MAX_INPUT_CHARS` characters |
 | `voice` | the value of `model` | A Wilga voice. OpenAI names (`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`, `onyx`, `sage`, `shimmer`, `verse`) get `DEFAULT_VOICE`; other unknown names get 404. Without `voice`, `model` is the voice, so `{"model": "wilga", "input": "Dzień dobry."}` gets 404 and `{"model": "dorota", "input": "Dzień dobry."}` works |
 | `response_format` | `wav` | `wav`, `pcm` (16-bit signed little-endian mono), `mp3` or `opus` (in Ogg). `format` is accepted as an alias |
-| `speed` | `1.0` | 0.25 to 4; larger is faster |
+| `speed` | `DEFAULT_SPEED` (`1.1`) | 0.25 to 4; larger is faster, `1` is Wilga's own pace. Missing or `null` means `DEFAULT_SPEED` ([Speed](configuration.md#speed)) |
 | `pitch_shift` | `0.0` | -1 to 1, added to the log of the pitch (about 0.058 per semitone) |
 | `pitch_range` | `1.0` | 0 to 2, scales pitch movement |
-| `sentence_gap` | `0.0` | 0 to 5 seconds of silence between sentences |
+| `sentence_gap` | `0.15` | 0 to 5 seconds of silence between sentences. Each sentence keeps 0.06 s of silence before and after its speech on top of this |
 
 ### Voices
 

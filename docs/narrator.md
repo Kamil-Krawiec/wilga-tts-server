@@ -63,7 +63,7 @@ All optional, as environment variables:
 | `WILGA_URL` | `http://127.0.0.1:8000` | The server |
 | `WILGA_API_KEY` | none | The server's `API_KEY` |
 | `WILGA_VOICE` | one per project | A [voice](../README.md#voices), Polish or English. Without it, one of the seven Polish voices, the same every time for a project folder name |
-| `WILGA_SPEED` | the server's | Speech speed, as `speed` in the [speech request](api.md#speech-request) |
+| `WILGA_SPEED` | the server's `DEFAULT_SPEED` (`1.1`) | Speech speed, as `speed` in the [speech request](api.md#speech-request) |
 | `WILGA_EVENTS` | `stop,notification` | What to speak: `stop` (the summary), `notification` (permission requests, Claude Code only) |
 | `WILGA_MUTE` | none | `1` keeps it silent |
 

@@ -70,9 +70,9 @@ DESCRIPTIONS = {
 SAMPLES = "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/samples"
 # The two voices of a podcast in each language, the first one hosts.
 PODCAST_VOICES = {"pl": ("dorota", "tomasz"), "en": ("emma", "james")}
-# Script characters per minute of audio, measured on a plain paragraph: dorota 827, tomasz 949,
-# emma 1092, james 1022; rounded down a little for the pauses between lines.
-CHARS_PER_MINUTE = {"pl": 850, "en": 1000}
+# Script characters per minute of audio at the default speed (1.1), measured on a plain paragraph:
+# dorota 928, tomasz 1087, emma 1156, james 1098; rounded down a little for the pauses.
+CHARS_PER_MINUTE = {"pl": 950, "en": 1050}
 SPOKEN = {
     "pl": "Polish: 2026 as dwa tysiące dwadzieścia sześć, 15% as piętnaście procent, API as a-pe-i",
     "en": "English: 2026 as twenty twenty-six, 15% as fifteen percent, API as A P I",

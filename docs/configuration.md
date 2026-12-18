@@ -9,15 +9,26 @@ All settings are environment variables. Invalid values stop the server at startu
 | `DATA_DIR` | Hugging Face cache; `/data` in the image | Where the models are downloaded and cached |
 | `LANGUAGES` | `pl,en` | Languages to load, comma-separated: `pl`, `en` or both. Each costs RAM |
 | `DEFAULT_VOICE` | default voice of the first language (`dorota`) | Voice for MCP `speak` without a voice and for OpenAI voice names in the HTTP API. Must belong to a loaded language |
+| `DEFAULT_SPEED` | `1.1` | Speaking rate, 0.25 to 4, for every request that does not set one; `1` is Wilga's own pace. See [Speed](#speed) |
 | `WILGA_THREADS` | number of CPUs the process may use | ONNX Runtime threads per synthesis |
 | `MAX_CONCURRENT_SYNTHESIS` | `1` | Sentences synthesized at the same time. Requests take turns sentence by sentence |
 | `MAX_QUEUE` | `8` | Requests in progress at once (API and MCP together). One more gets 503 with `Retry-After` from the speech API, or a tool error from the MCP tools |
 | `MAX_INPUT_CHARS` | `4096` | Longest `input` (speech API) or `text` (MCP `speak`). Longer gets 400 from the speech API; MCP `speak` cuts it to this length and says so in its warnings |
-| `MAX_DIALOGUE_CHARS` | `20000` | Longest script for MCP `speak_dialogue`, all lines together (about 20 minutes of audio). Each line is also held to `MAX_INPUT_CHARS`. Longer is an error |
+| `MAX_DIALOGUE_CHARS` | `20000` | Longest script for MCP `speak_dialogue`, all lines together (about 18 to 20 minutes of audio). Each line is also held to `MAX_INPUT_CHARS`. Longer is an error |
 | `OUTPUT_DIR` | `output` (relative to the working directory); `/output` in the image | Where MCP `speak` and `speak_dialogue` save files |
 | `OUTPUT_HOST_DIR` | none | Where `OUTPUT_DIR` is on the host, when it is a bind mount. MCP `speak` then answers with the host path of the file, which a local agent can open. The compose file sets it to `${PWD}/output` |
 | `OUTPUT_RETENTION_HOURS` | `0` | `0` keeps files forever. Otherwise each save deletes every regular file directly in `OUTPUT_DIR` named `wilga-*` with an audio or subtitle extension (`.wav`, `.pcm`, `.mp3`, `.opus`, `.srt`) and older than this many hours, whoever wrote it. Subdirectories, symlinks and other names are left alone. Use a directory only for this server |
 | `MCP_AUDIO_MODE` | `file` | `file`, `inline` or `both` (see [MCP tools](mcp.md#tools)) |
 | `ALLOWED_ORIGINS` | none | Comma-separated origins (`scheme://host[:port]`) allowed to call `/mcp` from a browser. Requests without an `Origin` header are always allowed. This is not CORS (see [Cursor and other MCP clients](mcp.md#cursor-and-other-mcp-clients)) |
+
+## Speed
+
+`DEFAULT_SPEED` applies wherever the caller leaves the speed out: a speech request without `speed` (or with `null`), MCP `speak` and `speak_dialogue` without `speed`, and therefore [`wilga-say`](narrator.md) unless `WILGA_SPEED` is set. A request that sends `speed` gets exactly that value, so `"speed": 1.0` is Wilga's own, slower pace.
+
+Open WebUI sends only `input`, `voice` and `model` (its playback speed setting speeds up the audio in the browser, on top of ours), and the OpenAI SDK sends `speed` only when you pass it, so both get `DEFAULT_SPEED`. A client that always sends `speed` decides the speed itself: set it there.
+
+Every sentence is also cut down to 0.06 s of silence before and after its speech (Wilga pads each one with about 0.2 s), and sentences are joined with 0.15 s of silence. The trimming is always on. The gap is fixed in MCP `speak` and `speak_dialogue`; a speech request may change it with `sentence_gap` ([speech request](api.md#speech-request)).
+
+## Other variables
 
 The Hugging Face variables also apply, e.g. `HF_HUB_OFFLINE=1` (see [Offline and air-gapped use](install.md#offline-and-air-gapped-use)) or `HF_HOME` when `DATA_DIR` is not set. Tuning advice for the concurrency settings is in [benchmarks.md](benchmarks.md#default-settings).

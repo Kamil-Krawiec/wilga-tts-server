@@ -4,6 +4,15 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- Faster default tempo. Each sentence is cut down to 0.06 s of silence before and after its speech (Wilga pads it with about 0.2 s), in every path: the HTTP stream, MCP `speak`, `speak_dialogue` and so `wilga-say`. Subtitle cues follow the trimmed audio.
+- Sentences are 0.15 s apart: `sentence_gap` defaults to 0.15 instead of 0, and the sentences of a `speak_dialogue` line are joined the same way.
+- New `DEFAULT_SPEED` (default 1.1): the speed of every request that does not send one (HTTP `speed` missing or `null`, MCP `speak` and `speak_dialogue` without `speed`). An explicit `speed` is used as given.
+- `speak_dialogue` pauses 300 ms between lines by default instead of 500 ms.
+- The `podcast` prompt sizes scripts for the faster tempo (950 Polish or 1050 English characters per minute).
+- Voice samples and podcast samples re-rendered with the new defaults.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

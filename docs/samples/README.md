@@ -22,10 +22,10 @@ Texts:
 
 ## How they were made
 
-- Server: the Docker image built from commit [`6065910`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/60659100bbcca4d4855f9ddd788d941f1813694f), started with [`compose.yaml`](../../compose.yaml) and no settings other than `API_KEY`.
+- Server: the Docker image built from commit [`5c50947`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/5c50947), started with [`compose.yaml`](../../compose.yaml) and no settings other than `API_KEY`.
 - Engine: `wilga` 0.3.0, model [`lion-ai/wilga`](https://huggingface.co/lion-ai/wilga/tree/21dc156d4550354d88b2d47da02da6f18b86a87c) at revision `21dc156`, onnxruntime 1.32.0.
-- Request: `POST /v1/audio/speech` with `response_format: mp3`; `speed`, `pitch_shift`, `pitch_range` and `sentence_gap` left at their defaults (1, 0, 1, 0).
-- Encoding: the server's own ffmpeg pipe (ffmpeg 7.1 from Debian, `libmp3lame -q:a 4`), mono, 24 kHz. The files are not edited afterwards.
+- Request: `POST /v1/audio/speech` with `response_format: mp3`; `speed`, `pitch_shift`, `pitch_range` and `sentence_gap` left at their defaults (1.1, 0, 1, 0.15).
+- Encoding: the server's own ffmpeg pipe (ffmpeg 7.1 from Debian, `libmp3lame` at 64 kbit/s), mono, 24 kHz. The files are not edited afterwards.
 
 To make them again with a running server (see the [README](../../README.md#quick-start)), run this in this directory:
 
@@ -55,9 +55,9 @@ Two short podcasts made with the MCP tool `speak_dialogue` (see [podcast.md](../
 | Polish | `dorota`, `tomasz` | [podcast-pl.mp3](podcast-pl.mp3) | [podcast-pl.srt](podcast-pl.srt) | [podcast-pl.json](podcast-pl.json) |
 | English | `emma`, `james` | [podcast-en.mp3](podcast-en.mp3) | [podcast-en.srt](podcast-en.srt) | [podcast-en.json](podcast-en.json) |
 
-- Server: the Docker image built from commit [`6dc16bd`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/6dc16bd), started with [`compose.yaml`](../../compose.yaml) and no settings other than `API_KEY`.
+- Server: the Docker image built from commit [`5c50947`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/5c50947), started with [`compose.yaml`](../../compose.yaml) and no settings other than `API_KEY`.
 - Engine: `wilga` 0.3.0, model `lion-ai/wilga` at revision `21dc156`, onnxruntime 1.32.0; ffmpeg 7.1 from Debian, `mp3` at 64 kbit/s, mono, 24 kHz.
-- Request: each `.json` file holds the exact arguments of the `speak_dialogue` call; `pause_ms` and `speed` left at their defaults (500 ms, 1). The files are renamed from `wilga-podcast-*` and not edited otherwise.
+- Request: each `.json` file holds the exact arguments of the `speak_dialogue` call; `pause_ms` and `speed` left at their defaults (300 ms, 1.1). The files are renamed from `wilga-podcast-*` and not edited otherwise.
 
 To make them again, pass a script file's arguments to `speak_dialogue` from any MCP client, for example by asking Claude Code: *"Call the wilga-tts tool speak_dialogue with exactly the arguments in docs/samples/podcast-pl.json."*
 

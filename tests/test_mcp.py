@@ -808,7 +808,7 @@ def get_prompt(app, arguments):
 
 @pytest.mark.parametrize(
     ("language", "voices", "words", "chars"),
-    [("pl", ("dorota", "tomasz"), "Polish", 2550), ("en", ("emma", "james"), "English", 3000)],
+    [("pl", ("dorota", "tomasz"), "Polish", 2850), ("en", ("emma", "james"), "English", 3150)],
 )
 def test_podcast_prompt_teaches_the_script_and_names_the_tool(
     output, language, voices, words, chars
