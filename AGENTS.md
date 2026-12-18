@@ -16,17 +16,18 @@ uv run pytest -m integration     # real Wilga (downloads models on first run)
 docker build -t wilga-tts-server:smoke . && WILGA_IMAGE=wilga-tts-server:smoke uv run pytest -m image  # image smoke test
 uv run ruff check .              # lint
 uv run ruff format .             # format (CI uses --check)
-API_KEY=... uv run python -m wilga_tts_server  # run the HTTP server on PORT (default 8000)
+uv run python -m wilga_tts_server  # run the HTTP server on HOST:PORT (default 127.0.0.1:8000; no key needed there without API_KEY)
+uv run wilga-tts-server --stdio  # MCP over stdio
 uv run scripts/bench.py --quick  # benchmark, by hand only (see docs/benchmarks.md)
 ```
 
 ## Scope
 
-In: `POST /v1/audio/speech`, `GET /v1/audio/voices`, `GET /v1/models`, public `GET /healthz`, MCP tools `speak`, `speak_dialogue` (several voices into one file with `.srt` subtitles) and `list_voices`, and the MCP prompt `podcast`; the voice narrator for coding agents (`wilga-say` and the Claude Code plugin in `plugin/`); optional `VOICE_ALIASES` (OpenAI voice name to Wilga voice); formats `wav`, `pcm` (native), `mp3`, `opus` (ffmpeg pipe); Polish and English Wilga voices; weights downloaded on first start, offline afterwards.
+In: `POST /v1/audio/speech`, `GET /v1/audio/voices`, `GET /v1/models`, public `GET /healthz` and `GET /playground` (one static page, no external resources), MCP over Streamable HTTP and stdio (`--stdio`), the PyPI package (`uvx wilga-tts-server`), MCP tools `speak`, `speak_dialogue` (several voices into one file with `.srt` subtitles) and `list_voices`, and the MCP prompt `podcast`; the voice narrator for coding agents (`wilga-say` and the Claude Code plugin in `plugin/`); optional `VOICE_ALIASES` (OpenAI voice name to Wilga voice); formats `wav`, `pcm` (native), `mp3`, `opus` (ffmpeg pipe); Polish and English Wilga voices; weights downloaded on first start, offline afterwards.
 
 Out (do not add without an issue and agreement): STT, Realtime API, WebSocket, Wyoming / Home Assistant, other TTS backends, `aac`/`flac`, per-client rate limiting, voice mapping beyond `VOICE_ALIASES`, file download links for MCP output.
 
-Design constraints: only `synthesis.py` touches Wilga; the synthesis semaphore covers a single sentence so requests interleave; the queue is bounded (overflow returns 503 with `Retry-After`); input is capped by `MAX_INPUT_CHARS`; auth is a single `API_KEY` (Bearer) and fails closed; the container runs as a non-root user.
+Design constraints: only `synthesis.py` touches Wilga; the synthesis semaphore covers a single sentence so requests interleave; the queue is bounded (overflow returns 503 with `Retry-After`); input is capped by `MAX_INPUT_CHARS`; auth is a single `API_KEY` (Bearer) and fails closed, except with no key on a loopback address (then a loopback `Host` is required); the container runs as a non-root user.
 
 ## Layout (src/wilga_tts_server/)
 
@@ -34,9 +35,10 @@ Design constraints: only `synthesis.py` touches Wilga; the synthesis semaphore c
 |---|---|
 | `config.py` | Environment variables and validation |
 | `synthesis.py` | The only module touching Wilga: model loading, sentence split, silence trimming, semaphore, queue, wav/pcm encoding, ffmpeg pipe, dialogue assembly and subtitles |
-| `api.py` | FastAPI app, auth middleware, OpenAI endpoints (voice selection from `voice`, `model` and `VOICE_ALIASES`) |
+| `api.py` | FastAPI app, auth middleware (keyless on loopback), OpenAI endpoints (voice selection from `voice`, `model` and `VOICE_ALIASES`), `/playground` |
+| `playground.html` | The playground page: one self-contained file, no CDN |
 | `mcp_server.py` | MCP tools `speak`, `speak_dialogue` and `list_voices` and the prompt `podcast`, mounted at `/mcp`, calls `synthesis.py` |
-| `__main__.py` | HTTP start and `--sd-activate` |
+| `__main__.py` | The `wilga-tts-server` command: HTTP start, `--sd-activate` and `--stdio` |
 
 Outside `src/`: `plugin/` (Claude Code plugin and `wilga-say`, a stdlib-only script that must keep working on Python 3.9 and never blocks the agent), `scripts/bench.py`, `docs/`, `tests/`.
 

@@ -49,6 +49,7 @@ The script matters more than the settings:
 - Short, complete sentences. Code, tables, links and file paths are described in words, not read out.
 - Numbers, dates, versions and abbreviations written out as they are spoken (*dwa tysiące dwadzieścia sześć*, *twenty twenty-six*). Wilga writes out many of them itself and uses the context (*W 2026 roku* becomes *W dwa tysiące dwudziestym szóstym roku*, *np.* becomes *na przykład*), but not all: a version such as `v0.3.0` comes out garbled, and a bare number has to be guessed. Written-out words leave nothing to guess.
 - Foreign names: the Polish voices know some English ones (*Claude Code*, *OpenAI*) and spell acronyms out (*MCP* as *em ce pe*). Other names follow Polish spelling rules, so write unusual ones as they sound.
+- The subtitles are the text the voice read, word for word: there is no separate subtitle text. So a name written as it sounds (*Open Web Ju Aj* for *Open WebUI*) shows up that way in the `.srt` too. Write names in their usual spelling wherever the voice reads them well (names it knows, acronyms in capitals), and use a phonetic spelling only where it does not. If you publish the subtitles, fix those few names in the `.srt` afterwards: it is plain text, and the timings stay right.
 
 The `podcast` prompt asks the agent for all of this. Characters a voice cannot read, such as emoji, are left out and listed in `warnings` with the line number.
 
@@ -92,6 +93,11 @@ The server renders the whole dialogue before it answers. In our [benchmarks](ben
 | The same 4 lines, `wav`, through the Docker image (3 calls) | 3.7 min | 11.8–12.1 s | 18.4–18.9× |
 
 So a podcast of the maximum length takes a little over a minute on two cores. The cost of encoding `mp3` varied from run to run on this shared machine (0 to 3 s here). We did not time a dialogue on the M1 Pro. Other requests at the same time slow it down, as they share the CPU.
+
+**Timeouts.** The first call after a start can take longer than the render alone: over stdio the server loads the models before it answers at all (a few seconds; on the very first start it also downloads them, see [Connect](mcp.md#connect)), and a long dialogue renders for a minute or more. Keep every timeout between the agent and the server above that:
+
+- In Claude Code, `MCP_TOOL_TIMEOUT` (milliseconds) limits each tool call; leave it unset or set it high, for example `MCP_TOOL_TIMEOUT=600000` (10 minutes). Claude Code also has `MCP_TIMEOUT` (milliseconds) for starting a server, which matters for the first start over stdio.
+- Other clients have a timeout of their own. A client written with the MCP Python SDK waits up to 5 minutes for an answer over HTTP, but when it passes its own HTTP client (for example to send the `Authorization` header), that client's timeout applies, 5 seconds by default. It then gives up with `MCPError: SSE stream ended without a response` while the server is still rendering (what then happens to the render is below). Give that client a longer timeout, for example `httpx2.AsyncClient(headers=..., timeout=600)` for `streamable_http_client(url, http_client=...)`.
 
 The server reports progress after each line (MCP `notifications/progress`). Clients may show it, but in Claude Code it does not extend the tool timeout: `MCP_TOOL_TIMEOUT` is a hard limit on the whole call. With `MCP_TOOL_TIMEOUT=10000`, Claude Code 2.1.352 gave up on a 36-second render after 10 seconds, although progress came every 4 to 5 seconds. Without it, renders of 36 seconds and two and a half minutes came back normally. If you set `MCP_TOOL_TIMEOUT`, or your client has a short timeout of its own, keep it above the render time or ask for shorter parts.
 

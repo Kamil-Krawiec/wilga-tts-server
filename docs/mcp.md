@@ -1,23 +1,51 @@
 # MCP server
 
-The examples use `http://127.0.0.1:8000` and assume `API_KEY` is set in your shell. Settings named in `CAPITALS` are environment variables, described in [configuration.md](configuration.md).
+The HTTP examples use `http://127.0.0.1:8000` and assume `API_KEY` is set in your shell. Settings named in `CAPITALS` are environment variables, described in [configuration.md](configuration.md).
 
-The MCP server is called `wilga-tts` and is served over Streamable HTTP at `/mcp`. It shares the engine, the queue and the limits with the HTTP API. Its errors are tool errors, not HTTP status codes: an unknown voice, empty text or a full queue comes back as a tool result with `isError: true` and a message, over a normal HTTP 200. MCP callers should check the tool result.
+The MCP server is called `wilga-tts` and is served over Streamable HTTP at `/mcp`, or over stdio with `wilga-tts-server --stdio`. It shares the engine, the queue and the limits with the HTTP API. Its errors are tool errors, not HTTP status codes: an unknown voice, empty text or a full queue comes back as a tool result with `isError: true` and a message, over a normal HTTP 200. MCP callers should check the tool result.
 
 ## Connect
 
+There are two ways. Over **stdio**, the client starts the server itself with `uvx wilga-tts-server --stdio`: no Docker, no port and no key, only [uv](https://docs.astral.sh/uv/) (what else it needs, such as ffmpeg for `mp3`, is in [Without Docker](install.md#without-docker-uvx)). Over **HTTP**, the client connects to a server you run, in Docker or with `uvx wilga-tts-server`. Both serve the same tools and prompt.
+
+Over stdio the server loads the models before it answers the client, which takes a few seconds (3.6 s on our 2-vCPU VPS with the models and uvx's environment already cached). The very first start also downloads the package and the models, which can be longer than a client waits. Run `uvx wilga-tts-server` once in a terminal and stop it with Ctrl+C after `Application startup complete`, so both are cached before you add the server to a client. Files are saved in `output` in the folder the client starts the server from, unless you set `OUTPUT_DIR`.
+
 ### Claude Code
+
+Over stdio (Claude Code starts the server; `-e OUTPUT_DIR=…` before the name chooses where files go):
+
+```sh
+claude mcp add wilga-tts -- uvx wilga-tts-server --stdio
+```
+
+Or to a server you run, over HTTP (leave out `--header` for a `uvx wilga-tts-server` running without a key):
 
 ```sh
 claude mcp add --transport http wilga-tts http://127.0.0.1:8000/mcp \
   --header "Authorization: Bearer $API_KEY"
 ```
 
-`claude mcp list` should show `wilga-tts … ✔ Connected`. Then ask, for example: *"Use wilga-tts to read this paragraph in Polish with the voice jerzy and save it as intro.mp3."* The tool answers with the path of the saved file: with the compose file it is in `output` next to `compose.yaml` (see [Saved files](#saved-files)).
+`claude mcp list` should show `wilga-tts … ✔ Connected`. A Claude Code session that was already running does not see a server added later: start a new one (`/mcp` lists the servers it sees). Then ask, for example: *"Use wilga-tts to read this paragraph in Polish with the voice jerzy and save it as intro.mp3."* The tool answers with the path of the saved file: over stdio it is in `output` in your project folder, with the compose file in `output` next to `compose.yaml` (see [Saved files](#saved-files)).
 
 ### Claude Desktop
 
-Claude Desktop starts local MCP servers from its config file, so it reaches the HTTP endpoint through the [`mcp-remote`](https://github.com/punkpeye/mcp-remote) bridge (needs Node.js). Add this to `claude_desktop_config.json` (**Settings → Developer → Edit Config**) and restart Claude Desktop:
+Claude Desktop starts the server over stdio. Add this to `claude_desktop_config.json` (**Settings → Developer → Edit Config**) and restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "wilga-tts": {
+      "command": "uvx",
+      "args": ["wilga-tts-server", "--stdio"],
+      "env": { "OUTPUT_DIR": "/Users/you/Documents/wilga" }
+    }
+  }
+}
+```
+
+Set `OUTPUT_DIR` to a folder of yours (absolute path): Claude Desktop may start the server in a folder you cannot write to (on macOS `/`), where the default `./output` fails. If Claude Desktop reports that it cannot start `uvx`, it does not see your shell's `PATH`: put the full path that `which uvx` prints (on Windows `where uvx`) in `command`.
+
+To use a server you already run (for example in Docker) instead, go through the [`mcp-remote`](https://github.com/punkpeye/mcp-remote) bridge (needs Node.js):
 
 ```json
 {

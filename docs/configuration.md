@@ -4,8 +4,9 @@ All settings are environment variables. Invalid values stop the server at startu
 
 | Variable | Default | Description |
 |---|---|---|
-| `API_KEY` | none | Bearer key for everything except `GET /healthz`. While it is unset or not a valid token, every protected request gets 503. Any long random string of letters, digits and `._~+/-` works, e.g. `openssl rand -hex 32` |
-| `PORT` | `8000` | Port to listen on (all interfaces). Not used with `--sd-activate` |
+| `API_KEY` | none | Bearer key for everything except `GET /healthz` and `GET /playground`. Any long random string of letters, digits and `._~+/-` works, e.g. `openssl rand -hex 32`. While it is not a valid token, every protected request gets 503, with one exception: when it is unset or empty and the server listens on a loopback address (`HOST` `127.0.0.1`, `::1` or `localhost`, or a systemd socket on one), no key is needed, a warning is logged at startup, and requests for any host name but `localhost` or a loopback address get 403. Not used with `--stdio` |
+| `HOST` | `127.0.0.1`; `0.0.0.0` in the image | Address to listen on. Not used with `--sd-activate` (the socket decides) or `--stdio` |
+| `PORT` | `8000` | Port to listen on. Not used with `--sd-activate` or `--stdio` |
 | `DATA_DIR` | Hugging Face cache; `/data` in the image | Where the models are downloaded and cached |
 | `LANGUAGES` | `pl,en` | Languages to load, comma-separated: `pl`, `en` or both. Each costs RAM |
 | `DEFAULT_VOICE` | default voice of the first language (`marta` for `pl`, `emma` for `en`) | Voice for MCP `speak` without a voice, and in the HTTP API for requests without a voice (model `wilga`) and for OpenAI voice names that `VOICE_ALIASES` does not list. Must belong to a loaded language |

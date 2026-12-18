@@ -36,7 +36,9 @@ curl -sSf --retry 60 --retry-all-errors --retry-delay 2 http://127.0.0.1:8000/v1
   -o hello.wav
 ```
 
-This publishes the port on `127.0.0.1` only. The first start downloads the models; until they are loaded, `curl` prints an error and tries again every 2 seconds. Then play `hello.wav`. Docker Compose, which also keeps the files your agent makes, is in [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/).
+This publishes the port on `127.0.0.1` only. The first start downloads the models; until they are loaded, `curl` prints an error and tries again every 2 seconds. Then play `hello.wav`, or open <http://127.0.0.1:8000/playground>, paste the key and try any text and voice in your browser. Docker Compose, which also keeps the files your agent makes, is in [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/).
+
+**Without Docker**, with [uv](https://docs.astral.sh/uv/): `uvx wilga-tts-server` starts the same server on `127.0.0.1:8000` (no key needed while it listens only there; open `/playground`), and `uvx wilga-tts-server --stdio` serves MCP to Claude Desktop or Claude Code. What you need for it and the client configs: [Install with uvx](https://kamil-krawiec.github.io/wilga-tts-server/install/#without-docker-uvx), [MCP](https://kamil-krawiec.github.io/wilga-tts-server/mcp/#connect).
 
 ## Voices
 
@@ -60,7 +62,7 @@ Descriptions are from the [Wilga model card](https://huggingface.co/lion-ai/wilg
 The full docs are at **[kamil-krawiec.github.io/wilga-tts-server](https://kamil-krawiec.github.io/wilga-tts-server/)**:
 
 - [Listen](https://kamil-krawiec.github.io/wilga-tts-server/samples/): every voice, a technical text, Wilga next to Piper, two podcasts.
-- [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/): Docker Compose, GHCR, uv, systemd, offline use.
+- [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/): Docker Compose, GHCR, uvx (PyPI), uv, systemd, offline use.
 - [Your agent speaks](https://kamil-krawiec.github.io/wilga-tts-server/narrator/): the Claude Code plugin, Codex and `wilga-say`.
 - [Podcasts](https://kamil-krawiec.github.io/wilga-tts-server/podcast/): the `podcast` prompt, samples, limits and render times.
 - [MCP](https://kamil-krawiec.github.io/wilga-tts-server/mcp/): connect Claude Code, Claude Desktop or Cursor; the tools and where files go.
@@ -69,7 +71,7 @@ The full docs are at **[kamil-krawiec.github.io/wilga-tts-server](https://kamil-
 
 ## Security
 
-One `API_KEY` protects everything except `/healthz` and fails closed (503 without a key). The Docker and Compose examples publish the port on `127.0.0.1` only. Started directly with Python (`python -m wilga_tts_server`), the server listens on all IPv4 interfaces (`0.0.0.0`), so other machines can reach it unless a firewall blocks the port. For remote access, put a TLS reverse proxy in front. The container runs without root, and request text is never logged. More, and how to report a vulnerability privately: [SECURITY.md](SECURITY.md).
+One `API_KEY` protects everything except `/healthz` and the `/playground` page and fails closed (503 without a key). The Docker and Compose examples publish the port on `127.0.0.1` only. Started directly (`uvx wilga-tts-server`, `python -m wilga_tts_server`), the server listens on `127.0.0.1`; without `API_KEY` it then needs no key, and it refuses requests for any host name but `localhost` or a loopback address, so a web page cannot reach it through DNS rebinding. On any other address it needs `API_KEY`. For remote access, put a TLS reverse proxy in front. The container runs without root, and request text is never logged. More, and how to report a vulnerability privately: [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
