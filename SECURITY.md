@@ -12,7 +12,7 @@ Include what you found, steps to reproduce, affected version and impact. You can
 
 ## How the server is protected
 
-- **One key, fail-closed.** `API_KEY` protects the API, `/docs` and `/mcp`, compared in constant time. Without a usable key the server answers 503 to everything except `/healthz` and `/playground` (a static page that holds no data and asks for the key).
+- **One key, fail-closed.** `API_KEY` protects the API, `/docs` and `/mcp`, compared in constant time. Without a usable key the server answers 503 to everything except `/healthz`, `/playground` (a static page that holds no data and asks for the key) and `/`, which only redirects to it.
 - **No key only on loopback.** A server started without `API_KEY` while it listens on a loopback address (`127.0.0.1`, `::1`) needs no key, and logs a warning saying so. It then refuses requests whose `Host` is not `localhost` or a loopback address, so a web page cannot reach it by pointing its own name at `127.0.0.1` (DNS rebinding). On any other address, including `0.0.0.0` in the Docker image, a missing key still means 503. `--stdio` has no network side at all.
 - **Local by default.** Started directly (`uvx`, `python -m`), the server listens on `127.0.0.1`. The compose file and the systemd socket listen on `127.0.0.1` too. To reach the server from other machines, put a reverse proxy with TLS in front of it rather than publishing the port on all interfaces.
 - **Browsers.** `/mcp` rejects requests whose `Origin` is not in `ALLOWED_ORIGINS`, which stops web pages (including DNS rebinding) from driving it. The playground page loads nothing from elsewhere and may connect only to this server (Content Security Policy); the key typed into it stays in the page.

@@ -11,6 +11,7 @@ The examples use `http://127.0.0.1:8000` and assume `API_KEY` is set in your she
 | `GET /v1/models` | One model, `wilga`, in OpenAI's list format |
 | `GET /v1/audio/models` | The same model in the format Open WebUI reads |
 | `GET /healthz` | `200 {"status":"ok"}` when the server is ready; no key needed. The server accepts connections only after the models are loaded, so retry refused or reset connections until it answers 200 |
+| `GET /` | Redirects to `/playground`; no key needed |
 | `GET /playground` | A page to try the voices in a browser: text, voice, speed, play, download and the same request as `curl`. No key needed to open it; you type the key into the page, which sends it only to this server. Self-contained, so it works offline |
 | `GET /docs` | Interactive OpenAPI docs (needs the key) |
 | `/mcp` | MCP, Streamable HTTP (see [mcp.md](mcp.md)) |

@@ -562,5 +562,20 @@ def test_playground_is_public_and_self_contained(anonymous):
     assert '"v1/audio/voices"' in html and '"v1/audio/speech"' in html
 
 
+def test_root_redirects_to_the_playground_without_a_key(anonymous):
+    response = anonymous.get("/", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "playground"
+    assert anonymous.get("/").url.path == "/playground"
+    assert anonymous.post("/").status_code == 401  # only the GET is public
+
+
+def test_root_redirects_without_key_whatever_the_host():
+    # Like /playground, the redirect holds no data, so the keyless Host check does not apply.
+    with keyless() as client:
+        response = client.get("/", headers={"Host": "evil.example.com"}, follow_redirects=False)
+        assert response.status_code == 307
+
+
 def test_playground_is_only_a_get(anonymous):
     assert anonymous.post("/playground").status_code == 401

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.datastructures import Headers
 
@@ -37,8 +37,9 @@ RETRY_AFTER = "1"  # seconds; a queue slot frees up as soon as any request finis
 BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*", re.ASCII)
 # A Host header: a name or an IPv6 address in brackets, then an optional port.
 HOST_HEADER = re.compile(r"(\[[0-9A-Fa-f:.]+\]|[^:\[\]]+)(?::([0-9]{1,5}))?", re.ASCII)
-# Pages anyone may GET: liveness, and the playground, a static page that asks for the key itself.
-PUBLIC = frozenset({"/healthz", "/playground"})
+# Pages anyone may GET: liveness, the playground (a static page that asks for the key itself) and
+# `/`, which only redirects to it.
+PUBLIC = frozenset({"/", "/healthz", "/playground"})
 PLAYGROUND = (Path(__file__).parent / "playground.html").read_text(encoding="utf-8")
 # The page loads nothing from elsewhere and talks only to this server.
 PLAYGROUND_CSP = (
@@ -195,6 +196,10 @@ def create_app(engine: Engine | None = None, *, loopback_only: bool = False) -> 
         if not engine.ready:
             return _error(503, "Models are not loaded")
         return {"status": "ok"}
+
+    @app.get("/", include_in_schema=False)
+    async def root():
+        return RedirectResponse("playground")  # relative, so it also works under a proxy prefix
 
     @app.get("/playground", include_in_schema=False)
     async def playground():

@@ -8,7 +8,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
-- `/playground`: a page to try the voices in a browser. Type text, choose a voice and the speed, play the audio, download it as `wilga.wav`, and copy the same request as a `curl` command. It is one self-contained file served by the server, loads nothing from the internet (so it works offline and in Docker) and may connect only to this server. Opening it needs no key; the API key is typed into the page, kept only there and sent only to this server.
+- `/playground`: a page to try the voices in a browser. Type text, choose a voice and the speed, play the audio, download it as `wilga.wav`, and copy the same request as a `curl` command. `/` redirects to it. It is one self-contained file served by the server, loads nothing from the internet (so it works offline and in Docker) and may connect only to this server. Opening it needs no key; the API key is typed into the page, kept only there and sent only to this server.
 - PyPI package `wilga-tts-server` with the command of the same name: `uvx wilga-tts-server` runs the server without Docker. The release workflow publishes it on the same tag as the images, through PyPI trusted publishing.
 - `wilga-tts-server --stdio`: the same MCP server (tools `speak`, `speak_dialogue`, `list_voices`, prompt `podcast`) over stdin and stdout, for clients that start the server themselves, such as Claude Desktop and Claude Code. No key, no port; logs go to stderr.
 - `HOST`: the address to listen on.

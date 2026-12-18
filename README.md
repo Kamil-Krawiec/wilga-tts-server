@@ -36,7 +36,7 @@ curl -sSf --retry 60 --retry-all-errors --retry-delay 2 http://127.0.0.1:8000/v1
   -o hello.wav
 ```
 
-This publishes the port on `127.0.0.1` only. The first start downloads the models; until they are loaded, `curl` prints an error and tries again every 2 seconds. Then play `hello.wav`, or open <http://127.0.0.1:8000/playground>, paste the key and try any text and voice in your browser. Docker Compose, which also keeps the files your agent makes, is in [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/).
+This publishes the port on `127.0.0.1` only. The first start downloads the models; until they are loaded, `curl` prints an error and tries again every 2 seconds. Then play `hello.wav`, or open <http://127.0.0.1:8000> (it redirects to `/playground`), paste the key and try any text and voice in your browser. Docker Compose, which also keeps the files your agent makes, is in [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/).
 
 **Without Docker**, with [uv](https://docs.astral.sh/uv/): `uvx wilga-tts-server` starts the same server on `127.0.0.1:8000` (no key needed while it listens only there; open `/playground`), and `uvx wilga-tts-server --stdio` serves MCP to Claude Desktop or Claude Code. What you need for it and the client configs: [Install with uvx](https://kamil-krawiec.github.io/wilga-tts-server/install/#without-docker-uvx), [MCP](https://kamil-krawiec.github.io/wilga-tts-server/mcp/#connect).
 
