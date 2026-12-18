@@ -167,12 +167,18 @@ def test_mute_toggles_for_every_session():
 class FakeServer(BaseHTTPRequestHandler):
     requests: list = []
     delay = 0.0
+    status, detail = 200, ""  # an error status answers {"detail": detail} as the server does
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         type(self).requests.append((self.path, self.headers["Authorization"], body))
         time.sleep(self.delay)
-        self.send_response(200)
+        self.send_response(self.status)
+        if self.status != 200:
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"detail": self.detail}).encode())
+            return
         self.send_header("Content-Type", "audio/wav")
         self.end_headers()
         self.wfile.write(WAV)
@@ -184,6 +190,7 @@ class FakeServer(BaseHTTPRequestHandler):
 @pytest.fixture
 def server():
     FakeServer.requests, FakeServer.delay = [], 0.0
+    FakeServer.status, FakeServer.detail = 200, ""
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), FakeServer)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_port}"
@@ -373,3 +380,146 @@ def test_mute_command_prints_the_state(tmp_path):
     )
     assert "muted" in result.stdout
     assert (tmp_path / ".local" / "state" / "wilga-say" / "muted").exists()
+
+
+def test_no_key_sends_no_authorization_header(tmp_path, server, player):
+    """A server on 127.0.0.1 without API_KEY needs no key; wilga-say sends no empty `Bearer `."""
+    bin_dir, log = player
+    code, _ = run(tmp_path, ["Test."], PATH=str(bin_dir), WILGA_URL=server)
+    wait_for(log, 1)
+    assert code == 0 and FakeServer.requests[0][1] is None
+
+
+def context(tmp_path, **env):
+    """What the plugin's SessionStart hook prints, run from hooks.json as Claude Code runs it."""
+    hooks = json.loads((SCRIPT.parent.parent / "hooks" / "hooks.json").read_text())["hooks"]
+    (command,) = [hook["command"] for hook in hooks["SessionStart"][0]["hooks"]]
+    result = subprocess.run(
+        ["sh", "-c", command],
+        input=claude({"hook_event_name": "SessionStart", "source": "startup"}),
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env={
+            "HOME": str(tmp_path),
+            "PATH": os.environ["PATH"],
+            "CLAUDE_PLUGIN_ROOT": str(SCRIPT.parent.parent),
+            **env,
+        },
+    )
+    assert (result.returncode, result.stderr) == (0, "")
+    return result.stdout
+
+
+def test_session_start_tells_the_agent_to_end_with_a_polish_speaker_line(tmp_path):
+    out = context(tmp_path)
+    assert out.startswith("## Voice summary\n")
+    assert "starts with `🔊 ` and says in Polish, in one or two short sentences" in out
+
+
+def test_session_start_asks_for_english_with_an_english_voice(tmp_path):
+    assert "says in English," in context(tmp_path, WILGA_VOICE="emma")
+    assert "says in Polish," in context(tmp_path, WILGA_VOICE="tomasz")
+
+
+def test_session_start_matches_the_snippet_in_the_docs(tmp_path):
+    docs = (SCRIPT.parent.parent.parent / "docs" / "narrator.md").read_text()
+    assert context(tmp_path).strip().split("\n")[-1] in docs
+
+
+def test_session_start_says_nothing_while_muted_or_without_stop(tmp_path):
+    assert context(tmp_path, WILGA_MUTE="1") == ""
+    assert context(tmp_path, WILGA_EVENTS="notification") == ""
+    (tmp_path / ".local" / "state" / "wilga-say").mkdir(parents=True)
+    (tmp_path / ".local" / "state" / "wilga-say" / "muted").touch()
+    assert context(tmp_path) == ""
+
+
+def check(tmp_path, python=sys.executable, **env):
+    """`wilga-say --check` as `/wilga:test` runs it: (output, seconds)."""
+    started = time.monotonic()
+    result = subprocess.run(
+        [python, str(SCRIPT), "--check"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env={"HOME": str(tmp_path), **env},
+    )
+    assert (result.returncode, result.stderr) == (0, "")
+    return result.stdout.strip(), time.monotonic() - started
+
+
+def test_check_speaks_and_waits_for_the_player(tmp_path, server, player):
+    bin_dir, log = player
+    out, seconds = check(tmp_path, PATH=str(bin_dir), WILGA_URL=server, WILGA_VOICE="emma")
+    assert out == f"OK: the voice emma spoke through {server}."
+    assert seconds >= 0.5 and log.exists()  # the fake player takes 0.5 s; done by then
+    assert FakeServer.requests[0][2]["input"] == "I am working."
+
+
+def test_check_says_when_the_server_is_not_reachable(tmp_path, player):
+    url = f"http://127.0.0.1:{closed_port()}"
+    out, _ = check(tmp_path, PATH=str(player[0]), WILGA_URL=url)
+    assert out.startswith(f"Silent: no wilga-tts-server at {url} (")
+    assert "`uvx wilga-tts-server`" in out
+
+
+@pytest.mark.parametrize(
+    "status, detail, key, reason",
+    [
+        (401, "Invalid or missing API key", None, "Set WILGA_API_KEY to the same key."),
+        (401, "Invalid or missing API key", "wrong", "WILGA_API_KEY is not the server's API_KEY."),
+        (403, "Host is not allowed", None, "only accepts 127.0.0.1 or localhost in WILGA_URL."),
+        (503, "API key is not configured", None, "Set API_KEY on the server and the same key"),
+        (503, "Server is busy, try again", None, "busy or still loading its models."),
+        (404, "Not Found", None, "this is not a wilga-tts-server. Check WILGA_URL."),
+        (404, "unknown voice 'x'; choose from dorota", None, "choose from dorota)."),
+    ],
+)
+def test_check_explains_what_the_server_refused(
+    tmp_path, server, player, status, detail, key, reason
+):
+    FakeServer.status, FakeServer.detail = status, detail
+    env = {"PATH": str(player[0]), "WILGA_URL": server} | ({"WILGA_API_KEY": key} if key else {})
+    out, _ = check(tmp_path, **env)
+    assert out.startswith(f"Silent: {server} answered {status} ({detail})")
+    assert reason in out
+    assert not player[1].exists()
+
+
+def test_check_says_when_muted(tmp_path, server, player):
+    out, _ = check(tmp_path, PATH=str(player[0]), WILGA_URL=server, WILGA_MUTE="1")
+    assert out == "Silent: WILGA_MUTE=1 is set. Remove it to hear the voice."
+    (tmp_path / ".local" / "state" / "wilga-say").mkdir(parents=True)
+    (tmp_path / ".local" / "state" / "wilga-say" / "muted").touch()
+    out, _ = check(tmp_path, PATH=str(player[0]), WILGA_URL=server)
+    assert out.startswith("Silent: the voice is muted. Run /wilga:mute")
+    assert not FakeServer.requests
+
+
+def test_check_says_when_there_is_no_player(tmp_path, server):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    out, _ = check(tmp_path, PATH=str(empty), WILGA_URL=server)
+    assert out.startswith("Silent: no audio player found.")
+
+
+def test_check_says_when_the_player_fails(tmp_path, server):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "paplay").write_text("#!/bin/sh\nexit 1\n")
+    (bin_dir / "paplay").chmod(0o755)
+    out, _ = check(tmp_path, PATH=str(bin_dir), WILGA_URL=server)
+    assert out == "Silent: the player paplay failed (exit code 1). Check the sound output."
+
+
+@pytest.mark.skipif(
+    subprocess.run(["uv", "python", "find", "3.8"], capture_output=True).returncode != 0,
+    reason="no Python 3.8",
+)
+def test_check_says_when_python_is_too_old(tmp_path):
+    python = subprocess.run(
+        ["uv", "python", "find", "3.8"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    out, _ = check(tmp_path, python)
+    assert out.startswith("Silent: wilga-say needs Python 3.9 or newer, this is 3.8.")
