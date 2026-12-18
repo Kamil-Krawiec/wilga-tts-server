@@ -4,6 +4,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: absolute links in README for PyPI, PyPI badge.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added

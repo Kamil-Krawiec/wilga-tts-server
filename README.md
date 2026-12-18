@@ -4,6 +4,7 @@
 
 Polish and English voices for your AI agents and your apps, running on your own machine. One small Docker container, a plain CPU, no cloud: after the first start it works offline. Agents talk to it over **MCP** (Claude Code, Codex, Cursor), apps over the **OpenAI Speech API** (Open WebUI, n8n, the OpenAI SDK).
 
+[![PyPI](https://img.shields.io/pypi/v/wilga-tts-server)](https://pypi.org/project/wilga-tts-server/)
 [![Release](https://img.shields.io/github/v/release/Kamil-Krawiec/wilga-tts-server)](https://github.com/Kamil-Krawiec/wilga-tts-server/releases/latest)
 [![CI](https://github.com/Kamil-Krawiec/wilga-tts-server/actions/workflows/ci.yml/badge.svg)](https://github.com/Kamil-Krawiec/wilga-tts-server/actions/workflows/ci.yml)
 [![Docker pulls](https://img.shields.io/docker/pulls/kamilkrawiec/wilga-tts-server)](https://hub.docker.com/r/kamilkrawiec/wilga-tts-server)
@@ -71,14 +72,14 @@ The full docs are at **[kamil-krawiec.github.io/wilga-tts-server](https://kamil-
 
 ## Security
 
-One `API_KEY` protects everything except `/healthz` and the `/playground` page and fails closed (503 without a key). The Docker and Compose examples publish the port on `127.0.0.1` only. Started directly (`uvx wilga-tts-server`, `python -m wilga_tts_server`), the server listens on `127.0.0.1`; without `API_KEY` it then needs no key, and it refuses requests for any host name but `localhost` or a loopback address, so a web page cannot reach it through DNS rebinding. On any other address it needs `API_KEY`. For remote access, put a TLS reverse proxy in front. The container runs without root, and request text is never logged. More, and how to report a vulnerability privately: [SECURITY.md](SECURITY.md).
+One `API_KEY` protects everything except `/healthz` and the `/playground` page and fails closed (503 without a key). The Docker and Compose examples publish the port on `127.0.0.1` only. Started directly (`uvx wilga-tts-server`, `python -m wilga_tts_server`), the server listens on `127.0.0.1`; without `API_KEY` it then needs no key, and it refuses requests for any host name but `localhost` or a loopback address, so a web page cannot reach it through DNS rebinding. On any other address it needs `API_KEY`. For remote access, put a TLS reverse proxy in front. The container runs without root, and request text is never logged. More, and how to report a vulnerability privately: [SECURITY.md](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/SECURITY.md).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+See [CONTRIBUTING.md](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/CONTRIBUTING.md), [AGENTS.md](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/AGENTS.md) and the [Code of Conduct](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/CODE_OF_CONDUCT.md).
 
 ## License
 
-Our code is [MIT](LICENSE) and covers only this repository. Wilga (the `wilga` package and its weights) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), so the Docker image, the weights and the audio you generate, including the [samples](docs/samples/README.md), are for **non-commercial use only**. Training data, tiny-voca and the code adapted from piper-tts-http-server are credited in [NOTICE.md](NOTICE.md).
+Our code is [MIT](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/LICENSE) and covers only this repository. Wilga (the `wilga` package and its weights) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), so the Docker image, the weights and the audio you generate, including the [samples](https://kamil-krawiec.github.io/wilga-tts-server/samples/), are for **non-commercial use only**. Training data, tiny-voca and the code adapted from piper-tts-http-server are credited in [NOTICE.md](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/NOTICE.md).
 
 This is an independent, unofficial community project, not affiliated with or endorsed by the Wilga authors. By [Kod Zero](https://github.com/Kamil-Krawiec).
