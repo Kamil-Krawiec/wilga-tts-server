@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-18
+
 ### Added
 
 - `/wilga:test` in the Claude Code plugin (`wilga-say --check`): says a test sentence and waits for it, then prints `OK` or why the voice is silent: no server at `WILGA_URL`, a missing or wrong key (401), a refused `Host` (403), a server without `API_KEY` off loopback, busy or loading (503), another program on that port (404), a `WILGA_SPEED` that is not a number, muted, no audio player, a player that fails or hangs, another session speaking (it does not wait for it), or Python older than 3.9.
@@ -99,7 +101,8 @@ First release.
 - Benchmark script `scripts/bench.py` and measured results on two machines in `docs/benchmarks.md`.
 - Voice samples in `docs/samples/`.
 
-[Unreleased]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.2.0...v0.3.0
