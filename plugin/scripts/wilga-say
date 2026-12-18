@@ -159,10 +159,11 @@ def player() -> list[str] | None:
     return None
 
 
-def play(audio: bytes) -> int | None:
+def play(audio: bytes, wait: bool = True) -> int | None:
     """Play WAV audio, one clip at a time across every session on this machine.
 
-    The player's exit code, or None when nothing played (no player, or muted meanwhile)."""
+    The player's exit code, or None when nothing played (no player, or muted meanwhile). With
+    `wait=False`, raise BlockingIOError instead of waiting while another session speaks."""
     command = player()
     if not command:
         return None
@@ -173,7 +174,8 @@ def play(audio: bytes) -> int | None:
         file.write(struct.pack("<I", len(audio) - 44) + audio[44:])
         file.flush()
         with open(STATE / "lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another session speaks
+            # waits while another session speaks
+            fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
             if muted():  # muted while this clip was fetched or waiting
                 return None
             return subprocess.run(
@@ -196,6 +198,13 @@ def check() -> str:
     command = player()
     if not command:
         return "Silent: no audio player found. Install ffmpeg (for ffplay), paplay or aplay."
+    speed = os.environ.get("WILGA_SPEED")
+    try:
+        float(speed or 0)
+    except ValueError:
+        return (
+            f"Silent: WILGA_SPEED={speed} is not a number. Set it to one, such as 1.1, or unset it."
+        )
     url = os.environ.get("WILGA_URL", "http://127.0.0.1:8000").rstrip("/")
     name = voice(os.getcwd())
     try:
@@ -208,11 +217,21 @@ def check() -> str:
             f"Silent: no wilga-tts-server at {url} ({reason}). Start it with "
             "`uvx wilga-tts-server`, or set WILGA_URL to where it runs."
         )
-    code = play(audio)
+    program = Path(command[0]).name
+    try:
+        code = play(audio, wait=False)
+    except BlockingIOError:
+        return "Silent: another session is speaking right now. Run the test again in a moment."
+    except subprocess.TimeoutExpired:
+        return (
+            f"Silent: the player {program} did not finish in {PLAY_TIMEOUT} s. "
+            "Check the sound output."
+        )
+    except OSError as error:  # the state folder (clip, lock) or the player itself
+        return f"Silent: could not play the test sentence ({error}). Check {STATE} and {program}."
     if code is None:
         return "Silent: muted while the test sentence was fetched."
     if code:
-        program = Path(command[0]).name
         return f"Silent: the player {program} failed (exit code {code}). Check the sound output."
     return f"OK: the voice {name} spoke through {url}."
 
@@ -229,11 +248,14 @@ def refused(url: str, error: urllib.error.HTTPError) -> str:
     if error.code == 401:
         return f"{said}: WILGA_API_KEY is not the server's API_KEY."
     if error.code == 403:
-        return f"{said}: a server without a key only accepts 127.0.0.1 or localhost in WILGA_URL."
+        return (
+            f"{said}: a server without a key accepts only localhost or a loopback IP in WILGA_URL. "
+            "Use the loopback address it listens on, such as 127.0.0.1 or [::1]."
+        )
     if error.code == 503 and detail == "API key is not configured":
         return (
-            f"{said}: a server on an address other than 127.0.0.1 (such as Docker) needs a key. "
-            "Set API_KEY on the server and the same key in WILGA_API_KEY."
+            f"{said}: a server that listens off loopback (such as Docker on 0.0.0.0) needs a "
+            "key. Set API_KEY on the server and the same key in WILGA_API_KEY."
         )
     if error.code == 503:
         return f"{said}: the server is busy or still loading its models. Try again in a moment."
@@ -262,7 +284,10 @@ def main(argv: list[str]) -> None:
             print(text)
         return
     if argv == ["--check"]:
-        print(check())
+        try:
+            print(check())
+        except Exception as error:  # never leave /wilga:test without an answer
+            print(f"Silent: wilga-say --check failed: {error!r}")
         return
     stdin = "" if argv or sys.stdin.isatty() else sys.stdin.read()
     found = event(argv, stdin)

@@ -4,6 +4,7 @@ Playback runs the real script against a local fake server with a fake player on 
 audio device is needed.
 """
 
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
@@ -469,8 +470,8 @@ def test_check_says_when_the_server_is_not_reachable(tmp_path, player):
     [
         (401, "Invalid or missing API key", None, "Set WILGA_API_KEY to the same key."),
         (401, "Invalid or missing API key", "wrong", "WILGA_API_KEY is not the server's API_KEY."),
-        (403, "Host is not allowed", None, "only accepts 127.0.0.1 or localhost in WILGA_URL."),
-        (503, "API key is not configured", None, "Set API_KEY on the server and the same key"),
+        (403, "Host is not allowed", None, "localhost or a loopback IP in WILGA_URL"),
+        (503, "API key is not configured", None, "listens off loopback (such as Docker"),
         (503, "Server is busy, try again", None, "busy or still loading its models."),
         (404, "Not Found", None, "this is not a wilga-tts-server. Check WILGA_URL."),
         (404, "unknown voice 'x'; choose from dorota", None, "choose from dorota)."),
@@ -523,3 +524,45 @@ def test_check_says_when_python_is_too_old(tmp_path):
     ).stdout.strip()
     out, _ = check(tmp_path, python)
     assert out.startswith("Silent: wilga-say needs Python 3.9 or newer, this is 3.8.")
+
+
+def test_check_does_not_wait_while_another_session_speaks(tmp_path, server, player):
+    """A session stuck holding the player must not hang /wilga:test; hooks still queue."""
+    state = tmp_path / ".local" / "state" / "wilga-say"
+    state.mkdir(parents=True)
+    with open(state / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        out, seconds = check(tmp_path, PATH=str(player[0]), WILGA_URL=server)
+    assert out == "Silent: another session is speaking right now. Run the test again in a moment."
+    assert seconds < 5 and not player[1].exists()
+
+
+def test_check_says_when_the_player_hangs(tmp_path, server, player, monkeypatch):
+    monkeypatch.setattr(say, "PLAY_TIMEOUT", 0.1)  # the fake player takes 0.5 s
+    monkeypatch.setenv("PATH", str(player[0]))
+    monkeypatch.setenv("WILGA_URL", server)
+    assert say.check() == (
+        "Silent: the player afplay did not finish in 0.1 s. Check the sound output."
+    )
+
+
+def test_check_says_when_the_state_folder_is_unusable(tmp_path, server, player):
+    out, _ = check(tmp_path, PATH=str(player[0]), WILGA_URL=server, XDG_STATE_HOME="/dev/null")
+    assert out.startswith("Silent: could not play the test sentence (")
+    assert "/dev/null/wilga-say" in out and out.endswith(" and afplay.")
+
+
+def test_check_blames_a_bad_speed_without_asking_the_server(tmp_path, server, player):
+    out, _ = check(tmp_path, PATH=str(player[0]), WILGA_URL=server, WILGA_SPEED="fast")
+    assert out == (
+        "Silent: WILGA_SPEED=fast is not a number. Set it to one, such as 1.1, or unset it."
+    )
+    assert not FakeServer.requests
+
+
+def test_check_always_prints_a_line(tmp_path, server, player, monkeypatch, capsys):
+    monkeypatch.setattr(say, "check", lambda: 1 / 0)
+    say.main(["--check"])
+    assert capsys.readouterr().out == (
+        "Silent: wilga-say --check failed: ZeroDivisionError('division by zero')\n"
+    )
