@@ -8,6 +8,10 @@ repo_name: Kamil-Krawiec/wilga-tts-server
 edit_uri: ""
 copyright: Unofficial community project. Code MIT; Wilga voices and audio CC BY-NC 4.0, non-commercial use only.
 
+# The Docker Hub overview (published by the release workflow), not a page of the site.
+exclude_docs: |
+  dockerhub.md
+
 nav:
   - Home: index.md
   - Install: install.md

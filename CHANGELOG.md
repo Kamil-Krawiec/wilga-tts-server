@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Added
 
 - `VOICE_ALIASES` (off by default): `openai_name=wilga_voice` pairs such as `alloy=marta,onyx=tomasz`, so that clients which only offer OpenAI's voice names can choose a Wilga voice. HTTP API only. The server refuses to start when a name is not an OpenAI voice name, a voice is not one of the loaded languages, or the syntax is wrong.
+- Docs site at <https://kamil-krawiec.github.io/wilga-tts-server/>, built from `docs/` with MkDocs Material and deployed from `master`. Its Listen page has players for every voice, a Polish technical text (the pronunciation audit) and Wilga next to Piper on the same paragraph.
+- A release now also fills the Docker Hub page: a short description and an overview from `docs/dockerhub.md`.
 
 ### Changed
 
@@ -20,6 +22,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - `speak_dialogue` pauses 300 ms between lines by default instead of 500 ms.
 - The `podcast` prompt sizes scripts for the faster tempo.
 - Voice samples and podcast samples re-rendered with the new defaults.
+- The README is a landing page: features, a three-command quick start, the voices and links to the docs site.
 
 ## [0.3.0] - 2026-12-18
 
