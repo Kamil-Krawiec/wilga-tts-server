@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-18
+
 ### Added
 
 - `VOICE_ALIASES` (off by default): `openai_name=wilga_voice` pairs such as `alloy=marta,onyx=tomasz`, so that clients which only offer OpenAI's voice names can choose a Wilga voice. HTTP API only. The server refuses to start when a name is not an OpenAI voice name, a voice is not one of the loaded languages, or the syntax is wrong.
@@ -69,7 +71,8 @@ First release.
 - Benchmark script `scripts/bench.py` and measured results on two machines in `docs/benchmarks.md`.
 - Voice samples in `docs/samples/`.
 
-[Unreleased]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/releases/tag/v0.1.0
