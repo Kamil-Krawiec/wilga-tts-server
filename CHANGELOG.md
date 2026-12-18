@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
 ### Added
 
 - MCP tool `speak_dialogue`: a script in several voices (Polish and English may mix) as one `wav`, `mp3` or `opus` file with `.srt` subtitles, one cue per sentence. Progress is reported after each line. `MAX_DIALOGUE_CHARS` (default 20000) limits the whole script, and its audio is limited to one hour.
@@ -47,6 +49,7 @@ First release.
 - Benchmark script `scripts/bench.py` and measured results on two machines in `docs/benchmarks.md`.
 - Voice samples in `docs/samples/`.
 
-[Unreleased]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/releases/tag/v0.1.0
