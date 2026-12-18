@@ -28,10 +28,12 @@ Polish and English voices for your AI agents and your apps, running on your own 
 
 ```sh
 export API_KEY=$(openssl rand -hex 32)
-docker run -d --name wilga-tts -p 127.0.0.1:8000:8000 -e API_KEY -v wilga-data:/data kamilkrawiec/wilga-tts-server
+docker run -d --name wilga-tts -p 127.0.0.1:8000:8000 -e API_KEY \
+  -v wilga-data:/data kamilkrawiec/wilga-tts-server
 curl -sSf --retry 60 --retry-all-errors --retry-delay 2 http://127.0.0.1:8000/v1/audio/speech \
   -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
-  -d '{"model": "wilga", "voice": "marta", "input": "Dzień dobry! Spotkanie jest o 14:30."}' -o hello.wav
+  -d '{"model": "wilga", "voice": "marta", "input": "Dzień dobry! Spotkanie jest o 14:30."}' \
+  -o hello.wav
 ```
 
 The first start downloads the models; until they are loaded, `curl` prints an error and tries again every 2 seconds. Then play `hello.wav`. Docker Compose, which also keeps the files your agent makes, is in [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/).
