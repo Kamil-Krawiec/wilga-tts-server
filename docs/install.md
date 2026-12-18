@@ -27,17 +27,47 @@ The container runs as uid 1000. The image and the model weights it downloads are
 
 ## Docker Compose
 
-In the same shell as the key:
+Save this as `compose.yaml` in an empty folder (or download it with `curl -fsSLO https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/master/compose.yaml`):
+
+```yaml
+# Start next to this file: mkdir -p output && API_KEY=<your key> docker compose up -d
+# (or put API_KEY=... in a .env file next to this one). MCP `speak` saves files to ./output.
+# The port is published on 127.0.0.1 only. To reach it from other machines, put a TLS reverse proxy
+# in front rather than publishing it on all interfaces.
+services:
+  wilga-tts:
+    image: kamilkrawiec/wilga-tts-server:latest
+    environment:
+      API_KEY: ${API_KEY:?set API_KEY}
+      OUTPUT_HOST_DIR: ${PWD}/output # so `speak` answers with the path on this machine
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - data:/data # models, downloaded on the first start
+      - ./output:/output # files saved by the MCP tool `speak`
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10m # the first start downloads the models
+      start_interval: 5s
+
+volumes:
+  data:
+```
+
+Then start it in that folder, in the same shell as the key:
 
 ```sh
-mkdir wilga-tts && cd wilga-tts
-curl -fsSLO https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/master/compose.yaml
 echo "API_KEY=$API_KEY" > .env
 mkdir -p output
 docker compose up -d
 ```
 
-The file is the same as in the README's [quick start](../README.md#quick-start), so you can also paste it from there. The `.env` file keeps the key for later `docker compose` commands. The compose file publishes the port on `127.0.0.1` only, drops all capabilities, keeps the models in the named volume `data` and mounts `./output` for the files saved by the MCP tool `speak`. It sets `OUTPUT_HOST_DIR` to that folder, so `speak` answers with paths on your machine. Run `docker compose` in the folder with `compose.yaml`, as `${PWD}` names that folder.
+The `.env` file keeps the key for later `docker compose` commands. The compose file publishes the port on `127.0.0.1` only, drops all capabilities, keeps the models in the named volume `data` and mounts `./output` for the files saved by the MCP tool `speak`. It sets `OUTPUT_HOST_DIR` to that folder, so `speak` answers with paths on your machine. Run `docker compose` in the folder with `compose.yaml`, as `${PWD}` names that folder.
 
 The container runs as uid 1000, so `output` must be writable by it. On Linux that is the case when your own uid (`id -u`) is 1000. Otherwise give uid 1000, and no one else, write access with `setfacl -m u:1000:rwx output` (from the `acl` package); you keep yours, and other local users cannot replace the files. On a filesystem without ACLs, use `sudo chown 1000 output` instead, and delete old files with `sudo`. Do not make the folder writable by everyone (`chmod a+w`): any local user could then swap a file before your agent reads it. On a shared machine, uid 1000 on the host is a real user too, who gets the same access. If `output` is missing, Docker creates it owned by root and `speak` fails with "Permission denied".
 
@@ -93,7 +123,7 @@ curl http://127.0.0.1:8000/v1/audio/speech \
   -o hello.wav
 ```
 
-The full API is in [api.md](api.md).
+The full API is in [api.md](api.md), the MCP tools in [mcp.md](mcp.md).
 
 ## systemd socket activation
 

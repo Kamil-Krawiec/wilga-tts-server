@@ -2,7 +2,9 @@
 
 import asyncio
 import io
+import shutil
 import struct
+import subprocess
 import wave
 
 import numpy as np
@@ -437,3 +439,212 @@ def test_ffmpeg_output_streams_before_input_ends(response_format):
         return early
 
     assert run(scenario()) > 1000
+
+
+# Dialogues
+
+SENTENCE = RATE // 10  # samples the stub gives each sentence
+
+
+def dialogue(engine, lines, **options):
+    return run(engine.dialogue([synthesis.Line(*line) for line in lines], **options))
+
+
+def samples(wav):
+    with wave.open(io.BytesIO(wav)) as f:
+        assert (f.getnchannels(), f.getsampwidth(), f.getframerate()) == (1, 2, RATE)
+        return np.frombuffer(f.readframes(f.getnframes()), dtype="<i2")
+
+
+def test_dialogue_joins_lines_with_pauses_between_them():
+    engine, models = make_engine()
+    result = dialogue(engine, [("dorota", "Raz. Dwa."), ("emma", "One.")], pause_ms=200)
+    audio = samples(result.audio)
+    pause = RATE // 5
+    assert len(audio) == 3 * SENTENCE + pause  # no pause after the last line
+    assert result.seconds == pytest.approx(len(audio) / RATE)
+    assert audio[: 2 * SENTENCE].all() and audio[-SENTENCE:].all()
+    assert not audio[2 * SENTENCE : 2 * SENTENCE + pause].any()
+    assert [call[:2] for call in models["pl"].calls[1:]] == [("Raz.", "dorota"), ("Dwa.", "dorota")]
+    assert [call[:2] for call in models["en"].calls[1:]] == [("One.", "emma")]
+
+
+def test_dialogue_pause_after_a_line_overrides_the_default():
+    engine, _ = make_engine()
+    lines = [("dorota", "Raz.", 0), ("marta", "Dwa.", 1000), ("dorota", "Trzy.", 3000)]
+    result = dialogue(engine, lines, pause_ms=500)
+    assert len(samples(result.audio)) == 3 * SENTENCE + RATE  # 0 + 1 s; the last is dropped
+    assert result.line_starts == [0, 0.1, 1.2]
+
+
+def test_dialogue_cues_one_per_sentence_with_times():
+    engine, _ = make_engine()
+    result = dialogue(engine, [("dorota", "!Nic. Raz. Dwa."), ("emma", "One.")], pause_ms=300)
+    assert result.cues == [
+        synthesis.Cue(0.0, 0.1, "dorota", "Raz."),  # "!Nic." has nothing to say: no cue
+        synthesis.Cue(0.1, 0.2, "dorota", "Dwa."),
+        synthesis.Cue(0.5, 0.6, "emma", "One."),
+    ]
+    assert result.line_starts == [0.0, 0.5]
+
+
+def test_srt_numbers_cues_and_writes_times():
+    cues = [synthesis.Cue(0, 1.25, "dorota", "Raz."), synthesis.Cue(3723.5, 3724, "emma", "One.")]
+    assert synthesis.srt(cues) == (
+        "1\n00:00:00,000 --> 00:00:01,250\n[dorota] Raz.\n\n"
+        "2\n01:02:03,500 --> 01:02:04,000\n[emma] One.\n"
+    )
+
+
+def test_dialogue_reports_progress_after_each_line():
+    engine, _ = make_engine()
+    progress = []
+
+    async def on_line(done, total):
+        progress.append((done, total))
+
+    dialogue(engine, [("dorota", "Raz."), ("emma", "One."), ("marta", "Dwa.")], on_line=on_line)
+    assert progress == [(1, 3), (2, 3), (3, 3)]
+
+
+@pytest.mark.parametrize(
+    ("response_format", "magic"), [("mp3", (b"ID3", b"\xff")), ("opus", b"OggS")]
+)
+def test_dialogue_encodes_once(response_format, magic):
+    engine, _ = make_engine()
+    result = dialogue(
+        engine, [("dorota", "Raz."), ("emma", "One.")], response_format=response_format
+    )
+    assert result.audio.startswith(magic)
+    assert result.seconds == pytest.approx(0.7)
+
+
+@pytest.mark.parametrize(
+    ("lines", "options", "error", "message"),
+    [
+        ([], {}, InvalidInput, "at least one line"),
+        ([("dorota", "Raz."), ("alloy", "Dwa.")], {}, UnknownVoice, "line 2"),
+        ([("dorota", "Raz."), ("dorota", "  ...  ")], {}, InvalidInput, "line 2"),
+        ([("dorota", "x" * 4097)], {}, InvalidInput, "line 1"),
+        ([("dorota", "Raz.", -1)], {}, InvalidInput, "pause_after_ms"),
+        ([("dorota", "Raz.")], {"pause_ms": 5001}, InvalidInput, "pause_ms"),
+        ([("dorota", "Raz.")], {"speed": 5}, InvalidInput, "speed"),
+        ([("dorota", "Raz.")], {"response_format": "pcm"}, InvalidInput, "wav, mp3, opus"),
+    ],
+)
+def test_dialogue_is_checked_before_anything_is_rendered(lines, options, error, message):
+    engine, models = make_engine()
+    with pytest.raises(error, match=message):
+        dialogue(engine, lines, **options)
+    assert len(models["pl"].calls) == 1  # only the warm-up
+
+
+def test_dialogue_voice_of_a_language_not_loaded_is_unknown():
+    engine, models = make_engine(languages=("pl",))
+    with pytest.raises(UnknownVoice, match="line 2.*'emma'.*LANGUAGES: pl"):
+        dialogue(engine, [("dorota", "Raz."), ("emma", "One.")])
+    assert len(models["pl"].calls) == 1
+
+
+def test_dialogue_total_is_limited_and_the_limit_is_inclusive():
+    engine, models = make_engine(max_dialogue_chars=11)
+    assert dialogue(engine, [("dorota", "Raz dwa."), ("emma", "Hi.")]).seconds > 0  # 8 + 3
+    calls = len(models["pl"].calls)
+    with pytest.raises(InvalidInput, match="11"):
+        dialogue(engine, [("dorota", "Raz dwa."), ("emma", "Hey.")])
+    assert len(models["pl"].calls) == calls
+
+
+def test_dialogue_word_too_long_names_the_line_not_the_text():
+    engine, _ = make_engine()
+    with pytest.raises(InvalidInput, match="line 2") as error:
+        dialogue(engine, [("dorota", "Raz."), ("dorota", "Longsecretword.")])
+    assert "secret" not in str(error.value)
+
+
+def test_dialogue_line_with_nothing_to_say_is_invalid():
+    engine, _ = make_engine()
+    with pytest.raises(InvalidInput, match="line 2"):
+        dialogue(engine, [("dorota", "Raz."), ("dorota", "!Nic.")])
+
+
+def test_dialogue_takes_one_slot_and_frees_it():
+    engine, _ = make_engine(max_queue=1)
+
+    async def scenario():
+        first = engine.synthesize("Raz. Dwa.")
+        await anext(first)  # holds the only slot
+        with pytest.raises(QueueFull):
+            await engine.dialogue([synthesis.Line("dorota", "Trzy.")])
+        await first.aclose()
+        with pytest.raises(InvalidInput):
+            await engine.dialogue([synthesis.Line("dorota", "Longword.")])
+        assert engine._in_progress == 0
+        lines = [synthesis.Line("dorota", "Raz."), synthesis.Line("emma", "One.")]
+        assert (await engine.dialogue(lines)).seconds > 0
+
+    run(scenario())
+
+
+def test_dialogue_and_a_short_request_take_turns_sentence_by_sentence():
+    engine, _ = make_engine(delay=0.02)
+    finished = []
+
+    async def scenario():
+        lines = [synthesis.Line("dorota", "Raz. Dwa. Trzy."), synthesis.Line("marta", "Cztery.")]
+        task = asyncio.create_task(engine.dialogue(lines))
+        task.add_done_callback(lambda _: finished.append("dialogue"))
+        await asyncio.sleep(0.01)  # the dialogue is inside its first sentence
+        await collect(engine.synthesize("Pięć."))
+        finished.append("short")
+        await task
+
+    run(scenario())
+    assert finished == ["short", "dialogue"]
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs ffprobe")
+def test_dialogue_mp3_tells_players_its_real_length(tmp_path):
+    # A pipe gives ffmpeg no way to write a VBR length header, so players estimate the length
+    # from the bitrate; it is right only for a constant bitrate.
+    engine, _ = make_engine()
+    lines = [("dorota", "Raz. " * 20), ("emma", "One. " * 40)]
+    result = dialogue(engine, lines, pause_ms=0, response_format="mp3")
+    (tmp_path / "a.mp3").write_bytes(result.audio)
+    probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]
+    seconds = float(subprocess.run([*probe, tmp_path / "a.mp3"], capture_output=True).stdout)
+    assert seconds == pytest.approx(result.seconds, abs=0.1)  # 6 s of audio
+
+
+def test_dialogue_pauses_alone_over_the_audio_ceiling_are_rejected_up_front(monkeypatch):
+    monkeypatch.setattr(synthesis, "MAX_DIALOGUE_SECONDS", 1.0)
+    engine, models = make_engine()
+    lines = [("dorota", "Raz."), ("marta", "Dwa."), ("dorota", "Trzy.")]
+    with pytest.raises(InvalidInput, match="pauses"):
+        dialogue(engine, lines, pause_ms=600)  # 1.2 s of pauses
+    assert len(models["pl"].calls) == 1  # only the warm-up
+
+
+def test_dialogue_audio_ceiling_is_checked_before_each_sentence(monkeypatch):
+    monkeypatch.setattr(synthesis, "MAX_DIALOGUE_SECONDS", 0.4)
+    engine, models = make_engine(max_queue=1)
+    lines = [("dorota", "Raz. Dwa."), ("marta", "Trzy. Cztery.")]
+    assert dialogue(engine, lines, pause_ms=0).seconds == pytest.approx(0.4)  # inclusive
+    with pytest.raises(InvalidInput, match="longer than"):
+        dialogue(engine, [*lines, ("dorota", "Pięć. Sześć.")], pause_ms=0)
+    assert "Sześć." not in [call[0] for call in models["pl"].calls]  # stopped at the ceiling
+    assert engine._in_progress == 0
+
+
+@pytest.mark.parametrize("response_format", ["wav", "mp3"])
+def test_dialogue_holds_its_audio_about_once(response_format):
+    import tracemalloc
+
+    engine, _ = make_engine()
+    lines = [("dorota", "Raz."), ("marta", "Dwa.")] * 60  # about 10 minutes, mostly pauses
+    tracemalloc.start()
+    result = dialogue(engine, lines, pause_ms=5000, response_format=response_format)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    pcm = round(result.seconds * RATE) * 2
+    assert peak < 1.5 * pcm  # the PCM once, plus the (smaller) encoded file

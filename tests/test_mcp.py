@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.shared.exceptions import MCPError
 from stub import RATE, make_engine
 
 from wilga_tts_server import mcp_server
@@ -93,13 +94,13 @@ def wav_frames(data):
 # Tools
 
 
-def test_lists_both_tools_with_server_name(output):
+def test_lists_the_tools_with_server_name(output):
     async def scenario():
         async with connect(make_app(output)[0]) as client:
             return await client.list_tools(), client.server_info
 
     tools, info = asyncio.run(scenario())
-    assert {tool.name for tool in tools.tools} == {"speak", "list_voices"}
+    assert {tool.name for tool in tools.tools} == {"speak", "list_voices", "speak_dialogue"}
     speak_tool = next(tool for tool in tools.tools if tool.name == "speak")
     assert set(speak_tool.input_schema["properties"]) == {
         "text",
@@ -348,8 +349,8 @@ def test_file_stem_falls_back_to_a_generated_name(filename):
 
 def test_save_never_overwrites(tmp_path):
     (tmp_path / "wilga-a.wav").write_bytes(b"old")
-    assert save(tmp_path, "wilga-a", ".wav", b"new") == "wilga-a-2.wav"
-    assert save(tmp_path, "wilga-a", ".wav", b"newer") == "wilga-a-3.wav"
+    assert save(tmp_path, "wilga-a", {".wav": b"new"}) == "wilga-a-2"
+    assert save(tmp_path, "wilga-a", {".wav": b"newer"}) == "wilga-a-3"
     assert (tmp_path / "wilga-a.wav").read_bytes() == b"old"
     assert (tmp_path / "wilga-a-2.wav").read_bytes() == b"new"
 
@@ -360,10 +361,18 @@ def test_save_does_not_follow_a_planted_symlink(tmp_path):
     outside.write_bytes(b"precious")
     (output / "wilga-a.wav").symlink_to(outside)
     (output / "wilga-b.wav").symlink_to(tmp_path / "missing.wav")  # dangling
-    assert save(output, "wilga-a", ".wav", b"new") == "wilga-a-2.wav"
-    assert save(output, "wilga-b", ".wav", b"new") == "wilga-b-2.wav"
+    assert save(output, "wilga-a", {".wav": b"new"}) == "wilga-a-2"
+    assert save(output, "wilga-b", {".wav": b"new"}) == "wilga-b-2"
     assert outside.read_bytes() == b"precious"
     assert not (tmp_path / "missing.wav").exists()
+
+
+def test_save_gives_all_files_one_free_stem(tmp_path):
+    (tmp_path / "wilga-a.srt").write_bytes(b"old")  # only the subtitles of a name are taken
+    assert save(tmp_path, "wilga-a", {".mp3": b"audio", ".srt": b"text"}) == "wilga-a-2"
+    assert sorted(os.listdir(tmp_path)) == ["wilga-a-2.mp3", "wilga-a-2.srt", "wilga-a.srt"]
+    assert (tmp_path / "wilga-a.srt").read_bytes() == b"old"
+    assert (tmp_path / "wilga-a-2.srt").read_bytes() == b"text"
 
 
 def fail_writes(monkeypatch):
@@ -389,7 +398,7 @@ def fail_writes(monkeypatch):
 def test_save_removes_a_partial_file_on_write_error(tmp_path, monkeypatch):
     fail_writes(monkeypatch)
     with pytest.raises(OSError) as error:
-        save(tmp_path, "wilga-a", ".wav", b"data")
+        save(tmp_path, "wilga-a", {".wav": b"data", ".srt": b"text"})
     assert error.value.errno == errno.ENOSPC
     assert os.listdir(tmp_path) == []
 
@@ -438,9 +447,10 @@ def retention_dir(tmp_path):
     (output / "wilga-dir.wav" / "wilga-inner.wav").write_bytes(b"")
     (tmp_path / "outside.wav").write_bytes(b"precious")
     (output / "wilga-link.wav").symlink_to(tmp_path / "outside.wav")
-    for name in ["wilga-old.wav", "wilga-old.mp3", "wilga-new.wav", "notes.txt", "other.wav"]:
+    old = ["wilga-old.wav", "wilga-old.mp3", "wilga-old.srt", "notes.txt", "other.wav"]
+    for name in [*old, "wilga-new.wav"]:
         (output / name).write_bytes(b"")
-    for name in ["wilga-old.wav", "wilga-old.mp3", "notes.txt", "other.wav", "wilga-dir.wav"]:
+    for name in [*old, "wilga-dir.wav"]:
         age(output / name, 3)
     age(output / "wilga-dir.wav" / "wilga-inner.wav", 3)
     age(output / "wilga-link.wav", 3)
@@ -629,3 +639,218 @@ def test_engine_is_closed_when_the_mcp_session_manager_fails(output, monkeypatch
     with pytest.raises(RuntimeError, match="session manager failed"):
         asyncio.run(scenario())
     assert not engine.ready
+
+
+# Dialogues
+
+DIALOGUE = [
+    {"voice": "dorota", "text": "Raz. Dwa."},
+    {"voice": "emma", "text": "One.", "pause_after_ms": 1000},
+    {"voice": "marta", "text": "Trzy."},
+]
+DIALOGUE_SRT = (
+    "1\n00:00:00,000 --> 00:00:00,100\n[dorota] Raz.\n\n"
+    "2\n00:00:00,100 --> 00:00:00,200\n[dorota] Dwa.\n\n"
+    "3\n00:00:00,700 --> 00:00:00,800\n[emma] One.\n\n"
+    "4\n00:00:01,800 --> 00:00:01,900\n[marta] Trzy.\n"
+)
+
+
+def speak_dialogue(output_dir, arguments=None, **settings):
+    app = make_app(output_dir, **settings)[0]
+    return call(app, "speak_dialogue", {"lines": DIALOGUE, **(arguments or {})})
+
+
+def test_speak_dialogue_schema(output):
+    async def scenario():
+        async with connect(make_app(output)[0]) as client:
+            return await client.list_tools()
+
+    tool = next(tool for tool in asyncio.run(scenario()).tools if tool.name == "speak_dialogue")
+    schema = tool.input_schema
+    assert set(schema["properties"]) == {"lines", "pause_ms", "speed", "format", "filename"}
+    assert schema["required"] == ["lines"]
+    line = schema["$defs"]["DialogueLine"]
+    assert set(line["properties"]) == {"voice", "text", "pause_after_ms"}
+    assert line["required"] == ["voice", "text"]
+
+
+def test_speak_dialogue_saves_audio_and_subtitles_side_by_side(output):
+    result = speak_dialogue(output, {"filename": "odcinek 1"}, output_host_dir="/home/me/out")
+    assert not result.is_error
+    assert [block.type for block in result.content] == ["text"]
+    assert json.loads(result.content[0].text) == {
+        "path": "/home/me/out/wilga-odcinek-1.wav",
+        "subtitles": "/home/me/out/wilga-odcinek-1.srt",
+        "duration_seconds": 1.9,
+        "format": "wav",
+        "lines": ["00:00 dorota", "00:00 emma", "00:01 marta"],
+        "warnings": [],
+    }
+    assert sorted(os.listdir(output)) == ["wilga-odcinek-1.srt", "wilga-odcinek-1.wav"]
+    assert wav_frames((output / "wilga-odcinek-1.wav").read_bytes()) == round(1.9 * RATE)
+    assert (output / "wilga-odcinek-1.srt").read_text() == DIALOGUE_SRT
+
+
+def test_speak_dialogue_format_from_filename_and_options_pass_through(output):
+    app, _, models = make_app(output)
+    lines = [{"voice": "dorota", "text": "Raz."}, {"voice": "marta", "text": "Dwa."}]
+    arguments = {"lines": lines, "filename": "pod.mp3", "speed": 1.5, "pause_ms": 0}
+    result = call(app, "speak_dialogue", arguments)
+    info = json.loads(result.content[0].text)
+    assert (basename(result.content[0].text), info["format"]) == ("wilga-pod.mp3", "mp3")
+    assert info["duration_seconds"] == 0.2
+    assert (output / "wilga-pod.mp3").read_bytes()[:3] == b"ID3"
+    assert [call[2] for call in models["pl"].calls[1:]] == [{"speed": 1.5}] * 2
+
+
+def test_speak_dialogue_reports_progress_per_line(output):
+    progress = []
+
+    async def on_progress(done, total, message):
+        progress.append((done, total, message))
+
+    async def scenario():
+        async with connect(make_app(output)[0]) as client:
+            return await client.call_tool(
+                "speak_dialogue", {"lines": DIALOGUE}, progress_callback=on_progress
+            )
+
+    assert not asyncio.run(scenario()).is_error
+    assert progress == [(1, 3, "line 1 of 3"), (2, 3, "line 2 of 3"), (3, 3, "line 3 of 3")]
+
+
+def test_speak_dialogue_inline_returns_audio_and_subtitles(output):
+    result = speak_dialogue(output, mcp_audio_mode="inline")
+    info, audio, subtitles = result.content
+    assert json.loads(info.text) == {
+        "duration_seconds": 1.9,
+        "format": "wav",
+        "lines": ["00:00 dorota", "00:00 emma", "00:01 marta"],
+        "warnings": [],
+    }
+    assert wav_frames(base64.b64decode(audio.data)) == round(1.9 * RATE)
+    assert subtitles.text == DIALOGUE_SRT
+    assert not output.exists()
+
+
+def test_speak_dialogue_warns_per_line_about_characters_left_out(output):
+    lines = [{"voice": "dorota", "text": "Raz."}, {"voice": "emma", "text": "One 🎉."}]
+    info = json.loads(speak_dialogue(output, {"lines": lines}).content[0].text)
+    assert info["warnings"] == ["line 2: left out characters the voice cannot read: 🎉"]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"lines": []}, "at least one line"),
+        ({"lines": [*DIALOGUE, {"voice": "nobody", "text": SECRET}]}, "line 4: unknown voice"),
+        ({"lines": [{"voice": "dorota", "text": "x" * 101}]}, "line 1 is longer than 100"),
+        ({"lines": [{"voice": "dorota", "text": f"Longword {SECRET}"}]}, "line 1 has a word"),
+        ({"lines": [*DIALOGUE[:2], {"voice": "dorota", "text": "!Nic."}]}, "line 3 has nothing"),
+        ({"format": "pcm"}, "format must be one of wav, mp3, opus"),
+        ({"pause_ms": 9000}, "pause_ms must be between 0 and 5000"),
+    ],
+)
+def test_speak_dialogue_errors_are_tool_errors_and_write_nothing(
+    output, caplog, arguments, message
+):
+    with caplog.at_level(logging.DEBUG):
+        result = speak_dialogue(output, arguments, max_input_chars=100)
+    assert result.is_error
+    assert message in result.content[0].text
+    assert "Tajny" not in result.content[0].text
+    assert "Tajny" not in server_logs(caplog)
+    assert not output.exists()
+
+
+def test_speak_dialogue_total_limit(output):
+    result = speak_dialogue(output, max_dialogue_chars=15)  # the lines have 18 characters
+    assert result.is_error
+    assert "18 characters together, more than 15" in result.content[0].text
+
+
+def test_speak_dialogue_queue_full_is_a_tool_error(output):
+    app, engine, _ = make_app(output, max_queue=1)
+
+    async def scenario():
+        async with connect(app) as client:
+            busy = engine.synthesize("Raz. Dwa.")
+            await anext(busy)  # holds the only slot
+            try:
+                return await client.call_tool("speak_dialogue", {"lines": DIALOGUE})
+            finally:
+                await busy.aclose()
+
+    result = asyncio.run(scenario())
+    assert result.is_error and "busy" in result.content[0].text
+    assert not output.exists()
+
+
+# The podcast prompt
+
+
+def get_prompt(app, arguments):
+    async def scenario():
+        async with connect(app) as client:
+            return await client.list_prompts(), await client.get_prompt("podcast", arguments)
+
+    return asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("language", "voices", "words", "chars"),
+    [("pl", ("dorota", "tomasz"), "Polish", 2550), ("en", ("emma", "james"), "English", 3000)],
+)
+def test_podcast_prompt_teaches_the_script_and_names_the_tool(
+    output, language, voices, words, chars
+):
+    app = make_app(output, max_dialogue_chars=6000)[0]
+    arguments = {"source": "docs/README.md", "language": language, "minutes": "3"}
+    prompts, prompt = get_prompt(app, arguments)
+    [listed] = prompts.prompts
+    assert listed.name == "podcast"
+    assert [(a.name, a.required) for a in listed.arguments] == [
+        ("source", True),
+        ("language", False),
+        ("minutes", False),
+    ]
+    [message] = prompt.messages
+    text = message.content.text
+    assert message.role == "user"
+    for expected in ["docs/README.md", words, *voices, "speak_dialogue", "about 3 minutes"]:
+        assert expected in text
+    assert "numbers" in text and "abbreviations" in text and "as words" in text
+    assert f"under {chars} characters" in text  # 3 minutes at the language's pace
+
+
+def test_podcast_prompt_does_not_promise_files_in_inline_mode(output):
+    _, prompt = get_prompt(make_app(output, mcp_audio_mode="inline")[0], {"source": "x"})
+    text = prompt.messages[0].content.text
+    assert "If the result gives paths, tell me where the audio and subtitles were saved" in text
+    assert "if it gives none, nothing was saved" in text
+
+
+def test_podcast_prompt_is_capped_by_the_dialogue_limit(output):
+    app = make_app(output, max_dialogue_chars=2000)[0]
+    _, prompt = get_prompt(app, {"source": "x", "minutes": "60"})
+    text = prompt.messages[0].content.text
+    assert "2000 characters" in text and "about 2 minutes" in text
+
+
+@pytest.mark.parametrize(
+    ("arguments", "settings", "message"),
+    [
+        ({"source": "x", "language": "de"}, {}, "language must be one of pl, en"),
+        ({"source": "x", "minutes": "0"}, {}, "minutes must be at least 1"),
+        ({"source": "x", "language": "en"}, {"languages": ("pl",)}, "language must be one of pl"),
+    ],
+)
+def test_podcast_prompt_rejects_what_it_cannot_do(output, arguments, settings, message):
+    async def scenario():
+        async with connect(make_app(output, **settings)[0]) as client:
+            with pytest.raises(MCPError) as error:
+                await client.get_prompt("podcast", arguments)
+            return error.value
+
+    assert asyncio.run(scenario()).error.message == message

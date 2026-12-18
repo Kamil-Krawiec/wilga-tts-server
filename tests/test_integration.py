@@ -14,6 +14,7 @@ import sys
 import wave
 
 import httpx2
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from mcp import Client
@@ -21,7 +22,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from wilga_tts_server.api import create_app
 from wilga_tts_server.config import Settings
-from wilga_tts_server.synthesis import Engine
+from wilga_tts_server.synthesis import Engine, Line
 
 pytestmark = pytest.mark.integration
 
@@ -34,6 +35,7 @@ SETTINGS = (
     "MAX_CONCURRENT_SYNTHESIS",
     "MAX_QUEUE",
     "MAX_INPUT_CHARS",
+    "MAX_DIALOGUE_CHARS",
     "API_KEY",
     "PORT",
     "OUTPUT_DIR",
@@ -183,6 +185,28 @@ def test_api_speaks_every_format(client, voice, text, response_format, media_typ
 def test_api_rejects_aac(client):
     body = {"model": "tts-1", "voice": "alloy", "input": "Hello.", "response_format": "aac"}
     assert client.post("/v1/audio/speech", json=body).status_code == 400
+
+
+def test_dialogue_mixes_languages_with_pauses_where_the_cues_say(engine):
+    lines = [
+        Line("dorota", "Dzień dobry. Dziś mówimy o głosach."),
+        Line("james", "Hello from the other side.", 1200),
+        Line("tomasz", "Dziękuję, do usłyszenia!"),
+    ]
+    result = asyncio.run(engine.dialogue(lines, pause_ms=700))
+    with wave.open(io.BytesIO(result.audio)) as f:
+        assert f.getframerate() == RATE
+        audio = np.frombuffer(f.readframes(f.getnframes()), dtype="<i2")
+    assert len(audio) / RATE == pytest.approx(result.seconds)
+    cues = result.cues
+    assert [cue.voice for cue in cues] == ["dorota", "dorota", "james", "tomasz"]
+    assert result.line_starts == [cues[0].start, cues[2].start, cues[3].start]
+    for cue in cues:  # every cue has speech
+        assert np.abs(audio[round(cue.start * RATE) : round(cue.end * RATE)]).max() > 1000
+    for before, after, pause in [(cues[1], cues[2], 0.7), (cues[2], cues[3], 1.2)]:
+        assert after.start - before.end == pytest.approx(pause, abs=1 / RATE)
+        assert not audio[round(before.end * RATE) : round(after.start * RATE)].any()  # silence
+    assert cues[-1].end == pytest.approx(result.seconds)  # no pause after the last line
 
 
 def test_mcp_speak_saves_and_returns_audio(tmp_path):

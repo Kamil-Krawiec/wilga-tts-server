@@ -14,6 +14,7 @@ def test_defaults():
     assert settings.max_concurrent_synthesis == 1
     assert settings.max_queue == 8
     assert settings.max_input_chars == 4096
+    assert settings.max_dialogue_chars == 20000
     assert settings.api_key == ""
     assert settings.port == 8000
     assert settings.output_dir == Path("output")
@@ -32,6 +33,7 @@ def test_reads_environment():
             "MAX_CONCURRENT_SYNTHESIS": "2",
             "MAX_QUEUE": "16",
             "MAX_INPUT_CHARS": "100",
+            "MAX_DIALOGUE_CHARS": "5000",
             "API_KEY": "secret-key",
             "PORT": "9000",
             "OUTPUT_DIR": "/output",
@@ -47,6 +49,7 @@ def test_reads_environment():
     assert settings.max_concurrent_synthesis == 2
     assert settings.max_queue == 16
     assert settings.max_input_chars == 100
+    assert settings.max_dialogue_chars == 5000
     assert settings.api_key == "secret-key"
     assert settings.port == 9000
     assert settings.output_dir == Path("/output")
@@ -85,6 +88,7 @@ def test_blank_values_mean_default():
         {"MAX_CONCURRENT_SYNTHESIS": "-1"},
         {"MAX_QUEUE": "many"},
         {"MAX_INPUT_CHARS": "1.5"},
+        {"MAX_DIALOGUE_CHARS": "0"},
         {"PORT": "0"},
         {"PORT": "65536"},
         {"OUTPUT_RETENTION_HOURS": "-1"},
