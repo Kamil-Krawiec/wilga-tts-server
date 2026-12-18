@@ -20,7 +20,7 @@ curl -sSf --retry 60 --retry-all-errors --retry-delay 2 http://127.0.0.1:8000/v1
   -o hello.wav
 ```
 
-The first start downloads the models into the volume; until they are loaded, `curl` prints an error and tries again every 2 seconds. This publishes the port on `127.0.0.1` only. Docker Compose, which also keeps the files MCP tools save, is in [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/).
+The first start downloads the models into the volume; until they are loaded, `curl` prints an error and tries again every 2 seconds. This publishes the port on `127.0.0.1` only. To try voices in a browser, open <http://127.0.0.1:8000/playground> and paste the key. Docker Compose, which also keeps the files MCP tools save, is in [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/).
 
 ## Tags
 
@@ -34,8 +34,9 @@ Every tag holds `linux/amd64` and `linux/arm64`. The same images are on GHCR as 
 
 ## The image
 
-- Listens on port `8000`: `POST /v1/audio/speech` (OpenAI Speech API), `/mcp` (MCP, Streamable HTTP) and a public `/healthz`.
-- `API_KEY` is required and protects everything except `/healthz`; without it the server answers 503.
+- Listens on port `8000` on all interfaces of the container (`HOST=0.0.0.0`): `POST /v1/audio/speech` (OpenAI Speech API), `/mcp` (MCP, Streamable HTTP), the `/playground` page and a public `/healthz`.
+- `API_KEY` is required and protects everything except `/healthz` and `/playground`; without it the server answers 503.
+- Without Docker, the same server is on PyPI: `uvx wilga-tts-server` ([Install](https://kamil-krawiec.github.io/wilga-tts-server/install/#without-docker-uvx)).
 - Keeps the models in `/data`; mount a volume there so they are downloaded only once.
 - Runs as a non-root user (uid 1000) and never logs request text.
 - All settings are environment variables: [Configuration](https://kamil-krawiec.github.io/wilga-tts-server/configuration/).

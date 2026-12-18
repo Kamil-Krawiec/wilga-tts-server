@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 
 import httpx
 import pytest
@@ -429,3 +430,152 @@ def test_missing_or_invalid_key_fails_closed_but_keeps_liveness(api_key):
         assert client.get("/healthz").json() == {"status": "ok"}
         assert client.get("/v1/audio/voices").status_code == 503
         assert client.post("/v1/audio/speech").status_code == 503
+
+
+# Without API_KEY: keyless on loopback only (which HOST counts is tested in test_smoke.py)
+
+
+def keyless(loopback_only=True, base_url="http://127.0.0.1:8000", api_key=""):
+    engine, models = make_engine(load=False, api_key=api_key)
+    return TestClient(create_app(engine, loopback_only=loopback_only), base_url=base_url)
+
+
+def test_no_key_on_a_loopback_address_needs_no_key():
+    with keyless() as client:
+        assert client.get("/v1/audio/voices").status_code == 200
+        assert speak(client).content.startswith(b"RIFF")
+
+
+def test_the_app_alone_needs_a_key_even_with_a_loopback_host_header():
+    # An ASGI server (uvicorn --factory, gunicorn) may bind the app to any address and passes
+    # on whatever Host a remote client sends, so only our own start can vouch for loopback.
+    engine, _ = make_engine(load=False, api_key="")  # HOST is 127.0.0.1 by default
+    with TestClient(create_app(engine), base_url="http://localhost:8000") as client:
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/v1/models").status_code == 503
+        assert speak(client).status_code == 503
+
+
+def test_an_invalid_key_on_loopback_still_fails_closed():
+    with keyless(api_key="invalid key") as client:
+        assert client.get("/v1/audio/voices").status_code == 503
+
+
+def test_a_set_key_is_required_on_loopback_too():
+    with keyless(api_key=KEY) as client:
+        assert client.get("/v1/audio/voices").status_code == 401
+
+
+def test_serving_without_a_key_is_logged_at_startup(caplog):
+    with caplog.at_level(logging.WARNING):
+        keyless()
+    assert "API_KEY is not set: serving without a key, to this machine only" in caplog.text
+    caplog.clear()
+    keyless(loopback_only=False)
+    keyless(api_key=KEY)
+    assert "API_KEY" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "127.0.0.1:8000",
+        "127.0.0.1",
+        "127.0.0.1:65535",
+        "localhost:8000",
+        "LocalHost",
+        "[::1]:8000",
+        "[::1]",
+    ],
+)
+def test_without_key_loopback_host_headers_pass(host):
+    with keyless() as client:
+        assert client.get("/v1/models", headers={"Host": host}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "evil.example.com:8000",
+        "evil.example.com",
+        "localhost.evil.example.com",
+        "",
+        "[::1",
+        "::1",
+        "localhost:bad",
+        "localhost:",
+        "localhost:0",
+        "localhost:65536",
+        "localhost:123456",
+        "localhost/path",
+        "example.org@localhost",
+        "localhost:8000:8000",
+        "[127.0.0.1]",
+        "[localhost]",
+    ],
+)
+def test_without_key_other_host_headers_are_refused(host):
+    # A page whose name was rebound to 127.0.0.1 reaches the server with its own name as Host.
+    with keyless() as client:
+        response = client.get("/v1/audio/voices", headers={"Host": host})
+        assert response.status_code == 403
+        assert response.json() == {"detail": "Host is not allowed"}
+        body = {"model": "wilga", "input": "Raz."}
+        assert client.post("/v1/audio/speech", json=body, headers={"Host": host}).status_code == 403
+        assert client.get("/playground", headers={"Host": host}).status_code == 200  # no data
+
+
+def test_without_key_a_cross_site_page_cannot_make_the_server_speak():
+    # A page on another site, at its real address, sends a loopback Host. Without CORS it can
+    # only send "simple" requests (no JSON content type, no preflight), which are refused before
+    # any synthesis; a JSON request needs a preflight, which gets no CORS headers.
+    engine, models = make_engine(load=False, api_key="")
+    app = create_app(engine, loopback_only=True)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        body = '{"model": "wilga", "input": "Raz."}'
+        origin = {"Origin": "https://evil.example.com"}
+        for content_type in ["text/plain", "application/x-www-form-urlencoded"]:
+            headers = {**origin, "Content-Type": content_type}
+            assert client.post("/v1/audio/speech", content=body, headers=headers).status_code == 400
+        preflight = {**origin, "Access-Control-Request-Method": "POST"}
+        response = client.options("/v1/audio/speech", headers=preflight)
+        assert "access-control-allow-origin" not in response.headers
+        assert [len(model.calls) for model in models.values()] == [1, 1]  # the warm-ups only
+
+
+# Playground
+
+
+def test_playground_is_public_and_self_contained(anonymous):
+    response = anonymous.get("/playground")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
+    csp = response.headers["content-security-policy"]
+    assert "default-src 'none'" in csp and "connect-src 'self'" in csp
+    html = response.text
+    # Nothing is loaded from elsewhere, so it works offline: no URL with a scheme, no
+    # protocol-relative URL, no external script, style or font.
+    assert not re.search(r"(https?:)?//[a-z0-9]", html, re.IGNORECASE)
+    assert "<script src" not in html and '<link rel="stylesheet"' not in html
+    assert "@import" not in html and not re.search(r"\burl\(", html)  # CSS url()
+    # It uses the existing endpoints, relative to its own address.
+    assert '"v1/audio/voices"' in html and '"v1/audio/speech"' in html
+
+
+def test_root_redirects_to_the_playground_without_a_key(anonymous):
+    response = anonymous.get("/", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "playground"
+    assert anonymous.get("/").url.path == "/playground"
+    assert anonymous.post("/").status_code == 401  # only the GET is public
+
+
+def test_root_redirects_without_key_whatever_the_host():
+    # Like /playground, the redirect holds no data, so the keyless Host check does not apply.
+    with keyless() as client:
+        response = client.get("/", headers={"Host": "evil.example.com"}, follow_redirects=False)
+        assert response.status_code == 307
+
+
+def test_playground_is_only_a_get(anonymous):
+    assert anonymous.post("/playground").status_code == 401

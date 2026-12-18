@@ -84,11 +84,24 @@ def test_server_runs_as_uid_1000(server):
     assert uids == ["1000"] * 4
 
 
-def test_health_is_public_and_the_api_needs_the_key(server):
-    url, _ = server
+def test_health_and_playground_are_public_and_the_api_needs_the_key(server):
+    url, _ = server  # reached through the published port, so the server listens on 0.0.0.0
     assert httpx2.get(f"{url}/healthz").json() == {"status": "ok"}
+    assert httpx2.get(f"{url}/playground").text.startswith("<!DOCTYPE html>")
     assert httpx2.get(f"{url}/v1/models").status_code == 401
     assert httpx2.get(f"{url}/v1/models", headers=AUTH).status_code == 200
+
+
+def test_without_a_key_the_image_fails_closed(server, volumes):
+    # HOST=0.0.0.0 is not loopback, so no key means 503, even from this machine.
+    mounts = [arg for path, name in volumes.items() for arg in ("-v", f"{name}:/{path}")]
+    container = docker("run", "-d", *mounts, "-p", "127.0.0.1::8000", IMAGE)
+    try:
+        url = "http://" + docker("port", container, "8000/tcp").splitlines()[0]
+        wait_until_ready(container, lambda: http_ready(url))
+        assert httpx2.get(f"{url}/v1/models").status_code == 503
+    finally:
+        subprocess.run(["docker", "rm", "-f", container], capture_output=True)
 
 
 @pytest.mark.parametrize(

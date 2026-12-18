@@ -26,7 +26,10 @@ COPY LICENSE NOTICE.md /usr/share/doc/wilga-tts-server/
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     DATA_DIR=/data \
-    OUTPUT_DIR=/output
+    OUTPUT_DIR=/output \
+    HOST=0.0.0.0
+# HOST=0.0.0.0: reachable through the published port (compose publishes it on 127.0.0.1 only).
+# Not loopback, so the server needs API_KEY here and answers 503 without one.
 USER 1000:1000
 WORKDIR /home/wilga
 EXPOSE 8000

@@ -1,10 +1,10 @@
 # Installation
 
-The server runs from the Docker image (with Docker Compose, plain Docker or a systemd socket) or from source with uv. Every way needs an API key, and the first start downloads the models (about 50 MB).
+The server runs from the Docker image (with Docker Compose, plain Docker or a systemd socket), from PyPI with `uvx`, or from source with uv. The first start downloads the models (about 50 MB).
 
 ## API key
 
-Every request except `GET /healthz` needs the API key as a Bearer token. Create one first, in the shell where you run the commands below (any long random string of letters, digits and `._~+/-` works):
+Every request except `GET /healthz` and the `/playground` page needs the API key as a Bearer token. The one exception is a server started directly (with `uvx` or from source) on `127.0.0.1` without `API_KEY`: it needs no key (see [Without Docker](#without-docker-uvx)). The Docker image always needs one. Create one first, in the shell where you run the commands below (any long random string of letters, digits and `._~+/-` works):
 
 ```sh
 export API_KEY=$(openssl rand -hex 32)
@@ -88,6 +88,27 @@ docker run -d --name wilga-tts -e API_KEY=$API_KEY -p 127.0.0.1:8000:8000 \
 
 For the GHCR copy, use `ghcr.io/kamil-krawiec/wilga-tts-server` as the image name.
 
+## Without Docker: uvx
+
+The package is on PyPI as `wilga-tts-server`. With [uv](https://docs.astral.sh/uv/) installed, one command downloads it into a cached environment and starts it:
+
+```sh
+uvx wilga-tts-server
+```
+
+It listens on `127.0.0.1:8000`, so only this machine can reach it. Without `API_KEY` it needs no key there and says so at startup (`API_KEY is not set: serving without a key, to this machine only`); it still refuses any request whose host name is not `localhost` or a loopback address, so a web page cannot reach it by rebinding its own name to `127.0.0.1`. Open <http://127.0.0.1:8000/playground> to try it, or send the [first request](#first-request) without the `Authorization` header. To listen on another address, set `HOST` (for example `HOST=0.0.0.0`) and `API_KEY` too: on any address but loopback the server answers 503 without a key.
+
+For MCP clients that start the server themselves (Claude Desktop, Claude Code), `uvx wilga-tts-server --stdio` serves MCP over stdin and stdout instead of HTTP, with no key and no port. The client configs are in [mcp.md](mcp.md#connect).
+
+What you need yourself, which the Docker image would bring:
+
+- **uv**. It also fetches Python 3.12 when your system has no suitable one.
+- **ffmpeg** on `PATH`, only for `mp3` and `opus`. `wav` and `pcm` work without it.
+- **Time on the first start**: the models (about 50 MB) are downloaded into the Hugging Face cache (`~/.cache/huggingface/hub`, or `DATA_DIR`). After that the server starts in a few seconds and works offline (`HF_HUB_OFFLINE=1`, see [Offline](#offline-and-air-gapped-use)).
+- **The licenses**: the server code is MIT, but Wilga, which is installed with it, is CC BY-NC 4.0, so the weights and the audio you make are for non-commercial use only. See [NOTICE.md](../NOTICE.md).
+
+`uvx` may keep using a version it has cached; `uvx wilga-tts-server@latest` gets the newest release, and `uvx wilga-tts-server@0.4.0` runs exactly that version. Settings are environment variables as everywhere else ([configuration.md](configuration.md)); MCP files go to `./output` in the folder you start it from, unless `OUTPUT_DIR` says otherwise.
+
 ## Build the image yourself
 
 Docker can build the image straight from the Git repository, under the name the compose file and the examples use:
@@ -109,7 +130,7 @@ uv sync
 uv run python -m wilga_tts_server
 ```
 
-Started this way, the server listens on all IPv4 interfaces (`0.0.0.0`) on `PORT`, so other machines can reach it unless a firewall blocks the port. It runs in the foreground, so send requests from a second terminal, after `export API_KEY=` with the same key. Without `DATA_DIR` the models go to the Hugging Face cache (`~/.cache/huggingface/hub`), and MCP files to `./output`. All settings are in [configuration.md](configuration.md).
+Started this way, the server listens on `127.0.0.1` on `PORT`, and without `API_KEY` it needs no key, as with [uvx](#without-docker-uvx). It runs in the foreground, so send requests from a second terminal, after `export API_KEY=` with the same key if you set one. Without `DATA_DIR` the models go to the Hugging Face cache (`~/.cache/huggingface/hub`), and MCP files to `./output`. All settings are in [configuration.md](configuration.md).
 
 ## First request
 
@@ -122,6 +143,8 @@ curl http://127.0.0.1:8000/v1/audio/speech \
   -d '{"model": "wilga", "voice": "marta", "input": "Dzień dobry! Spotkanie jest o 14:30."}' \
   -o hello.wav
 ```
+
+To try voices and texts in a browser instead, open <http://127.0.0.1:8000/playground>. The page is part of the server and loads nothing from the internet, so it works offline too. Type the API key into it (it stays in the page and goes only to this server), then the text, the voice and the speed; it plays the audio, downloads it as `wilga.wav` and shows the same request as a `curl` command.
 
 The full API is in [api.md](api.md), the MCP tools in [mcp.md](mcp.md).
 

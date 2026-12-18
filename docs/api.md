@@ -1,6 +1,6 @@
 # HTTP API reference
 
-The examples use `http://127.0.0.1:8000` and assume `API_KEY` is set in your shell. Every request except `GET /healthz` needs the key as a Bearer token. Settings named in `CAPITALS` are environment variables, described in [configuration.md](configuration.md).
+The examples use `http://127.0.0.1:8000` and assume `API_KEY` is set in your shell. Every request except `GET /healthz` and `GET /playground` needs the key as a Bearer token, unless the server runs [without a key on loopback](install.md#without-docker-uvx). Settings named in `CAPITALS` are environment variables, described in [configuration.md](configuration.md).
 
 ## HTTP API
 
@@ -11,6 +11,8 @@ The examples use `http://127.0.0.1:8000` and assume `API_KEY` is set in your she
 | `GET /v1/models` | One model, `wilga`, in OpenAI's list format |
 | `GET /v1/audio/models` | The same model in the format Open WebUI reads |
 | `GET /healthz` | `200 {"status":"ok"}` when the server is ready; no key needed. The server accepts connections only after the models are loaded, so retry refused or reset connections until it answers 200 |
+| `GET /` | Redirects to `/playground`; no key needed |
+| `GET /playground` | A page to try the voices in a browser: text, voice, speed, play, download and the same request as `curl`. No key needed to open it; you type the key into the page, which sends it only to this server. Self-contained, so it works offline |
 | `GET /docs` | Interactive OpenAPI docs (needs the key) |
 | `/mcp` | MCP, Streamable HTTP (see [mcp.md](mcp.md)) |
 
@@ -38,7 +40,7 @@ Body of `POST /v1/audio/speech`:
 
 ### Voices
 
-The language follows from the voice; the voices are listed in the [README](../README.md#voices). `DEFAULT_VOICE` (by default `marta` if `pl` is the first of `LANGUAGES`, else `emma`) is the voice when the MCP tool `speak` gets none, and in the HTTP API it is the voice of every request that names none or an OpenAI voice such as `alloy`. The voice of a speech request is found like this:
+The language follows from the voice; the voices are listed in the [README](../README.md#voices). `DEFAULT_VOICE` (by default `marta` if `pl` is the first of `LANGUAGES`, else `emma`) is the voice when the MCP tool `speak` gets none. The voice of a speech request is found like this:
 
 | Request | Voice |
 |---|---|
@@ -67,6 +69,6 @@ Errors of the HTTP API are JSON `{"detail": "..."}`:
 |---|---|
 | 400 | Invalid body, empty or too long `input`, unsupported format (`aac` and `flac` included), value out of range |
 | 401 | Missing or wrong key, or more than one `Authorization` header |
-| 403 | `/mcp` called with an `Origin` that is not in `ALLOWED_ORIGINS` |
+| 403 | `/mcp` called with an `Origin` that is not in `ALLOWED_ORIGINS`, or, on a server without a key, a host name that is not `localhost` or a loopback address |
 | 404 | Unknown voice |
-| 503 | No usable `API_KEY` configured, or the queue is full (then with `Retry-After`) |
+| 503 | No usable `API_KEY` configured on an address other than loopback, or the queue is full (then with `Retry-After`) |
