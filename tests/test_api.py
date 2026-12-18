@@ -500,6 +500,23 @@ def test_without_key_other_host_headers_are_refused(host):
         assert client.get("/playground", headers={"Host": host}).status_code == 200  # no data
 
 
+def test_without_key_a_cross_site_page_cannot_make_the_server_speak():
+    # A page on another site, at its real address, sends a loopback Host. Without CORS it can
+    # only send "simple" requests (no JSON content type, no preflight), which are refused before
+    # any synthesis; a JSON request needs a preflight, which gets no CORS headers.
+    engine, models = make_engine(load=False, api_key="")
+    with TestClient(create_app(engine), base_url="http://127.0.0.1:8000") as client:
+        body = '{"model": "wilga", "input": "Raz."}'
+        origin = {"Origin": "https://evil.example.com"}
+        for content_type in ["text/plain", "application/x-www-form-urlencoded"]:
+            headers = {**origin, "Content-Type": content_type}
+            assert client.post("/v1/audio/speech", content=body, headers=headers).status_code == 400
+        preflight = {**origin, "Access-Control-Request-Method": "POST"}
+        response = client.options("/v1/audio/speech", headers=preflight)
+        assert "access-control-allow-origin" not in response.headers
+        assert [len(model.calls) for model in models.values()] == [1, 1]  # the warm-ups only
+
+
 # Playground
 
 
