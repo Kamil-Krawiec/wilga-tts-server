@@ -36,6 +36,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from wilga_tts_server import __version__
 from wilga_tts_server.synthesis import (
+    DEFAULT_PAUSE_MS,
     FORMATS,
     MEDIA_TYPES,
     Engine,
@@ -69,9 +70,11 @@ DESCRIPTIONS = {
 SAMPLES = "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/samples"
 # The two voices of a podcast in each language, the first one hosts.
 PODCAST_VOICES = {"pl": ("dorota", "tomasz"), "en": ("emma", "james")}
-# Script characters per minute of audio, measured on a plain paragraph: dorota 827, tomasz 949,
-# emma 1092, james 1022; rounded down a little for the pauses between lines.
-CHARS_PER_MINUTE = {"pl": 850, "en": 1000}
+# Script characters per minute of audio at speed RATE_SPEED, measured on a plain paragraph:
+# dorota 919, tomasz 1057, emma 1161, james 1099; rounded down a little for the pauses. The
+# prompt scales them by DEFAULT_SPEED, the speed `speak_dialogue` reads the script at.
+CHARS_PER_MINUTE = {"pl": 950, "en": 1050}
+RATE_SPEED = 1.1
 SPOKEN = {
     "pl": "Polish: 2026 as dwa tysiące dwadzieścia sześć, 15% as piętnaście procent, API as a-pe-i",
     "en": "English: 2026 as twenty twenty-six, 15% as fifteen percent, API as A P I",
@@ -239,6 +242,10 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
     # MCPServer calls logging.basicConfig with this level; INFO would turn on every library's
     # INFO records (HTTP client lines and the like) that the server did not print before.
     server = MCPServer("wilga-tts", version=__version__, log_level="WARNING")
+    speed_description = (
+        f"Speaking rate: 1 is the voice's own pace, 2 twice as fast; {settings.default_speed:g} "
+        "if omitted"
+    )
 
     @server.tool()
     async def speak(
@@ -252,9 +259,7 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
         voice: Annotated[
             str | None, Field(description="A voice from list_voices; the default voice if omitted")
         ] = None,
-        speed: Annotated[
-            float, Field(description="Speaking rate: 1 is normal, 2 twice as fast")
-        ] = 1.0,
+        speed: Annotated[float | None, Field(description=speed_description)] = None,
         format: Annotated[
             str | None,
             Field(
@@ -325,10 +330,8 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
         ctx: Context,
         pause_ms: Annotated[
             float, Field(description="Silence between lines, in milliseconds (0 to 5000)")
-        ] = 500,
-        speed: Annotated[
-            float, Field(description="Speaking rate: 1 is normal, 2 twice as fast")
-        ] = 1.0,
+        ] = DEFAULT_PAUSE_MS,
+        speed: Annotated[float | None, Field(description=speed_description)] = None,
         format: Annotated[
             str | None,
             Field(
@@ -426,7 +429,7 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
             raise MCPError(INVALID_PARAMS, f"language must be one of {', '.join(loaded)}")
         if minutes < 1:
             raise MCPError(INVALID_PARAMS, "minutes must be at least 1")
-        rate = CHARS_PER_MINUTE[language]
+        rate = round(CHARS_PER_MINUTE[language] * settings.default_speed / RATE_SPEED)
         chars = min(minutes * rate, settings.max_dialogue_chars)
         minutes = max(1, chars // rate)
         host, guest = PODCAST_VOICES[language]

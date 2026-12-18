@@ -10,6 +10,7 @@ from wilga_tts_server.config import Settings
 from wilga_tts_server.synthesis import Engine
 
 RATE = 24000
+GAP = RATE * 15 // 100  # samples of the default silence between two sentences
 VOICES = {"pl": ("dorota", "marta"), "en": ("emma",)}
 
 
@@ -23,6 +24,14 @@ class StubFrontend:
         if not any(char.isascii() and char.isalnum() for char in text):
             raise wilga.NothingToPronounce("nothing")
         return text
+
+
+# Like Wilga, a sentence with "~" in it is padded: 0.2 s of quiet (-66 dBFS) before its 0.1 s
+# of tone and 0.25 s after, below the trimming threshold, so 0.02 s of it is left on each side.
+PADDED = np.concatenate(
+    [np.full(RATE // 5, 0.0005), np.full(RATE // 10, 0.5), np.full(RATE // 4, -0.0005)]
+).astype(np.float32)
+PADDED_TRIMMED = RATE // 10 + 2 * (RATE // 50)  # samples left of PADDED after trimming
 
 
 class StubModel:
@@ -51,6 +60,8 @@ class StubModel:
                 raise wilga.NothingToPronounce("nothing")
             if text.startswith("Long"):
                 raise ValueError(f"one word is too long to speak: {text!r}")
+            if "~" in text:
+                return PADDED
             return np.full(RATE // 10, 0.5, dtype=np.float32)
         finally:
             with self._lock:

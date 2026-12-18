@@ -52,13 +52,13 @@ Clients that run in a web browser need more. Browsers send an `Origin` header, a
 
 ## Tools
 
-- **`speak(text, voice?, speed?, format?, filename?)`**: speaks `text`. Text over `MAX_INPUT_CHARS` characters is cut there (between words) and spoken, with a warning. `format` is `wav`, `pcm`, `mp3` or `opus`; without it, the extension of `filename` decides, else `wav`. What it returns depends on `MCP_AUDIO_MODE`:
+- **`speak(text, voice?, speed?, format?, filename?)`**: speaks `text`. Text over `MAX_INPUT_CHARS` characters is cut there (between words) and spoken, with a warning. `speed` is 0.25 to 4, by default `DEFAULT_SPEED` (1.1; see [Speed](configuration.md#speed)). `format` is `wav`, `pcm`, `mp3` or `opus`; without it, the extension of `filename` decides, else `wav`. What it returns depends on `MCP_AUDIO_MODE`:
   - `file` (default): saves the audio in `OUTPUT_DIR` and returns JSON with the file's path, duration in seconds, voice, format and warnings, e.g. `{"path": "/home/me/wilga-tts/output/wilga-intro.mp3", "duration_seconds": 4.2, "voice": "jerzy", "format": "mp3", "warnings": []}`. The path is on the host when `OUTPUT_HOST_DIR` is set (as in the compose file), else where the server saved it.
   - `inline`: returns the audio as MCP audio content (base64) and saves nothing. Warnings, if any, come first as JSON text: `{"warnings": [...]}`.
   - `both`: does both.
 
   Warnings say when the text was cut, and which characters the voice could not read and left out, such as emoji or other scripts (`left out characters the voice cannot read: 🙂 中`). Numbers and the symbols the language's normalizer writes out (`2 + 2`, `50%`, `€`) are read and not reported.
-- **`speak_dialogue(lines, pause_ms?, speed?, format?, filename?)`**: reads a script in several voices, such as a podcast, into one `wav`, `mp3` or `opus` file with `.srt` subtitles next to it. `lines` is `[{"voice", "text", "pause_after_ms"?}]`; the voice sets each line's language. It reports progress after each line and answers with both paths, the duration and the start time of each line. All lines together have at most `MAX_DIALOGUE_CHARS` characters, each at most `MAX_INPUT_CHARS`. Details, limits and render times: [podcast.md](podcast.md).
+- **`speak_dialogue(lines, pause_ms?, speed?, format?, filename?)`**: reads a script in several voices, such as a podcast, into one `wav`, `mp3` or `opus` file with `.srt` subtitles next to it. `lines` is `[{"voice", "text", "pause_after_ms"?}]`; the voice sets each line's language. Lines are 300 ms apart unless `pause_ms` or a line's `pause_after_ms` says otherwise, and `speed` defaults to `DEFAULT_SPEED`. It reports progress after each line and answers with both paths, the duration and the start time of each line. All lines together have at most `MAX_DIALOGUE_CHARS` characters, each at most `MAX_INPUT_CHARS`. Details, limits and render times: [podcast.md](podcast.md).
 - **`list_voices()`**: the voices with their language, a short description and a link to a sample, and the default voice.
 
 ## Prompts

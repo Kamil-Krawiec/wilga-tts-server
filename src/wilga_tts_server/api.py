@@ -20,6 +20,7 @@ from starlette.datastructures import Headers
 from wilga_tts_server.config import Settings
 from wilga_tts_server.mcp_server import create_mcp
 from wilga_tts_server.synthesis import (
+    DEFAULT_SENTENCE_GAP,
     MEDIA_TYPES,
     Engine,
     InvalidInput,
@@ -45,10 +46,10 @@ class SpeechRequest(BaseModel):
     voice: str | None = None
     response_format: str | None = None
     format: str | None = None  # alias of `response_format` some clients send
-    speed: float = 1.0
+    speed: float | None = None  # None: DEFAULT_SPEED, so it applies to clients that send none
     pitch_shift: float = 0.0
     pitch_range: float = 1.0
-    sentence_gap: float = 0.0
+    sentence_gap: float = DEFAULT_SENTENCE_GAP
 
 
 class AudioResponse(StreamingResponse):

@@ -11,6 +11,7 @@ def test_defaults():
     assert settings.default_voice is None
     assert settings.data_dir is None
     assert settings.wilga_threads >= 1
+    assert settings.default_speed == 1.1
     assert settings.max_concurrent_synthesis == 1
     assert settings.max_queue == 8
     assert settings.max_input_chars == 4096
@@ -30,6 +31,7 @@ def test_reads_environment():
             "DEFAULT_VOICE": "Marta",
             "DATA_DIR": "/data",
             "WILGA_THREADS": "3",
+            "DEFAULT_SPEED": "1.25",
             "MAX_CONCURRENT_SYNTHESIS": "2",
             "MAX_QUEUE": "16",
             "MAX_INPUT_CHARS": "100",
@@ -46,6 +48,7 @@ def test_reads_environment():
     assert settings.default_voice == "marta"
     assert settings.data_dir == Path("/data")
     assert settings.wilga_threads == 3
+    assert settings.default_speed == 1.25
     assert settings.max_concurrent_synthesis == 2
     assert settings.max_queue == 16
     assert settings.max_input_chars == 100
@@ -96,6 +99,10 @@ def test_blank_values_mean_default():
         {"OUTPUT_RETENTION_HOURS": "inf"},
         {"OUTPUT_RETENTION_HOURS": "soon"},
         {"MCP_AUDIO_MODE": "url"},
+        {"DEFAULT_SPEED": "0.2"},
+        {"DEFAULT_SPEED": "4.5"},
+        {"DEFAULT_SPEED": "nan"},
+        {"DEFAULT_SPEED": "fast"},
     ],
 )
 def test_invalid_values(env):

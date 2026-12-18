@@ -8,7 +8,7 @@ import logging
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from stub import RATE, make_engine
+from stub import GAP, RATE, make_engine
 
 from wilga_tts_server.api import create_app
 
@@ -56,8 +56,18 @@ def test_speech_streams_wav_one_chunk_per_sentence(client):
         chunks = list(response.iter_raw())
     assert len(chunks) == 2  # sentence by sentence, not buffered into one body
     assert chunks[0][:4] == b"RIFF"
-    assert len(b"".join(chunks)) == 44 + 2 * (RATE // 10 * 2)
+    assert len(b"".join(chunks)) == 44 + (2 * RATE // 10 + GAP) * 2  # 0.15 s between sentences
     assert last_call(client)[1] == "marta"
+
+
+def test_speed_is_the_default_speed_unless_the_request_sends_one(client):
+    assert speak(client).status_code == 200
+    assert last_call(client)[2]["speed"] == 1.1
+    assert speak(client, speed=None).status_code == 200
+    assert last_call(client)[2]["speed"] == 1.1
+    assert speak(client, speed=1.0).status_code == 200
+    assert last_call(client)[2]["speed"] == 1.0
+    assert last_call(client)[2]["sentence_gap"] == 0.15
 
 
 def test_route_alias_and_options_pass_through(client):

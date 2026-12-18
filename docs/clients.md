@@ -31,7 +31,7 @@ If Open WebUI runs in Docker, `127.0.0.1` is the container itself. Put both cont
       AUDIO_TTS_VOICE: dorota
 ```
 
-These variables only set the initial values; after the first start, change them in the admin panel. Open WebUI splits replies into sentences and sends them one by one, which also covers its voice-call mode.
+These variables only set the initial values; after the first start, change them in the admin panel. Open WebUI splits replies into sentences and sends them one by one, which also covers its voice-call mode. It sends no `speed`, so the server's `DEFAULT_SPEED` (1.1) applies; its own playback speed setting speeds the audio up further in the browser.
 
 ## OpenAI SDK (Python)
 

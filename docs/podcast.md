@@ -36,7 +36,7 @@ With the [compose file](install.md#docker-compose) the files are in `output` nex
 
 ```text
 1
-00:00:00,000 --> 00:00:01,035
+00:00:00,000 --> 00:00:00,780
 [dorota] Dzień dobry.
 ```
 
@@ -59,18 +59,18 @@ The `podcast` prompt asks the agent for all of this. Characters a voice cannot r
 | Argument | Default | Description |
 |---|---|---|
 | `lines` | required | The script in order: `[{"voice": "dorota", "text": "…"}, …]`. A line may add `pause_after_ms` to change the pause after it |
-| `pause_ms` | `500` | Silence between lines, 0 to 5000 ms. There is none after the last line |
-| `speed` | `1.0` | Speaking rate for every line, 0.25 to 4 |
+| `pause_ms` | `300` | Silence between lines, 0 to 5000 ms. There is none after the last line. Each sentence also keeps 0.02 s of silence before and after its sound, so 300 ms is heard as about 0.34 s of silence |
+| `speed` | `DEFAULT_SPEED` (`1.1`) | Speaking rate for every line, 0.25 to 4; `1` is Wilga's own pace ([Speed](configuration.md#speed)) |
 | `format` | from `filename`, else `wav` | `wav`, `mp3` (64 kbit/s) or `opus` |
 | `filename` | a timestamp | Saved as `wilga-<filename>.<format>` and `wilga-<filename>.srt` ([Saved files](mcp.md#saved-files)) |
 
-The voice sets the language of its line, so Polish and English may alternate, for example in a language lesson. Before anything is read, the server checks the voices (an unknown voice, or one whose language is not in `LANGUAGES`), the length of each line and of the whole script, the pauses, the speed and the format. Text a voice cannot read at all fails at either stage: a line of only emoji is caught before anything is read, a line of only `中文` when its turn comes. A word too long to speak, and audio over one hour, fail while reading (pauses alone over an hour are caught before). Errors about one line name it (`line 3: unknown voice 'nobody'`); errors about the whole script do not. Whenever there is an error, nothing is saved, even if earlier lines were already read. In `MCP_AUDIO_MODE=inline` the audio and the subtitles come back in the answer instead of as files.
+The sentences of one line are 0.15 s apart. The voice sets the language of its line, so Polish and English may alternate, for example in a language lesson. Before anything is read, the server checks the voices (an unknown voice, or one whose language is not in `LANGUAGES`), the length of each line and of the whole script, the pauses, the speed and the format. Text a voice cannot read at all fails at either stage: a line of only emoji is caught before anything is read, a line of only `中文` when its turn comes. A word too long to speak, and audio over one hour, fail while reading (pauses alone over an hour are caught before). Errors about one line name it (`line 3: unknown voice 'nobody'`); errors about the whole script do not. Whenever there is an error, nothing is saved, even if earlier lines were already read. In `MCP_AUDIO_MODE=inline` the audio and the subtitles come back in the answer instead of as files.
 
 ## Limits
 
 | Limit | Default | Setting |
 |---|---|---|
-| All lines together | 20,000 characters, about 20 to 23 minutes of audio | `MAX_DIALOGUE_CHARS` |
+| All lines together | 20,000 characters, about 18 to 20 minutes of audio | `MAX_DIALOGUE_CHARS` |
 | One line | 4,096 characters | `MAX_INPUT_CHARS` |
 | Pause after a line | 0 to 5,000 ms | |
 | Audio, pauses included | 1 hour (173 MB as raw 16-bit PCM) | |
@@ -81,15 +81,15 @@ A dialogue counts as one request in the queue (`MAX_QUEUE`), and each of its sen
 
 ## How long it takes
 
-The server renders the whole dialogue before it answers. In our [benchmarks](benchmarks.md#measured-by-us) Wilga makes about 19 seconds of speech per second on a 2-vCPU VPS (machine 1) and about 40 on an Apple M1 Pro (machine 2). Measured on machine 1 for this page, with the default settings:
+The server renders the whole dialogue before it answers. In our [benchmarks](benchmarks.md#measured-by-us) Wilga makes about 19 seconds of speech per second on a 2-vCPU VPS (machine 1) and about 40 on an Apple M1 Pro (machine 2). Measured on machine 1 for this page, with the default settings (speed 1.1, 300 ms pauses), one run each:
 
 | Dialogue | Audio | Render time | Real time |
 |---|---|---|---|
-| 20 Polish lines, 19,921 characters, `dorota` and `tomasz`, `mp3` | 23.0 min | 76.5 s | 18× |
-| 4 lines, Polish and English, `dorota` and `james`, `wav` / `mp3` | 4.6 min | 13.6 s / 16.7 s | 20× / 16.5× |
-| The same 4 lines, `wav`, through the Docker image | 4.6 min | 13.4–14.0 s | 20× |
+| 20 Polish lines, 18,865 characters, `dorota` and `tomasz`, `mp3` | 19.3 min | 68.0 s | 17× |
+| 4 lines, Polish and English, `dorota` and `james`, `wav` / `mp3` | 3.7 min | 10.2 s / 13.0 s | 21.9× / 17.2× |
+| The same 4 lines, `wav`, through the Docker image (3 calls) | 3.7 min | 11.8–12.1 s | 18.4–18.9× |
 
-So a podcast of the maximum length takes a little over a minute on two cores; encoding `mp3` adds about a hundredth of the audio length. We did not time a dialogue on the M1 Pro. Other requests at the same time slow it down, as they share the CPU.
+So a podcast of the maximum length takes a little over a minute on two cores. The cost of encoding `mp3` varied from run to run on this shared machine (0 to 3 s here). We did not time a dialogue on the M1 Pro. Other requests at the same time slow it down, as they share the CPU.
 
 The server reports progress after each line (MCP `notifications/progress`). Clients may show it, but in Claude Code it does not extend the tool timeout: `MCP_TOOL_TIMEOUT` is a hard limit on the whole call. With `MCP_TOOL_TIMEOUT=10000`, Claude Code 2.1.352 gave up on a 36-second render after 10 seconds, although progress came every 4 to 5 seconds. Without it, renders of 36 seconds and two and a half minutes came back normally. If you set `MCP_TOOL_TIMEOUT`, or your client has a short timeout of its own, keep it above the render time or ask for shorter parts.
 

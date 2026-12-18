@@ -1,27 +1,27 @@
 1
-00:00:00,000 --> 00:00:01,035
+00:00:00,000 --> 00:00:00,780
 [dorota] Dzień dobry.
 
 2
-00:00:01,035 --> 00:00:04,896
+00:00:00,930 --> 00:00:04,180
 [dorota] Tu Dorota i Tomasz, głosy serwera Wilga.
 
 3
-00:00:05,396 --> 00:00:11,465
+00:00:04,480 --> 00:00:09,700
 [tomasz] Ten serwer zamienia tekst na mowę na zwykłym komputerze, bez karty graficznej i bez internetu.
 
 4
-00:00:11,965 --> 00:00:13,981
+00:00:10,000 --> 00:00:11,650
 [dorota] Jak powstał ten odcinek?
 
 5
-00:00:14,481 --> 00:00:20,796
+00:00:11,950 --> 00:00:17,430
 [tomasz] Agent napisał scenariusz, a serwer przeczytał go dwoma głosami i zapisał jeden plik z napisami.
 
 6
-00:00:21,296 --> 00:00:28,475
+00:00:17,730 --> 00:00:23,980
 [dorota] Czytamy jak lektorzy audiobooka: spokojnie i po kolei, bez przerywania sobie nawzajem.
 
 7
-00:00:28,975 --> 00:00:31,481
+00:00:24,280 --> 00:00:26,320
 [tomasz] Dziękujemy za uwagę i do usłyszenia.

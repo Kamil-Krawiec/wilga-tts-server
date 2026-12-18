@@ -19,7 +19,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.shared.exceptions import MCPError
-from stub import RATE, make_engine
+from stub import GAP, RATE, make_engine
 
 from wilga_tts_server import mcp_server
 from wilga_tts_server.api import create_app
@@ -159,14 +159,20 @@ def test_file_mode_saves_a_complete_wav_and_describes_it(output):
     info = json.loads(result.content[0].text)
     assert info == {
         "path": str(output / "wilga-intro.wav"),
-        "duration_seconds": 0.2,
+        "duration_seconds": 0.35,
         "voice": "dorota",
         "format": "wav",
         "warnings": [],
     }
     assert os.listdir(output) == ["wilga-intro.wav"]
-    assert wav_frames((output / "wilga-intro.wav").read_bytes()) == 2 * RATE // 10
+    assert wav_frames((output / "wilga-intro.wav").read_bytes()) == 2 * RATE // 10 + GAP
     assert models["pl"].calls[-1][2]["speed"] == 2.0
+
+
+def test_speak_uses_the_default_speed_without_one(output):
+    app, _, models = make_app(output, default_speed=1.3)
+    assert not call(app, "speak", {"text": "Raz."}).is_error
+    assert models["pl"].calls[-1][2]["speed"] == 1.3
 
 
 def test_path_is_on_the_host_when_output_host_dir_is_set(output):
@@ -196,7 +202,7 @@ def test_inline_mode_returns_audio_and_writes_nothing(output):
     assert not result.is_error
     [audio] = result.content
     assert audio.type == "audio" and audio.mime_type == "audio/wav"
-    assert wav_frames(base64.b64decode(audio.data)) == 2 * RATE // 10
+    assert wav_frames(base64.b64decode(audio.data)) == 2 * RATE // 10 + GAP
     assert not output.exists()
 
 
@@ -650,9 +656,9 @@ DIALOGUE = [
 ]
 DIALOGUE_SRT = (
     "1\n00:00:00,000 --> 00:00:00,100\n[dorota] Raz.\n\n"
-    "2\n00:00:00,100 --> 00:00:00,200\n[dorota] Dwa.\n\n"
-    "3\n00:00:00,700 --> 00:00:00,800\n[emma] One.\n\n"
-    "4\n00:00:01,800 --> 00:00:01,900\n[marta] Trzy.\n"
+    "2\n00:00:00,250 --> 00:00:00,350\n[dorota] Dwa.\n\n"
+    "3\n00:00:00,650 --> 00:00:00,750\n[emma] One.\n\n"
+    "4\n00:00:01,750 --> 00:00:01,850\n[marta] Trzy.\n"
 )
 
 
@@ -682,13 +688,13 @@ def test_speak_dialogue_saves_audio_and_subtitles_side_by_side(output):
     assert json.loads(result.content[0].text) == {
         "path": "/home/me/out/wilga-odcinek-1.wav",
         "subtitles": "/home/me/out/wilga-odcinek-1.srt",
-        "duration_seconds": 1.9,
+        "duration_seconds": 1.85,
         "format": "wav",
         "lines": ["00:00 dorota", "00:00 emma", "00:01 marta"],
         "warnings": [],
     }
     assert sorted(os.listdir(output)) == ["wilga-odcinek-1.srt", "wilga-odcinek-1.wav"]
-    assert wav_frames((output / "wilga-odcinek-1.wav").read_bytes()) == round(1.9 * RATE)
+    assert wav_frames((output / "wilga-odcinek-1.wav").read_bytes()) == round(1.85 * RATE)
     assert (output / "wilga-odcinek-1.srt").read_text() == DIALOGUE_SRT
 
 
@@ -701,7 +707,9 @@ def test_speak_dialogue_format_from_filename_and_options_pass_through(output):
     assert (basename(result.content[0].text), info["format"]) == ("wilga-pod.mp3", "mp3")
     assert info["duration_seconds"] == 0.2
     assert (output / "wilga-pod.mp3").read_bytes()[:3] == b"ID3"
-    assert [call[2] for call in models["pl"].calls[1:]] == [{"speed": 1.5}] * 2
+    assert [call[2] for call in models["pl"].calls[1:]] == [
+        {"speed": 1.5, "sentence_gap": 0.15}
+    ] * 2
 
 
 def test_speak_dialogue_reports_progress_per_line(output):
@@ -724,12 +732,12 @@ def test_speak_dialogue_inline_returns_audio_and_subtitles(output):
     result = speak_dialogue(output, mcp_audio_mode="inline")
     info, audio, subtitles = result.content
     assert json.loads(info.text) == {
-        "duration_seconds": 1.9,
+        "duration_seconds": 1.85,
         "format": "wav",
         "lines": ["00:00 dorota", "00:00 emma", "00:01 marta"],
         "warnings": [],
     }
-    assert wav_frames(base64.b64decode(audio.data)) == round(1.9 * RATE)
+    assert wav_frames(base64.b64decode(audio.data)) == round(1.85 * RATE)
     assert subtitles.text == DIALOGUE_SRT
     assert not output.exists()
 
@@ -800,7 +808,7 @@ def get_prompt(app, arguments):
 
 @pytest.mark.parametrize(
     ("language", "voices", "words", "chars"),
-    [("pl", ("dorota", "tomasz"), "Polish", 2550), ("en", ("emma", "james"), "English", 3000)],
+    [("pl", ("dorota", "tomasz"), "Polish", 2850), ("en", ("emma", "james"), "English", 3150)],
 )
 def test_podcast_prompt_teaches_the_script_and_names_the_tool(
     output, language, voices, words, chars
@@ -829,6 +837,14 @@ def test_podcast_prompt_does_not_promise_files_in_inline_mode(output):
     text = prompt.messages[0].content.text
     assert "If the result gives paths, tell me where the audio and subtitles were saved" in text
     assert "if it gives none, nothing was saved" in text
+
+
+def test_podcast_prompt_sizes_the_script_for_the_default_speed(output):
+    # At half the speed the rates were measured at, the same minutes take half the characters.
+    app = make_app(output, default_speed=0.55)[0]
+    _, prompt = get_prompt(app, {"source": "x", "language": "pl", "minutes": "5"})
+    text = prompt.messages[0].content.text
+    assert "under 2375 characters (about 5 minutes)" in text  # 950 / 2 per minute
 
 
 def test_podcast_prompt_is_capped_by_the_dialogue_limit(output):
