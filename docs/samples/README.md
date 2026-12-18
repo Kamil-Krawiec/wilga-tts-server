@@ -56,7 +56,7 @@ The kind of text a coding agent says: names, a version, an IP address, a date, a
 
 | Voice | Audio |
 |---|---|
-| `marta` | [pl-tech-marta.mp3](pl-tech-marta.mp3) |
+| `marta` | [tech-text-pl.mp3](tech-text-pl.mp3) |
 
 Text:
 
@@ -70,8 +70,8 @@ The same Polish paragraph (the "paragraph" text of [`scripts/bench.py`](../../sc
 
 | Engine | Voice | Audio |
 |---|---|---|
-| Wilga | `marta` | [compare-wilga-marta.mp3](compare-wilga-marta.mp3) |
-| Piper | `pl_PL-gosia-medium` | [compare-piper-gosia.mp3](compare-piper-gosia.mp3) |
+| Wilga | `marta` | [compare-wilga.mp3](compare-wilga.mp3) |
+| Piper | `pl_PL-gosia-medium` | [compare-piper.mp3](compare-piper.mp3) |
 
 Text:
 
@@ -79,15 +79,15 @@ Text:
 
 ### How the technical and comparison clips were made
 
-- Wilga (`pl-tech-marta.mp3`, `compare-wilga-marta.mp3`): the Docker image with the server code of commit [`52c34fb`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/52c34fb), started with no settings other than `API_KEY`; `wilga` 0.3.0, model `lion-ai/wilga` at revision `21dc156`, onnxruntime 1.32.0. Request: `POST /v1/audio/speech` with `voice: marta` and `response_format: mp3`, everything else at its default (speed 1.1). Encoded by the server's ffmpeg pipe (ffmpeg 7.1 from Debian, `libmp3lame`), 24 kHz.
-- Piper (`compare-piper-gosia.mp3`): `piper-tts` 1.9.2 with onnxruntime 1.32.0, voice `pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx` from [`rhasspy/piper-voices`](https://huggingface.co/rhasspy/piper-voices/tree/614fc090ceb399b07c52e6c9e4c8cc6523a44b9f) at revision `614fc09` (the same as in the benchmarks), `PiperVoice.synthesize_wav` with the voice's default settings, 22.05 kHz. The WAV was encoded with ffmpeg 7.0.2 (`-ac 1 -c:a libmp3lame -b:a 64k`).
+- Wilga (`tech-text-pl.mp3`, `compare-wilga.mp3`): the Docker image with the server code of commit [`52c34fb`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/52c34fb), started with no settings other than `API_KEY`; `wilga` 0.3.0, model `lion-ai/wilga` at revision `21dc156`, onnxruntime 1.32.0. Request: `POST /v1/audio/speech` with `voice: marta` and `response_format: mp3`, everything else at its default (speed 1.1). Encoded by the server's ffmpeg pipe (ffmpeg 7.1 from Debian, `libmp3lame`), 24 kHz.
+- Piper (`compare-piper.mp3`): `piper-tts` 1.9.2 with onnxruntime 1.32.0, voice `pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx` from [`rhasspy/piper-voices`](https://huggingface.co/rhasspy/piper-voices/tree/614fc090ceb399b07c52e6c9e4c8cc6523a44b9f) at revision `614fc09` (the same as in the benchmarks), `PiperVoice.synthesize_wav` with the voice's default settings, 22.05 kHz. The WAV was encoded with ffmpeg 7.0.2 (`-ac 1 -c:a libmp3lame -b:a 64k`).
 
 To make the Wilga clips again with a running server, run this in this directory:
 
 ```sh
 TECH='Kod jest w repozytorium GitHub, a obraz Docker uruchamia aplikację FastAPI na serwerze VPS. Wersja v0.3.0 działa pod adresem 192.168.1.100. Aktualizacja jest zaplanowana na 18.12.2026 o 14:30. Plan kosztuje 3,99 zł miesięcznie, a dostępność wynosi 99,95%.'
 PARA='Wilga to średniej wielkości ptak śpiewający, którego samiec ma jaskrawożółte upierzenie i czarne skrzydła. Mimo tak wyrazistych barw trudno go zobaczyć, bo większość czasu spędza wysoko w koronach drzew. Znacznie łatwiej go usłyszeć: fletowy, melodyjny gwizd niesie się daleko po lesie i parku. Wilgi przylatują do Polski późną wiosną, zwykle w maju, a już pod koniec lata wyruszają w długą podróż do Afryki.'
-for pair in "pl-tech-marta.mp3:$TECH" "compare-wilga-marta.mp3:$PARA"; do
+for pair in "tech-text-pl.mp3:$TECH" "compare-wilga.mp3:$PARA"; do
   curl -sSf http://127.0.0.1:8000/v1/audio/speech -H "Authorization: Bearer $API_KEY" \
     -H "Content-Type: application/json" -o "${pair%%:*}" \
     -d "{\"model\": \"wilga\", \"voice\": \"marta\", \"input\": \"${pair#*:}\", \"response_format\": \"mp3\"}"
