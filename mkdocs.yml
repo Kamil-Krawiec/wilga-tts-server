@@ -17,7 +17,7 @@ nav:
   - OpenAI API:
       - Clients: clients.md
       - API reference: api.md
-  - Voices & samples: samples/README.md
+  - Listen: samples/README.md
   - Configuration: configuration.md
   - Benchmarks: benchmarks.md
   - Security: security.md

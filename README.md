@@ -59,6 +59,7 @@ Descriptions are from the [Wilga model card](https://huggingface.co/lion-ai/wilg
 
 The full docs are at **[kamil-krawiec.github.io/wilga-tts-server](https://kamil-krawiec.github.io/wilga-tts-server/)**:
 
+- [Listen](https://kamil-krawiec.github.io/wilga-tts-server/samples/): every voice, a technical text, Wilga next to Piper, two podcasts.
 - [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/): Docker Compose, GHCR, uv, systemd, offline use.
 - [Your agent speaks](https://kamil-krawiec.github.io/wilga-tts-server/narrator/): the Claude Code plugin, Codex and `wilga-say`.
 - [Podcasts](https://kamil-krawiec.github.io/wilga-tts-server/podcast/): the `podcast` prompt, samples, limits and render times.
