@@ -4,9 +4,18 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- `/wilga:test` in the Claude Code plugin (`wilga-say --check`): says a test sentence and waits for it, then prints `OK` or why the voice is silent: no server at `WILGA_URL`, a missing or wrong key (401), a refused `Host` (403), a server without `API_KEY` off loopback, busy or loading (503), another program on that port (404), muted, no audio player, or Python older than 3.9.
+
 ### Changed
 
+- The Claude Code plugin needs no setup after install. It gives Claude Code the instruction for the `🔊` summary line itself, through a `SessionStart` hook (`wilga-say --context`), in English when `WILGA_VOICE` is an English voice and not while muted, so `CLAUDE.md` needs no snippet; Codex still takes it from `AGENTS.md`. `WILGA_API_KEY` is only needed for a server with an `API_KEY`, such as the Docker image.
 - Docs: absolute links in README for PyPI, PyPI badge.
+
+### Fixed
+
+- `wilga-say` sends no `Authorization` header when `WILGA_API_KEY` is not set, instead of an empty `Bearer `.
 
 ## [0.4.0] - 2026-12-18
 
