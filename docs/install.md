@@ -20,8 +20,8 @@ Each release is published for amd64 and arm64 under two names with the same cont
 | Tag | Points to |
 |---|---|
 | `latest` | The newest release |
-| `0.1` | The newest `0.1.x` release |
-| `0.1.0` | Exactly that release |
+| `0.4` | The newest `0.4.x` release |
+| `0.4.0` | Exactly that release |
 
 The container runs as uid 1000. The image and the model weights it downloads are for non-commercial use only (see [NOTICE.md](../NOTICE.md)).
 
@@ -117,7 +117,7 @@ Docker can build the image straight from the Git repository, under the name the 
 docker build -t kamilkrawiec/wilga-tts-server:latest https://github.com/Kamil-Krawiec/wilga-tts-server.git
 ```
 
-This builds `master`; append `#v0.1.0` to the URL to build a release. `docker compose up` uses the local image as long as it exists, but `docker compose pull` replaces it with the published one.
+This builds `master`; append `#v0.4.0` to the URL to build a release. `docker compose up` uses the local image as long as it exists, but `docker compose pull` replaces it with the published one.
 
 ## From source with uv
 
