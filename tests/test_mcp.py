@@ -864,6 +864,16 @@ def test_podcast_prompt_is_capped_by_the_dialogue_limit(output):
 
 
 @pytest.mark.parametrize(
+    ("cap", "minutes"),
+    [(3464, 1), (3465, 2), (3466, 2)],  # English at 1.65: 1575 a minute, 110% of 2 minutes is 3465
+)
+def test_podcast_prompt_keeps_the_minutes_when_the_upper_bound_fits_exactly(output, cap, minutes):
+    app = make_app(output, default_speed=1.65, max_dialogue_chars=cap)[0]
+    _, prompt = get_prompt(app, {"source": "x", "language": "en", "minutes": "2"})
+    assert f"(about {minutes} minute" in prompt.messages[0].content.text
+
+
+@pytest.mark.parametrize(
     ("arguments", "settings", "message"),
     [
         ({"source": "x", "language": "de"}, {}, "language must be one of pl, en"),

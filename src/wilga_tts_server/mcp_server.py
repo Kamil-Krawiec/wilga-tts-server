@@ -79,7 +79,7 @@ CHARS_PER_MINUTE = {"pl": 1030, "en": 1050}
 RATE_SPEED = 1.1
 # The prompt asks for a script this far below and above minutes x rate: agents that were only
 # given an upper bound wrote 12 to 17% short.
-SCRIPT_RANGE = (0.95, 1.10)
+SCRIPT_RANGE = (95, 110)  # percent of minutes x rate; whole numbers, so the cap test is exact
 SPOKEN = {
     "pl": "Polish: 2026 as dwa tysiące dwadzieścia sześć, 15% as piętnaście procent, API as a-pe-i",
     "en": "English: 2026 as twenty twenty-six, 15% as fifteen percent, API as A P I",
@@ -168,8 +168,9 @@ def file_stem(filename: str | None) -> str:
     return PREFIX + stem
 
 
-def nearest_50(number: float) -> int:
-    return round(number / 50) * 50
+def percent_of(chars: int, percent: int) -> int:
+    """`percent` of `chars`, rounded half up to a multiple of 50 (integers only)."""
+    return (chars * percent + 2500) // 5000 * 50
 
 
 def truncate(text: str, limit: int) -> str:
@@ -441,10 +442,10 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
             raise MCPError(INVALID_PARAMS, "minutes must be at least 1")
         rate = round(CHARS_PER_MINUTE[language] * settings.default_speed / RATE_SPEED)
         below, above = SCRIPT_RANGE
-        if minutes * rate * above > settings.max_dialogue_chars:  # as long as the server allows
-            minutes = max(1, int(settings.max_dialogue_chars / (rate * above)))
-        high = min(nearest_50(minutes * rate * above), settings.max_dialogue_chars)
-        low = min(nearest_50(minutes * rate * below), high)
+        # As many minutes as the server allows: the most whose upper bound fits MAX_DIALOGUE_CHARS.
+        minutes = max(1, min(minutes, settings.max_dialogue_chars * 100 // (rate * above)))
+        high = min(percent_of(minutes * rate, above), settings.max_dialogue_chars)
+        low = min(percent_of(minutes * rate, below), high)
         host, guest = PODCAST_VOICES[language]
         name = {"pl": "Polish", "en": "English"}[language]
         return PODCAST_PROMPT.format(
@@ -458,7 +459,7 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
             minutes=minutes,
             low=low,
             high=high,
-            target=min(nearest_50(minutes * rate), high),
+            target=min(percent_of(minutes * rate, 100), high),
             line_chars=settings.max_input_chars,
         )
 
