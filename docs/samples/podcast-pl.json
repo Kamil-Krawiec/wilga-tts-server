@@ -1,15 +1,15 @@
 {
   "lines": [
     {
-      "voice": "dorota",
-      "text": "Dzień dobry. Tu Dorota i Tomasz, głosy serwera Wilga."
+      "voice": "marta",
+      "text": "Dzień dobry. Tu Marta i Tomasz, głosy serwera Wilga."
     },
     {
       "voice": "tomasz",
       "text": "Ten serwer zamienia tekst na mowę na zwykłym komputerze, bez karty graficznej i bez internetu."
     },
     {
-      "voice": "dorota",
+      "voice": "marta",
       "text": "Jak powstał ten odcinek?"
     },
     {
@@ -17,7 +17,7 @@
       "text": "Agent napisał scenariusz, a serwer przeczytał go dwoma głosami i zapisał jeden plik z napisami."
     },
     {
-      "voice": "dorota",
+      "voice": "marta",
       "text": "Czytamy jak lektorzy audiobooka: spokojnie i po kolei, bez przerywania sobie nawzajem."
     },
     {

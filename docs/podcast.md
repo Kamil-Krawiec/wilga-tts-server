@@ -36,7 +36,7 @@ With the [compose file](install.md#docker-compose) the files are in `output` nex
 
 ```text
 1
-00:00:00,000 --> 00:00:00,780
+00:00:00,000 --> 00:00:00,600
 [marta] Dzień dobry.
 ```
 
