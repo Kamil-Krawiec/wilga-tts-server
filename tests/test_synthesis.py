@@ -55,7 +55,7 @@ def test_load_warms_up_and_lists_voices():
     engine, models = make_engine()
     assert engine.ready
     assert engine.voices == {"dorota": "pl", "marta": "pl", "emma": "en"}
-    assert engine.default_voice == "dorota"
+    assert engine.default_voice == "marta"
     assert engine.sample_rate == RATE
     assert [call[0] for call in models["pl"].calls] == [synthesis.WARM_UP["pl"]]
     assert [call[0] for call in models["en"].calls] == [synthesis.WARM_UP["en"]]

@@ -107,7 +107,7 @@ def test_model_is_the_voice_when_voice_is_missing(client):
 def test_model_id_without_voice_is_the_default_voice(client):
     response = client.post("/v1/audio/speech", json={"model": "wilga", "input": "Raz."})
     assert response.status_code == 200
-    assert last_call(client)[:2] == ("Raz.", "dorota")
+    assert last_call(client)[:2] == ("Raz.", "marta")
 
 
 def test_model_ids_of_the_models_list_are_not_voices(client):
@@ -117,32 +117,32 @@ def test_model_ids_of_the_models_list_are_not_voices(client):
 
 
 def test_voice_wins_over_model(client):
-    assert speak(client, model="wilga", voice="marta").status_code == 200
-    assert last_call(client)[1] == "marta"
-    assert speak(client, model="emma", voice="dorota").status_code == 200
+    assert speak(client, model="wilga", voice="dorota").status_code == 200
     assert last_call(client)[1] == "dorota"
+    assert speak(client, model="dorota", voice="marta").status_code == 200
+    assert last_call(client)[1] == "marta"
 
 
 def test_openai_voice_maps_to_default_voice(client):
     assert speak(client, voice="alloy").status_code == 200
-    assert last_call(client)[1] == "dorota"
+    assert last_call(client)[1] == "marta"
 
 
 def test_openai_voice_as_model_without_voice_maps_to_default_voice(client):
     response = client.post("/v1/audio/speech", json={"model": "nova", "input": "Raz."})
     assert response.status_code == 200
-    assert last_call(client)[1] == "dorota"
+    assert last_call(client)[1] == "marta"
 
 
 def test_default_voice_setting_is_used_for_the_model_id_and_openai_names():
     client, _, models = make_client(
-        headers={"Authorization": f"Bearer {KEY}"}, default_voice="marta"
+        headers={"Authorization": f"Bearer {KEY}"}, default_voice="dorota"
     )
     with client:
         client.post("/v1/audio/speech", json={"model": "wilga", "input": "Raz."})
-        assert models["pl"].calls[-1][1] == "marta"
+        assert models["pl"].calls[-1][1] == "dorota"
         speak(client, voice="alloy")
-        assert models["pl"].calls[-1][1] == "marta"
+        assert models["pl"].calls[-1][1] == "dorota"
 
 
 def test_unknown_voice_is_404(client):
@@ -167,7 +167,7 @@ def test_model_id_as_voice_is_404(client):
 def aliased():
     client, _, models = make_client(
         headers={"Authorization": f"Bearer {KEY}"},
-        voice_aliases={"alloy": "marta", "echo": "emma"},
+        voice_aliases={"alloy": "dorota", "echo": "emma"},
     )
     with client:
         client.models = models
@@ -176,7 +176,7 @@ def aliased():
 
 def test_alias_maps_an_openai_voice_to_its_voice(aliased):
     assert speak(aliased, voice="alloy").status_code == 200
-    assert last_call(aliased)[1] == "marta"
+    assert last_call(aliased)[1] == "dorota"
     assert speak(aliased, voice="echo").status_code == 200
     assert last_call(aliased, "en")[1] == "emma"
 
@@ -184,20 +184,20 @@ def test_alias_maps_an_openai_voice_to_its_voice(aliased):
 def test_alias_applies_to_an_openai_voice_sent_as_model(aliased):
     response = aliased.post("/v1/audio/speech", json={"model": "alloy", "input": "Raz."})
     assert response.status_code == 200
-    assert last_call(aliased)[1] == "marta"
+    assert last_call(aliased)[1] == "dorota"
 
 
 def test_openai_voice_without_alias_still_gets_the_default_voice(aliased):
     assert speak(aliased, voice="onyx").status_code == 200
-    assert last_call(aliased)[1] == "dorota"
+    assert last_call(aliased)[1] == "marta"
 
 
 def test_aliases_leave_wilga_voices_and_the_model_id_alone(aliased):
-    assert speak(aliased, voice="dorota").status_code == 200
-    assert last_call(aliased)[1] == "dorota"
+    assert speak(aliased, voice="marta").status_code == 200
+    assert last_call(aliased)[1] == "marta"
     response = aliased.post("/v1/audio/speech", json={"model": "wilga", "input": "Raz."})
     assert response.status_code == 200
-    assert last_call(aliased)[1] == "dorota"
+    assert last_call(aliased)[1] == "marta"
     assert speak(aliased, voice="nobody").status_code == 404
 
 

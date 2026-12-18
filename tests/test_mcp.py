@@ -114,11 +114,11 @@ def test_lists_the_tools_with_server_name(output):
 
 
 def test_list_voices_has_languages_descriptions_samples_and_default(output):
-    result = call(make_app(output, default_voice="marta")[0], "list_voices")
+    result = call(make_app(output, default_voice="dorota")[0], "list_voices")
     assert not result.is_error
     samples = "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/samples"
     assert result.structured_content == {
-        "default_voice": "marta",
+        "default_voice": "dorota",
         "voices": [
             {
                 "id": "dorota",
@@ -160,7 +160,7 @@ def test_file_mode_saves_a_complete_wav_and_describes_it(output):
     assert info == {
         "path": str(output / "wilga-intro.wav"),
         "duration_seconds": 0.35,
-        "voice": "dorota",
+        "voice": "marta",
         "format": "wav",
         "warnings": [],
     }
@@ -808,7 +808,7 @@ def get_prompt(app, arguments):
 
 @pytest.mark.parametrize(
     ("language", "voices", "words", "chars"),
-    [("pl", ("dorota", "tomasz"), "Polish", 2850), ("en", ("emma", "james"), "English", 3150)],
+    [("pl", ("marta", "tomasz"), "Polish", 2850), ("en", ("emma", "james"), "English", 3150)],
 )
 def test_podcast_prompt_teaches_the_script_and_names_the_tool(
     output, language, voices, words, chars

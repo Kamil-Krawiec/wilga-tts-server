@@ -38,7 +38,7 @@ Body of `POST /v1/audio/speech`:
 
 ### Voices
 
-The language follows from the voice; the voices are listed in the [README](../README.md#voices). `DEFAULT_VOICE` (by default `dorota`, the default voice of the first language in `LANGUAGES`) is the voice when the MCP tool `speak` gets none, and in the HTTP API it is the voice of every request that names none or an OpenAI voice such as `alloy`. The voice of a speech request is found like this:
+The language follows from the voice; the voices are listed in the [README](../README.md#voices). `DEFAULT_VOICE` (by default `marta` if `pl` is the first of `LANGUAGES`, else `emma`) is the voice when the MCP tool `speak` gets none, and in the HTTP API it is the voice of every request that names none or an OpenAI voice such as `alloy`. The voice of a speech request is found like this:
 
 | Request | Voice |
 |---|---|

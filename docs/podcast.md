@@ -6,7 +6,7 @@ Listen first, both made with the tool below:
 
 | Sample | Voices | Audio | Subtitles |
 |---|---|---|---|
-| Polish | `dorota`, `tomasz` | [podcast-pl.mp3](samples/podcast-pl.mp3) | [podcast-pl.srt](samples/podcast-pl.srt) |
+| Polish | `marta`, `tomasz` | [podcast-pl.mp3](samples/podcast-pl.mp3) | [podcast-pl.srt](samples/podcast-pl.srt) |
 | English | `emma`, `james` | [podcast-en.mp3](samples/podcast-en.mp3) | [podcast-en.srt](samples/podcast-en.srt) |
 
 ## Make one
@@ -27,7 +27,7 @@ The answer names both files, the length and when each line starts:
   "subtitles": "/home/me/wilga-tts/output/wilga-readme.srt",
   "duration_seconds": 100.04,
   "format": "mp3",
-  "lines": ["00:00 dorota", "00:10 tomasz", "00:24 dorota"],
+  "lines": ["00:00 marta", "00:10 tomasz", "00:24 marta"],
   "warnings": []
 }
 ```
@@ -37,7 +37,7 @@ With the [compose file](install.md#docker-compose) the files are in `output` nex
 ```text
 1
 00:00:00,000 --> 00:00:00,780
-[dorota] Dzień dobry.
+[marta] Dzień dobry.
 ```
 
 ## What to expect
@@ -58,7 +58,7 @@ The `podcast` prompt asks the agent for all of this. Characters a voice cannot r
 
 | Argument | Default | Description |
 |---|---|---|
-| `lines` | required | The script in order: `[{"voice": "dorota", "text": "…"}, …]`. A line may add `pause_after_ms` to change the pause after it |
+| `lines` | required | The script in order: `[{"voice": "marta", "text": "…"}, …]`. A line may add `pause_after_ms` to change the pause after it |
 | `pause_ms` | `300` | Silence between lines, 0 to 5000 ms. There is none after the last line. Each sentence also keeps 0.02 s of silence before and after its sound, so 300 ms is heard as about 0.34 s of silence |
 | `speed` | `DEFAULT_SPEED` (`1.1`) | Speaking rate for every line, 0.25 to 4; `1` is Wilga's own pace ([Speed](configuration.md#speed)) |
 | `format` | from `filename`, else `wav` | `wav`, `mp3` (64 kbit/s) or `opus` |

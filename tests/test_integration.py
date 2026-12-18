@@ -77,7 +77,7 @@ def read_wav(data):
 
 def test_loaded_all_voices(engine):
     assert engine.sample_rate == RATE
-    assert engine.default_voice == "dorota"
+    assert engine.default_voice == "marta"
     assert engine.voices == {
         **dict.fromkeys(["dorota", "marta", "zosia", "nela", "tomasz", "kuba", "jerzy"], "pl"),
         **dict.fromkeys(["emma", "james", "henry"], "en"),
