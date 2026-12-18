@@ -101,16 +101,26 @@ def test_speed_shortens_speech(engine):
     assert fast < normal * 0.75
 
 
-@pytest.mark.parametrize(("voice", "text"), [("dorota", "Dzień dobry."), ("emma", "Good morning.")])
-def test_wilga_padding_is_trimmed_to_the_margin(engine, voice, text):
-    # Wilga pads a sentence with up to about 0.25 s of silence at each end (less before some
-    # English sentences); at most 0.06 s of it is kept.
+def raw_and_trimmed(engine, text, voice):
+    """Wilga's own audio for one sentence at the default speed, and ours (16-bit, trimmed)."""
+    model = engine._models[engine.voices[voice]]
+    raw = model.speak(text, voice=voice, speed=1.1, sentence_gap=0.15)
     [pcm] = synthesize(engine, text, voice, response_format="pcm")
-    audio = np.frombuffer(pcm, dtype="<i2") / 32767
-    loud = np.flatnonzero(np.abs(audio) > 10 ** (-30 / 20))
-    margin = 0.06 * RATE + 2  # 16-bit rounding may move the threshold by a sample
-    assert loud[0] <= margin
-    assert len(audio) - 1 - loud[-1] == pytest.approx(0.06 * RATE, abs=2)  # always padded
+    return raw, np.frombuffer(pcm, dtype="<i2") / 32767
+
+
+@pytest.mark.parametrize(("voice", "text"), [("dorota", "Dzień dobry."), ("emma", "Good morning.")])
+def test_wilga_padding_is_trimmed(engine, voice, text):
+    raw, trimmed = raw_and_trimmed(engine, text, voice)
+    assert len(trimmed) <= len(raw) - 0.1 * RATE  # Wilga pads with about 0.2 s at each end
+
+
+@pytest.mark.parametrize(("voice", "text"), [("emma", "Safe."), ("tomasz", "Szef.")])
+def test_quiet_final_consonant_is_kept(engine, voice, text):
+    # The final /f/ is 0.1 to 0.15 s long at about -50 dBFS, after a vowel at about -17 dBFS.
+    raw, trimmed = raw_and_trimmed(engine, text, voice)
+    after_vowel = len(trimmed) - 1 - np.flatnonzero(np.abs(trimmed) > 10 ** (-30 / 20))[-1]
+    assert after_vowel > 0.12 * RATE
 
 
 @pytest.mark.parametrize(

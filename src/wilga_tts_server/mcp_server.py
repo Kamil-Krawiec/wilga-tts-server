@@ -70,9 +70,11 @@ DESCRIPTIONS = {
 SAMPLES = "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/samples"
 # The two voices of a podcast in each language, the first one hosts.
 PODCAST_VOICES = {"pl": ("dorota", "tomasz"), "en": ("emma", "james")}
-# Script characters per minute of audio at the default speed (1.1), measured on a plain paragraph:
-# dorota 928, tomasz 1087, emma 1156, james 1098; rounded down a little for the pauses.
+# Script characters per minute of audio at speed RATE_SPEED, measured on a plain paragraph:
+# dorota 928, tomasz 1087, emma 1156, james 1098; rounded down a little for the pauses. The
+# prompt scales them by DEFAULT_SPEED, the speed `speak_dialogue` reads the script at.
 CHARS_PER_MINUTE = {"pl": 950, "en": 1050}
+RATE_SPEED = 1.1
 SPOKEN = {
     "pl": "Polish: 2026 as dwa tysiące dwadzieścia sześć, 15% as piętnaście procent, API as a-pe-i",
     "en": "English: 2026 as twenty twenty-six, 15% as fifteen percent, API as A P I",
@@ -427,7 +429,7 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
             raise MCPError(INVALID_PARAMS, f"language must be one of {', '.join(loaded)}")
         if minutes < 1:
             raise MCPError(INVALID_PARAMS, "minutes must be at least 1")
-        rate = CHARS_PER_MINUTE[language]
+        rate = round(CHARS_PER_MINUTE[language] * settings.default_speed / RATE_SPEED)
         chars = min(minutes * rate, settings.max_dialogue_chars)
         minutes = max(1, chars // rate)
         host, guest = PODCAST_VOICES[language]

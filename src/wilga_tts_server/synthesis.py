@@ -47,12 +47,14 @@ SENTENCE_GAP = (0.0, 5.0)  # seconds; also bounds the silence we allocate
 PAUSE_MS = (0.0, 5000.0)  # silence after a dialogue line, bounded like SENTENCE_GAP
 DEFAULT_SENTENCE_GAP = 0.15  # seconds between the sentences of one text or dialogue line
 DEFAULT_PAUSE_MS = 300.0  # between dialogue lines
-# Wilga starts and ends every sentence with about 0.2 s of silence, which made sentence
-# boundaries drag. `trim()` cuts it down to SILENCE_MARGIN around the samples louder than
-# SILENCE_THRESHOLD (-30 dBFS). Over the sentences of docs/samples in all ten voices, the audio
-# cut away stayed below 0.023 (about -33 dBFS), so no onset or word ending is lost.
-SILENCE_THRESHOLD = 10 ** (-30 / 20)
-SILENCE_MARGIN = 0.06  # seconds
+# Wilga starts and ends every sentence with up to about 0.25 s of silence, which made sentence
+# boundaries drag. `trim()` cuts it down to SILENCE_MARGIN around the 10 ms frames (SILENCE_FRAME)
+# whose RMS is above SILENCE_THRESHOLD. Wilga's padding is quieter than -60 dBFS, while quiet
+# consonants (a final /f/, /s/ or /h/) sit at about -45 to -55 dBFS. A sample-peak threshold of
+# -30 dBFS cut those; on 446 sentences in all ten voices this one removed nothing above -58 dBFS.
+SILENCE_THRESHOLD = 10 ** (-60 / 20)  # RMS of a frame
+SILENCE_FRAME = 0.01  # seconds
+SILENCE_MARGIN = 0.02  # seconds
 # Audio of one dialogue, pauses included. The character limits do not bound it: speed 0.25 or
 # many short lines with long pauses make much more. One hour is 173 MB of PCM held in memory,
 # far below the 4 GiB a WAV header can describe, and above 20,000 characters read at speed 0.5.
@@ -157,14 +159,17 @@ def load_wilga(language: str, settings: Settings) -> Model:
 def trim(audio: np.ndarray, sample_rate: int) -> np.ndarray:
     """`audio` without leading and trailing silence, keeping SILENCE_MARGIN around the sound.
 
-    Audio with no sample above SILENCE_THRESHOLD is returned whole: it is too quiet to tell
+    Audio with no frame above SILENCE_THRESHOLD is returned whole: it is too quiet to tell
     silence from speech, and cutting it all would leave nothing to hear.
     """
-    loud = np.flatnonzero(np.abs(audio) > SILENCE_THRESHOLD)
+    frame = round(SILENCE_FRAME * sample_rate)
+    count = len(audio) // frame  # a last partial frame is covered by the margin
+    power = np.mean(np.square(audio[: count * frame].reshape(count, frame)), axis=1)
+    loud = np.flatnonzero(power > SILENCE_THRESHOLD**2)
     if not loud.size:
         return audio
     margin = round(SILENCE_MARGIN * sample_rate)
-    return audio[max(loud[0] - margin, 0) : loud[-1] + 1 + margin]
+    return audio[max(loud[0] * frame - margin, 0) : (loud[-1] + 1) * frame + margin]
 
 
 def pcm16(audio: np.ndarray) -> bytes:

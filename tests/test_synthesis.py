@@ -166,7 +166,8 @@ def test_each_sentence_is_trimmed_before_it_is_sent():
 
 # Trimming
 
-MARGIN = RATE * 6 // 100  # samples of silence kept on each side
+FRAME = RATE // 100  # samples per 10 ms frame, whose RMS is compared with -60 dBFS
+MARGIN = RATE // 50  # samples of silence kept on each side
 
 
 def test_trim_keeps_a_margin_around_the_sound():
@@ -178,8 +179,19 @@ def test_trim_keeps_a_margin_around_the_sound():
     assert (trimmed[MARGIN:-MARGIN] == 0.3).all()
 
 
+def test_trim_keeps_a_quiet_ending_after_loud_speech():
+    # Like a final /f/ (Wilga's emma, "Safe."): a vowel, then 0.15 s near -50 dBFS, then silence.
+    tone = np.sin(np.arange(RATE) * 0.3).astype(np.float32)  # RMS 0.71 at amplitude 1
+    audio = np.concatenate(
+        [0.3 * tone[: RATE // 10], 0.0045 * tone[: RATE * 15 // 100], np.zeros(RATE // 4)]
+    ).astype(np.float32)
+    trimmed = synthesis.trim(audio, RATE)
+    assert len(trimmed) == RATE // 4 + MARGIN  # the quiet part is kept whole
+    assert (trimmed[: RATE // 4] == audio[: RATE // 4]).all()
+
+
 def test_trim_leaves_silence_only_audio_whole():
-    audio = np.full(RATE // 2, 0.01, dtype=np.float32)
+    audio = np.full(RATE // 2, 0.0005, dtype=np.float32)
     assert synthesis.trim(audio, RATE) is audio
     assert len(synthesis.trim(np.zeros(0, dtype=np.float32), RATE)) == 0
 
@@ -192,20 +204,20 @@ def test_trim_keeps_sound_that_touches_the_edges():
     assert len(synthesis.trim(audio, RATE)) == RATE // 10 + MARGIN
 
 
-def test_trim_of_a_very_short_sound_keeps_both_margins():
+def test_trim_of_a_very_short_sound_keeps_its_frame_and_both_margins():
     audio = np.zeros(RATE, dtype=np.float32)
-    audio[RATE // 2] = -0.5  # one sample, negative: the level is the absolute value
+    audio[RATE // 2] = -0.5  # one sample, negative: its frame's RMS is about -30 dBFS
     trimmed = synthesis.trim(audio, RATE)
-    assert len(trimmed) == 2 * MARGIN + 1 and trimmed[MARGIN] == -0.5
+    assert len(trimmed) == FRAME + 2 * MARGIN and trimmed[MARGIN] == -0.5
 
 
-def test_trim_threshold_is_minus_30_dbfs():
-    assert synthesis.SILENCE_THRESHOLD == pytest.approx(0.0316, abs=1e-4)
+def test_trim_threshold_is_minus_60_dbfs_rms():
+    assert synthesis.SILENCE_THRESHOLD == pytest.approx(0.001)
     audio = np.zeros(RATE, dtype=np.float32)
-    audio[RATE // 2] = 0.031  # just below: all of it counts as silence, so nothing is cut
+    audio[RATE // 2 : RATE // 2 + FRAME] = 0.00099  # one frame just below: all silence
     assert len(synthesis.trim(audio, RATE)) == RATE
-    audio[RATE // 4] = 0.032  # just above: cut down to it
-    assert len(synthesis.trim(audio, RATE)) == 2 * MARGIN + 1
+    audio[RATE // 2 : RATE // 2 + FRAME] = 0.00101  # just above: cut down to it
+    assert len(synthesis.trim(audio, RATE)) == FRAME + 2 * MARGIN
 
 
 def test_unpronounceable_sentence_is_skipped():

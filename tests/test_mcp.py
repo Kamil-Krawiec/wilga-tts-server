@@ -839,6 +839,14 @@ def test_podcast_prompt_does_not_promise_files_in_inline_mode(output):
     assert "if it gives none, nothing was saved" in text
 
 
+def test_podcast_prompt_sizes_the_script_for_the_default_speed(output):
+    # At half the speed the rates were measured at, the same minutes take half the characters.
+    app = make_app(output, default_speed=0.55)[0]
+    _, prompt = get_prompt(app, {"source": "x", "language": "pl", "minutes": "5"})
+    text = prompt.messages[0].content.text
+    assert "under 2375 characters (about 5 minutes)" in text  # 950 / 2 per minute
+
+
 def test_podcast_prompt_is_capped_by_the_dialogue_limit(output):
     app = make_app(output, max_dialogue_chars=2000)[0]
     _, prompt = get_prompt(app, {"source": "x", "minutes": "60"})

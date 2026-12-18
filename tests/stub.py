@@ -26,12 +26,12 @@ class StubFrontend:
         return text
 
 
-# Like Wilga, a sentence with "~" in it is padded: 0.2 s of quiet before its 0.1 s of tone
-# and 0.25 s after, all below the trimming threshold, so 0.06 s of it is left on each side.
+# Like Wilga, a sentence with "~" in it is padded: 0.2 s of quiet (-66 dBFS) before its 0.1 s
+# of tone and 0.25 s after, below the trimming threshold, so 0.02 s of it is left on each side.
 PADDED = np.concatenate(
-    [np.full(RATE // 5, 0.02), np.full(RATE // 10, 0.5), np.full(RATE // 4, -0.02)]
+    [np.full(RATE // 5, 0.0005), np.full(RATE // 10, 0.5), np.full(RATE // 4, -0.0005)]
 ).astype(np.float32)
-PADDED_TRIMMED = RATE // 10 + 2 * (RATE * 6 // 100)  # samples left of PADDED after trimming
+PADDED_TRIMMED = RATE // 10 + 2 * (RATE // 50)  # samples left of PADDED after trimming
 
 
 class StubModel:
