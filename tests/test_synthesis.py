@@ -10,7 +10,7 @@ import wave
 import numpy as np
 import pytest
 import wilga
-from stub import RATE, make_engine
+from stub import GAP, PADDED_TRIMMED, RATE, make_engine
 
 from wilga_tts_server import synthesis
 from wilga_tts_server.config import ConfigError, Settings
@@ -114,7 +114,7 @@ def test_one_chunk_per_sentence_with_wav_header_first():
     assert len(chunks) == 3
     assert chunks[0][:4] == b"RIFF"
     assert len(chunks[0]) == 44 + RATE // 10 * 2
-    assert all(len(chunk) == RATE // 10 * 2 for chunk in chunks[1:])
+    assert all(len(chunk) == (GAP + RATE // 10) * 2 for chunk in chunks[1:])  # gap, sentence
     spoken = [call[0] for call in models["pl"].calls[1:]]
     assert spoken == ["Dzień dobry.", "Jak się masz?", "Dobrze!"]
 
@@ -130,7 +130,18 @@ def test_voice_picks_model_and_options_pass_through():
     run(collect(engine.synthesize("Hello.", "emma", speed=2, pitch_shift=0.1, pitch_range=0.5)))
     text, voice, options = models["en"].calls[-1]
     assert (text, voice) == ("Hello.", "emma")
-    assert options == {"speed": 2.0, "pitch_shift": 0.1, "pitch_range": 0.5, "sentence_gap": 0.0}
+    assert options == {"speed": 2.0, "pitch_shift": 0.1, "pitch_range": 0.5, "sentence_gap": 0.15}
+
+
+def test_default_speed_applies_when_none_is_given():
+    engine, models = make_engine()
+    run(collect(engine.synthesize("Raz.")))
+    assert models["pl"].calls[-1][2]["speed"] == 1.1
+    run(collect(engine.synthesize("Raz.", speed=1.0)))  # a speed given is kept as given
+    assert models["pl"].calls[-1][2]["speed"] == 1.0
+    engine, models = make_engine(default_speed=0.9)
+    run(collect(engine.synthesize("Raz.")))
+    assert models["pl"].calls[-1][2]["speed"] == 0.9
 
 
 def test_sentence_gap_adds_silence_between_sentences():
@@ -139,6 +150,62 @@ def test_sentence_gap_adds_silence_between_sentences():
     assert len(chunks[0]) == RATE // 10 * 2
     assert len(chunks[1]) == (RATE // 2 + RATE // 10) * 2
     assert chunks[1][: RATE // 2 * 2] == bytes(RATE // 2 * 2)
+
+
+def test_sentence_gap_zero_joins_sentences_directly():
+    engine, _ = make_engine()
+    chunks = run(collect(engine.synthesize("Raz. Dwa.", response_format="pcm", sentence_gap=0)))
+    assert [len(chunk) for chunk in chunks] == [RATE // 10 * 2] * 2
+
+
+def test_each_sentence_is_trimmed_before_it_is_sent():
+    engine, _ = make_engine()
+    chunks = run(collect(engine.synthesize("Raz~. Dwa~.", response_format="pcm")))
+    assert [len(chunk) for chunk in chunks] == [PADDED_TRIMMED * 2, (GAP + PADDED_TRIMMED) * 2]
+
+
+# Trimming
+
+MARGIN = RATE * 6 // 100  # samples of silence kept on each side
+
+
+def test_trim_keeps_a_margin_around_the_sound():
+    audio = np.zeros(RATE, dtype=np.float32)
+    audio[RATE // 4 : RATE // 2] = 0.3
+    trimmed = synthesis.trim(audio, RATE)
+    assert len(trimmed) == RATE // 4 + 2 * MARGIN
+    assert not trimmed[:MARGIN].any() and not trimmed[-MARGIN:].any()
+    assert (trimmed[MARGIN:-MARGIN] == 0.3).all()
+
+
+def test_trim_leaves_silence_only_audio_whole():
+    audio = np.full(RATE // 2, 0.01, dtype=np.float32)
+    assert synthesis.trim(audio, RATE) is audio
+    assert len(synthesis.trim(np.zeros(0, dtype=np.float32), RATE)) == 0
+
+
+def test_trim_keeps_sound_that_touches_the_edges():
+    audio = np.full(RATE // 2, 0.3, dtype=np.float32)
+    assert len(synthesis.trim(audio, RATE)) == RATE // 2
+    audio[:10] = 0  # less silence than the margin at the start: nothing to cut there
+    audio[RATE // 10 :] = 0  # more at the end: cut down to the margin
+    assert len(synthesis.trim(audio, RATE)) == RATE // 10 + MARGIN
+
+
+def test_trim_of_a_very_short_sound_keeps_both_margins():
+    audio = np.zeros(RATE, dtype=np.float32)
+    audio[RATE // 2] = -0.5  # one sample, negative: the level is the absolute value
+    trimmed = synthesis.trim(audio, RATE)
+    assert len(trimmed) == 2 * MARGIN + 1 and trimmed[MARGIN] == -0.5
+
+
+def test_trim_threshold_is_minus_30_dbfs():
+    assert synthesis.SILENCE_THRESHOLD == pytest.approx(0.0316, abs=1e-4)
+    audio = np.zeros(RATE, dtype=np.float32)
+    audio[RATE // 2] = 0.031  # just below: all of it counts as silence, so nothing is cut
+    assert len(synthesis.trim(audio, RATE)) == RATE
+    audio[RATE // 4] = 0.032  # just above: cut down to it
+    assert len(synthesis.trim(audio, RATE)) == 2 * MARGIN + 1
 
 
 def test_unpronounceable_sentence_is_skipped():
@@ -203,9 +270,9 @@ def test_render_wav_has_real_sizes_and_duration():
     engine, models = make_engine()
     data, seconds = run(engine.render("Raz. Dwa.", "marta", speed=2))
     with wave.open(io.BytesIO(data)) as f:
-        assert f.getnframes() == 2 * RATE // 10
+        assert f.getnframes() == 2 * RATE // 10 + GAP
     assert struct.unpack_from("<I", data, 40)[0] == len(data) - 44
-    assert seconds == pytest.approx(0.2)
+    assert seconds == pytest.approx(0.35)
     assert models["pl"].calls[-1][1] == "marta"
     assert models["pl"].calls[-1][2]["speed"] == 2.0
 
@@ -222,7 +289,7 @@ def test_render_encoded(response_format, magic):
     engine, _ = make_engine()
     data, seconds = run(engine.render("Raz. Dwa.", response_format=response_format))
     assert data.startswith(magic) and len(data) > 100
-    assert seconds == pytest.approx(0.2)
+    assert seconds == pytest.approx(0.35)
 
 
 @pytest.mark.parametrize(
@@ -461,10 +528,12 @@ def test_dialogue_joins_lines_with_pauses_between_them():
     result = dialogue(engine, [("dorota", "Raz. Dwa."), ("emma", "One.")], pause_ms=200)
     audio = samples(result.audio)
     pause = RATE // 5
-    assert len(audio) == 3 * SENTENCE + pause  # no pause after the last line
+    assert len(audio) == 3 * SENTENCE + GAP + pause  # no pause after the last line
     assert result.seconds == pytest.approx(len(audio) / RATE)
-    assert audio[: 2 * SENTENCE].all() and audio[-SENTENCE:].all()
-    assert not audio[2 * SENTENCE : 2 * SENTENCE + pause].any()
+    assert audio[:SENTENCE].all() and audio[-SENTENCE:].all()
+    assert not audio[SENTENCE : SENTENCE + GAP].any()  # between the sentences of one line
+    assert audio[SENTENCE + GAP : 2 * SENTENCE + GAP].all()
+    assert not audio[2 * SENTENCE + GAP : 2 * SENTENCE + GAP + pause].any()
     assert [call[:2] for call in models["pl"].calls[1:]] == [("Raz.", "dorota"), ("Dwa.", "dorota")]
     assert [call[:2] for call in models["en"].calls[1:]] == [("One.", "emma")]
 
@@ -482,10 +551,29 @@ def test_dialogue_cues_one_per_sentence_with_times():
     result = dialogue(engine, [("dorota", "!Nic. Raz. Dwa."), ("emma", "One.")], pause_ms=300)
     assert result.cues == [
         synthesis.Cue(0.0, 0.1, "dorota", "Raz."),  # "!Nic." has nothing to say: no cue
-        synthesis.Cue(0.1, 0.2, "dorota", "Dwa."),
-        synthesis.Cue(0.5, 0.6, "emma", "One."),
+        synthesis.Cue(0.25, 0.35, "dorota", "Dwa."),  # 0.15 s after the line's first sentence
+        synthesis.Cue(0.65, 0.75, "emma", "One."),
     ]
-    assert result.line_starts == [0.0, 0.5]
+    assert result.line_starts == [0.0, 0.65]
+
+
+def test_dialogue_cues_follow_the_trimmed_audio():
+    engine, _ = make_engine()
+    result = dialogue(engine, [("dorota", "Raz~. Dwa~."), ("emma", "One~.")], pause_ms=300)
+    sentence, gap, pause = PADDED_TRIMMED / RATE, GAP / RATE, 0.3
+    starts = [0, sentence + gap, 2 * sentence + gap + pause]
+    assert [cue.start for cue in result.cues] == pytest.approx(starts)
+    assert [cue.end - cue.start for cue in result.cues] == pytest.approx([sentence] * 3)
+    assert result.seconds == pytest.approx(starts[-1] + sentence)
+    assert len(samples(result.audio)) == round(result.seconds * RATE)
+    assert result.line_starts == pytest.approx([0, starts[-1]])
+
+
+def test_dialogue_defaults_are_a_300_ms_pause_and_default_speed():
+    engine, models = make_engine()
+    result = dialogue(engine, [("dorota", "Raz."), ("marta", "Dwa.")])
+    assert result.line_starts == pytest.approx([0, 0.4])
+    assert models["pl"].calls[-1][2] == {"speed": 1.1, "sentence_gap": 0.15}
 
 
 def test_srt_numbers_cues_and_writes_times():
@@ -516,7 +604,7 @@ def test_dialogue_encodes_once(response_format, magic):
         engine, [("dorota", "Raz."), ("emma", "One.")], response_format=response_format
     )
     assert result.audio.startswith(magic)
-    assert result.seconds == pytest.approx(0.7)
+    assert result.seconds == pytest.approx(0.5)  # the default pause is 300 ms
 
 
 @pytest.mark.parametrize(
@@ -626,10 +714,10 @@ def test_dialogue_pauses_alone_over_the_audio_ceiling_are_rejected_up_front(monk
 
 
 def test_dialogue_audio_ceiling_is_checked_before_each_sentence(monkeypatch):
-    monkeypatch.setattr(synthesis, "MAX_DIALOGUE_SECONDS", 0.4)
+    monkeypatch.setattr(synthesis, "MAX_DIALOGUE_SECONDS", 0.7)
     engine, models = make_engine(max_queue=1)
     lines = [("dorota", "Raz. Dwa."), ("marta", "Trzy. Cztery.")]
-    assert dialogue(engine, lines, pause_ms=0).seconds == pytest.approx(0.4)  # inclusive
+    assert dialogue(engine, lines, pause_ms=0).seconds == pytest.approx(0.7)  # inclusive
     with pytest.raises(InvalidInput, match="longer than"):
         dialogue(engine, [*lines, ("dorota", "Pięć. Sześć.")], pause_ms=0)
     assert "Sześć." not in [call[0] for call in models["pl"].calls]  # stopped at the ceiling

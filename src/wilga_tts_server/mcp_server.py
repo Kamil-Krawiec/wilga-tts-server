@@ -36,6 +36,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from wilga_tts_server import __version__
 from wilga_tts_server.synthesis import (
+    DEFAULT_PAUSE_MS,
     FORMATS,
     MEDIA_TYPES,
     Engine,
@@ -239,6 +240,10 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
     # MCPServer calls logging.basicConfig with this level; INFO would turn on every library's
     # INFO records (HTTP client lines and the like) that the server did not print before.
     server = MCPServer("wilga-tts", version=__version__, log_level="WARNING")
+    speed_description = (
+        f"Speaking rate: 1 is the voice's own pace, 2 twice as fast; {settings.default_speed:g} "
+        "if omitted"
+    )
 
     @server.tool()
     async def speak(
@@ -252,9 +257,7 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
         voice: Annotated[
             str | None, Field(description="A voice from list_voices; the default voice if omitted")
         ] = None,
-        speed: Annotated[
-            float, Field(description="Speaking rate: 1 is normal, 2 twice as fast")
-        ] = 1.0,
+        speed: Annotated[float | None, Field(description=speed_description)] = None,
         format: Annotated[
             str | None,
             Field(
@@ -325,10 +328,8 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
         ctx: Context,
         pause_ms: Annotated[
             float, Field(description="Silence between lines, in milliseconds (0 to 5000)")
-        ] = 500,
-        speed: Annotated[
-            float, Field(description="Speaking rate: 1 is normal, 2 twice as fast")
-        ] = 1.0,
+        ] = DEFAULT_PAUSE_MS,
+        speed: Annotated[float | None, Field(description=speed_description)] = None,
         format: Annotated[
             str | None,
             Field(

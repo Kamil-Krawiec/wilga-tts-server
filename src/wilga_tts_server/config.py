@@ -13,6 +13,8 @@ from pathlib import Path
 SUPPORTED_LANGUAGES = ("pl", "en")
 # What the MCP `speak` tool does with the audio: save it, return it, or both.
 MCP_AUDIO_MODES = ("file", "inline", "both")
+# Inclusive bounds of a speaking rate (`speed`, DEFAULT_SPEED); the synthesis core uses them too.
+SPEED = (0.25, 4.0)
 
 
 class ConfigError(ValueError):
@@ -35,6 +37,8 @@ class Settings:
     # Model cache. None means the Hugging Face default (honours HF_HOME / HF_HUB_CACHE).
     data_dir: Path | None = None
     wilga_threads: int = field(default_factory=_default_threads)
+    # Speaking rate when a request does not choose one; Wilga's own pace is 1.0.
+    default_speed: float = 1.1
     max_concurrent_synthesis: int = 1
     max_queue: int = 8
     max_input_chars: int = 4096
@@ -73,6 +77,9 @@ class Settings:
         ):
             if getattr(self, name) < 1:
                 raise ConfigError(f"{name.upper()} must be at least 1")
+        low, high = SPEED
+        if not (math.isfinite(self.default_speed) and low <= self.default_speed <= high):
+            raise ConfigError(f"DEFAULT_SPEED must be a number between {low:g} and {high:g}")
         if not 1 <= self.port <= 65535:
             raise ConfigError("PORT must be between 1 and 65535")
         if not (math.isfinite(self.output_retention_hours) and self.output_retention_hours >= 0):
@@ -102,6 +109,11 @@ class Settings:
             # Browsers send origins without a trailing slash; scheme and host are case-insensitive.
             cleaned = (origin.strip().rstrip("/").lower() for origin in origins.split(","))
             values["allowed_origins"] = tuple(origin for origin in cleaned if origin)
+        if speed := env.get("DEFAULT_SPEED", "").strip():
+            try:
+                values["default_speed"] = float(speed)
+            except ValueError:
+                raise ConfigError(f"DEFAULT_SPEED must be a number, not {speed!r}") from None
         if hours := env.get("OUTPUT_RETENTION_HOURS", "").strip():
             try:
                 values["output_retention_hours"] = float(hours)

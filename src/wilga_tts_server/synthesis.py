@@ -2,10 +2,11 @@
 
 `Engine.load()` loads one model per configured language and warms each up. `Engine.synthesize()`
 splits text into sentences and synthesizes them one at a time, each under a semaphore, so
-concurrent requests take turns sentence by sentence. A bounded number of requests may be in
-progress at once; one more raises `QueueFull`. `mp3` and `opus` are encoded by an ffmpeg process
-fed through a pipe, so they stream too. `Engine.dialogue()` joins lines in several voices into
-one file, with a subtitle cue per sentence (`srt()`).
+concurrent requests take turns sentence by sentence. Each sentence loses most of the silence
+Wilga pads it with (`trim()`), and sentences are joined with a short gap of our own. A bounded
+number of requests may be in progress at once; one more raises `QueueFull`. `mp3` and `opus`
+are encoded by an ffmpeg process fed through a pipe, so they stream too. `Engine.dialogue()`
+joins lines in several voices into one file, with a subtitle cue per sentence (`srt()`).
 """
 
 import asyncio
@@ -23,7 +24,7 @@ import anyio
 import numpy as np
 import wilga
 
-from wilga_tts_server.config import ConfigError, Settings
+from wilga_tts_server.config import SPEED, ConfigError, Settings
 
 FORMATS = ("wav", "pcm", "mp3", "opus")
 MEDIA_TYPES = {"wav": "audio/wav", "pcm": "audio/pcm", "mp3": "audio/mpeg", "opus": "audio/ogg"}
@@ -37,13 +38,21 @@ FFMPEG_OUTPUT = {
 SAMPLE_WIDTH = 2  # bytes per sample: 16-bit signed little-endian mono
 DIALOGUE_FORMATS = ("wav", "mp3", "opus")  # a file to keep with its subtitles; no raw pcm
 
-# Inclusive bounds for the tuning parameters. Wilga does not check them. These are the ranges
-# tried with both models (finite audio for every tested point); wider ones are unconfirmed.
-SPEED = (0.25, 4.0)
+# Inclusive bounds for the tuning parameters (SPEED is in config). Wilga does not check them.
+# These are the ranges tried with both models (finite audio for every tested point); wider ones
+# are unconfirmed.
 PITCH_SHIFT = (-1.0, 1.0)
 PITCH_RANGE = (0.0, 2.0)
 SENTENCE_GAP = (0.0, 5.0)  # seconds; also bounds the silence we allocate
 PAUSE_MS = (0.0, 5000.0)  # silence after a dialogue line, bounded like SENTENCE_GAP
+DEFAULT_SENTENCE_GAP = 0.15  # seconds between the sentences of one text or dialogue line
+DEFAULT_PAUSE_MS = 300.0  # between dialogue lines
+# Wilga starts and ends every sentence with about 0.2 s of silence, which made sentence
+# boundaries drag. `trim()` cuts it down to SILENCE_MARGIN around the samples louder than
+# SILENCE_THRESHOLD (-30 dBFS). On the voice samples the audio cut away stayed below 0.023
+# (about -33 dBFS) while speech peaks near 0.46, so no onset or word ending is lost.
+SILENCE_THRESHOLD = 10 ** (-30 / 20)
+SILENCE_MARGIN = 0.06  # seconds
 # Audio of one dialogue, pauses included. The character limits do not bound it: speed 0.25 or
 # many short lines with long pauses make much more. One hour is 173 MB of PCM held in memory,
 # far below the 4 GiB a WAV header can describe, and above 20,000 characters read at speed 0.5.
@@ -143,6 +152,19 @@ def load_wilga(language: str, settings: Settings) -> Model:
     model = hf_hub_download(wilga.REPO_ID, f"{language}/model.onnx", cache_dir=cache_dir)
     hf_hub_download(wilga.REPO_ID, f"{language}/config.json", cache_dir=cache_dir)
     return wilga.Wilga(language, model_dir=os.path.dirname(model), threads=settings.wilga_threads)
+
+
+def trim(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+    """`audio` without leading and trailing silence, keeping SILENCE_MARGIN around the sound.
+
+    Audio with no sample above SILENCE_THRESHOLD is returned whole: it is too quiet to tell
+    silence from speech, and cutting it all would leave nothing to hear.
+    """
+    loud = np.flatnonzero(np.abs(audio) > SILENCE_THRESHOLD)
+    if not loud.size:
+        return audio
+    margin = round(SILENCE_MARGIN * sample_rate)
+    return audio[max(loud[0] - margin, 0) : loud[-1] + 1 + margin]
 
 
 def pcm16(audio: np.ndarray) -> bytes:
@@ -258,12 +280,12 @@ class Engine:
         voice: str | None = None,
         *,
         response_format: str = "wav",
-        speed: float = 1.0,
+        speed: float | None = None,
         pitch_shift: float = 0.0,
         pitch_range: float = 1.0,
-        sentence_gap: float = 0.0,
+        sentence_gap: float = DEFAULT_SENTENCE_GAP,
     ) -> AsyncIterator[bytes]:
-        """Audio for `text`, one chunk per sentence.
+        """Audio for `text`, one chunk per sentence; `speed` None means DEFAULT_SPEED.
 
         Arguments are checked here, eagerly (`InvalidInput`, `UnknownVoice`). Admission happens
         when the first chunk is awaited (`QueueFull`), so a caller that awaits it before sending
@@ -279,7 +301,7 @@ class Engine:
         if len(text) > self.settings.max_input_chars:
             raise InvalidInput(f"input is longer than {self.settings.max_input_chars} characters")
         options = {
-            "speed": _check_range("speed", speed, SPEED),
+            "speed": self._speed(speed),
             "pitch_shift": _check_range("pitch_shift", pitch_shift, PITCH_SHIFT),
             "pitch_range": _check_range("pitch_range", pitch_range, PITCH_RANGE),
             "sentence_gap": _check_range("sentence_gap", sentence_gap, SENTENCE_GAP),
@@ -314,12 +336,14 @@ class Engine:
         self,
         lines: Sequence[Line],
         *,
-        pause_ms: float = 500,
-        speed: float = 1.0,
+        pause_ms: float = DEFAULT_PAUSE_MS,
+        speed: float | None = None,
         response_format: str = "wav",
         on_line: Callable[[int, int], Awaitable[None]] | None = None,
     ) -> Dialogue:
         """Lines in several voices, one after another with a pause between, as one file.
+
+        The sentences of a line are DEFAULT_SENTENCE_GAP apart; `speed` None means DEFAULT_SPEED.
 
         Voices, lengths, pauses, speed and format are checked before anything is synthesized
         (`InvalidInput`, `UnknownVoice`); a line with nothing a voice can read, or audio over
@@ -335,7 +359,8 @@ class Engine:
             raise InvalidInput(f"format must be one of {', '.join(DIALOGUE_FORMATS)}")
         if not lines:
             raise InvalidInput("a dialogue needs at least one line")
-        options = {"speed": _check_range("speed", speed, SPEED)}
+        options = {"speed": self._speed(speed), "sentence_gap": DEFAULT_SENTENCE_GAP}
+        sentence_gap = round(DEFAULT_SENTENCE_GAP * self.sample_rate)  # in samples
         default_pause = _check_range("pause_ms", pause_ms, PAUSE_MS)
         limit = self.settings.max_dialogue_chars
         if (total := sum(len(line.text) for line in lines)) > limit:
@@ -381,6 +406,9 @@ class Engine:
                         raise InvalidInput(f"line {number} has a word too long to speak") from None
                     if audio is None:
                         continue
+                    if spoken:
+                        pcm += bytes(sentence_gap * SAMPLE_WIDTH)
+                        position += sentence_gap
                     end = position + len(audio)
                     if end > ceiling:  # checked before the audio is kept, so memory stays bounded
                         raise InvalidInput(f"the dialogue would be {too_long}")
@@ -400,6 +428,9 @@ class Engine:
         else:
             audio = await self._file(pcm, response_format)
         return Dialogue(audio, position / self.sample_rate, starts, cues)
+
+    def _speed(self, speed: float | None) -> float:
+        return _check_range("speed", self.settings.default_speed if speed is None else speed, SPEED)
 
     async def _file(self, pcm: bytes | bytearray, response_format: str) -> bytes:
         """Whole 16-bit PCM as a file in `response_format`."""
@@ -464,12 +495,13 @@ class Engine:
     async def _speak(
         self, model: Model, sentence: str, voice: str, options: dict
     ) -> np.ndarray | None:
-        """One sentence under the semaphore; None if it has nothing Wilga can pronounce."""
+        """One sentence under the semaphore, trimmed; None if it has nothing Wilga can pronounce."""
         loop = asyncio.get_running_loop()
         async with self._turn(loop):
             try:
                 return await loop.run_in_executor(
-                    self._executor, lambda: model.speak(sentence, voice=voice, **options)
+                    self._executor,
+                    lambda: trim(model.speak(sentence, voice=voice, **options), model.sample_rate),
                 )
             except wilga.NothingToPronounce:
                 return None

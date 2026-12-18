@@ -32,6 +32,7 @@ SETTINGS = (
     "LANGUAGES",
     "DEFAULT_VOICE",
     "WILGA_THREADS",
+    "DEFAULT_SPEED",
     "MAX_CONCURRENT_SYNTHESIS",
     "MAX_QUEUE",
     "MAX_INPUT_CHARS",
@@ -98,6 +99,18 @@ def test_speed_shortens_speech(engine):
     normal = len(synthesize(engine, "Dzień dobry.", "marta", response_format="pcm")[0])
     fast = len(synthesize(engine, "Dzień dobry.", "marta", response_format="pcm", speed=2)[0])
     assert fast < normal * 0.75
+
+
+@pytest.mark.parametrize(("voice", "text"), [("dorota", "Dzień dobry."), ("emma", "Good morning.")])
+def test_wilga_padding_is_trimmed_to_the_margin(engine, voice, text):
+    # Wilga pads a sentence with up to about 0.25 s of silence at each end (less before some
+    # English sentences); at most 0.06 s of it is kept.
+    [pcm] = synthesize(engine, text, voice, response_format="pcm")
+    audio = np.frombuffer(pcm, dtype="<i2") / 32767
+    loud = np.flatnonzero(np.abs(audio) > 10 ** (-30 / 20))
+    margin = 0.06 * RATE + 2  # 16-bit rounding may move the threshold by a sample
+    assert loud[0] <= margin
+    assert len(audio) - 1 - loud[-1] == pytest.approx(0.06 * RATE, abs=2)  # always padded
 
 
 @pytest.mark.parametrize(
