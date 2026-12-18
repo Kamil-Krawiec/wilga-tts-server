@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 
 import httpx
 import pytest
@@ -424,8 +425,99 @@ def test_duplicate_authorization_headers_are_rejected(anonymous):
 
 @pytest.mark.parametrize("api_key", ["", "  ", "invalid key"])
 def test_missing_or_invalid_key_fails_closed_but_keeps_liveness(api_key):
-    client, _, _ = make_client(api_key=api_key, headers={"Authorization": f"Bearer {api_key}"})
+    client, _, _ = make_client(
+        api_key=api_key, host="0.0.0.0", headers={"Authorization": f"Bearer {api_key}"}
+    )
     with client:
         assert client.get("/healthz").json() == {"status": "ok"}
         assert client.get("/v1/audio/voices").status_code == 503
         assert client.post("/v1/audio/speech").status_code == 503
+
+
+# Without API_KEY: keyless on loopback only
+
+
+def keyless(host="127.0.0.1", base_url="http://127.0.0.1:8000", api_key=""):
+    engine, models = make_engine(load=False, api_key=api_key, host=host)
+    return TestClient(create_app(engine), base_url=base_url)
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost"])
+def test_no_key_on_a_loopback_address_needs_no_key(host):
+    with keyless(host) as client:
+        assert client.get("/v1/audio/voices").status_code == 200
+        assert speak(client).content.startswith(b"RIFF")
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.10", "wilga.lan", ""])
+def test_no_key_on_any_other_address_fails_closed(host):
+    with keyless(host) as client:
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/v1/audio/voices").status_code == 503
+        assert speak(client).status_code == 503
+
+
+def test_an_invalid_key_on_loopback_still_fails_closed():
+    with keyless(api_key="invalid key") as client:
+        assert client.get("/v1/audio/voices").status_code == 503
+
+
+def test_a_set_key_is_required_on_loopback_too():
+    with keyless(api_key=KEY) as client:
+        assert client.get("/v1/audio/voices").status_code == 401
+
+
+def test_serving_without_a_key_is_logged_at_startup(caplog):
+    with caplog.at_level(logging.WARNING):
+        keyless()
+    assert "API_KEY is not set: serving without a key, to this machine only" in caplog.text
+    caplog.clear()
+    keyless("0.0.0.0")
+    keyless(api_key=KEY)
+    assert "API_KEY" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    ["http://127.0.0.1:8000", "http://localhost:8000", "http://[::1]:8000", "http://127.0.0.1"],
+)
+def test_without_key_loopback_host_headers_pass(base_url):
+    with keyless(base_url=base_url) as client:
+        assert client.get("/v1/models").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "host", ["evil.example.com:8000", "evil.example.com", "localhost.evil.example.com", "", "[::1"]
+)
+def test_without_key_other_host_headers_are_refused(host):
+    # A page whose name was rebound to 127.0.0.1 reaches the server with its own name as Host.
+    with keyless() as client:
+        response = client.get("/v1/audio/voices", headers={"Host": host})
+        assert response.status_code == 403
+        assert response.json() == {"detail": "Host is not allowed"}
+        body = {"model": "wilga", "input": "Raz."}
+        assert client.post("/v1/audio/speech", json=body, headers={"Host": host}).status_code == 403
+        assert client.get("/playground", headers={"Host": host}).status_code == 200  # no data
+
+
+# Playground
+
+
+def test_playground_is_public_and_self_contained(anonymous):
+    response = anonymous.get("/playground")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
+    csp = response.headers["content-security-policy"]
+    assert "default-src 'none'" in csp and "connect-src 'self'" in csp
+    html = response.text
+    # Nothing is loaded from elsewhere, so it works offline: no URL with a scheme, no
+    # protocol-relative URL, no external script, style or font.
+    assert not re.search(r"(https?:)?//[a-z0-9]", html, re.IGNORECASE)
+    assert "<script src" not in html and '<link rel="stylesheet"' not in html
+    assert "@import" not in html and not re.search(r"\burl\(", html)  # CSS url()
+    # It uses the existing endpoints, relative to its own address.
+    assert '"v1/audio/voices"' in html and '"v1/audio/speech"' in html
+
+
+def test_playground_is_only_a_get(anonymous):
+    assert anonymous.post("/playground").status_code == 401

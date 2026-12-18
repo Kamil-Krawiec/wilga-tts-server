@@ -1,4 +1,5 @@
-"""HTTP API: OpenAI-compatible speech endpoints and MCP at `/mcp`, behind a single Bearer key.
+"""HTTP API: OpenAI-compatible speech endpoints, MCP at `/mcp` and a playground page at
+`/playground`, behind a single Bearer key (none on loopback when no key is set).
 
 Speech is streamed sentence by sentence. The first chunk is awaited before the response starts,
 so every error that synthesis can raise up to then still becomes a proper status code.
@@ -8,16 +9,19 @@ import asyncio
 import contextlib
 import hashlib
 import hmac
+import logging
 import re
 from collections.abc import AsyncIterator
+from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.datastructures import Headers
 
-from wilga_tts_server.config import OPENAI_VOICES, Settings
+from wilga_tts_server.config import OPENAI_VOICES, Settings, is_loopback
 from wilga_tts_server.mcp_server import create_mcp
 from wilga_tts_server.synthesis import (
     DEFAULT_SENTENCE_GAP,
@@ -32,6 +36,17 @@ MODEL_IDS = ("wilga",)  # what `/v1/models` lists; a request naming one of them 
 RETRY_AFTER = "1"  # seconds; a queue slot frees up as soon as any request finishes
 
 BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*", re.ASCII)
+# Pages anyone may GET: liveness, and the playground, a static page that asks for the key itself.
+PUBLIC = frozenset({"/healthz", "/playground"})
+PLAYGROUND = (Path(__file__).parent / "playground.html").read_text(encoding="utf-8")
+# The page loads nothing from elsewhere and talks only to this server.
+PLAYGROUND_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "connect-src 'self'; media-src blob:; img-src data:; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'"
+)
+
+logger = logging.getLogger(__name__)
 
 
 class SpeechRequest(BaseModel):
@@ -75,21 +90,37 @@ def _error(status: int, detail: str, headers: dict[str, str] | None = None) -> J
     return JSONResponse({"detail": detail}, status_code=status, headers=headers)
 
 
-class RequireApiKey:
-    """Bearer auth for everything but `GET /healthz`; fails closed while the key is unusable.
+def _host_name(host: str) -> str:
+    """The name in a `Host` header, without the port (`[::1]:8000` gives `::1`); "" if invalid."""
+    try:
+        return urlsplit(f"//{host}").hostname or ""
+    except ValueError:
+        return ""
 
+
+class RequireApiKey:
+    """Bearer auth for everything but the `PUBLIC` pages; fails closed while the key is unusable.
+
+    `keyless` (no key set, listening on loopback) lets requests in without a key, but only with a
+    loopback `Host`: a web page that rebinds its own name to 127.0.0.1 sends that name instead.
     Plain ASGI rather than `@app.middleware("http")`: that one ends a stream cleanly when it
     fails mid-way, so a client would take truncated audio for a complete response.
     """
 
-    def __init__(self, app, api_key: str) -> None:
+    def __init__(self, app, api_key: str, keyless: bool = False) -> None:
         self.app = app
         self.api_key = api_key
+        self.keyless = keyless
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] == "lifespan" or (
-            scope.get("method") == "GET" and scope["path"] == "/healthz"
+            scope.get("method") == "GET" and scope["path"] in PUBLIC
         ):
+            return await self.app(scope, receive, send)
+        if self.keyless:
+            hosts = Headers(scope=scope).getlist("host")
+            if len(hosts) != 1 or not is_loopback(_host_name(hosts[0])):
+                return await _error(403, "Host is not allowed")(scope, receive, send)
             return await self.app(scope, receive, send)
         if not BEARER_TOKEN.fullmatch(self.api_key):
             return await _error(503, "API key is not configured")(scope, receive, send)
@@ -124,7 +155,14 @@ def create_app(engine: Engine | None = None) -> FastAPI:
 
     app = FastAPI(title="wilga-tts-server", lifespan=lifespan)
 
-    app.add_middleware(RequireApiKey, api_key=engine.settings.api_key)
+    settings = engine.settings
+    if settings.keyless:
+        logger.warning(
+            "API_KEY is not set: serving without a key, to this machine only (HOST=%s). "
+            "Set API_KEY before listening on any other address.",
+            settings.host,
+        )
+    app.add_middleware(RequireApiKey, api_key=settings.api_key, keyless=settings.keyless)
     app.add_route("/mcp", mcp_app, include_in_schema=False)
 
     @app.exception_handler(RequestValidationError)
@@ -153,6 +191,10 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         if not engine.ready:
             return _error(503, "Models are not loaded")
         return {"status": "ok"}
+
+    @app.get("/playground", include_in_schema=False)
+    async def playground():
+        return HTMLResponse(PLAYGROUND, headers={"Content-Security-Policy": PLAYGROUND_CSP})
 
     @app.post("/audio/speech", include_in_schema=False)
     @app.post("/v1/audio/speech")

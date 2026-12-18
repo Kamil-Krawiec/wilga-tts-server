@@ -3,6 +3,7 @@
 Settings for the synthesis core, the HTTP API and the MCP server.
 """
 
+import ipaddress
 import math
 import os
 from collections.abc import Mapping
@@ -24,6 +25,16 @@ SPEED = (0.25, 4.0)
 
 class ConfigError(ValueError):
     """An environment variable has an invalid value."""
+
+
+def is_loopback(host: str) -> bool:
+    """Whether `host` (`localhost` or an IP address, IPv6 with or without brackets) is loopback."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.removeprefix("[").removesuffix("]")).is_loopback
+    except ValueError:
+        return False
 
 
 def _default_threads() -> int:
@@ -69,6 +80,8 @@ class Settings:
     max_dialogue_chars: int = 20000
     # Not validated here: the API fails closed (503) while the key is missing or malformed.
     api_key: str = field(default="", repr=False)
+    # Address to listen on. Only this machine by default; the Docker image sets 0.0.0.0.
+    host: str = "127.0.0.1"
     port: int = 8000
     # Where MCP `speak` saves files. Relative paths are relative to the working directory.
     output_dir: Path = Path("output")
@@ -120,10 +133,17 @@ class Settings:
                     f"choose from {', '.join(sorted(OPENAI_VOICES))}"
                 )
 
+    @property
+    def keyless(self) -> bool:
+        """No API key needed: none is set and the server listens on a loopback address only."""
+        return not self.api_key and is_loopback(self.host)
+
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
         env = os.environ if env is None else env
         values: dict = {"api_key": env.get("API_KEY", "")}
+        if host := env.get("HOST", "").strip():
+            values["host"] = host
         if languages := env.get("LANGUAGES", "").strip():
             values["languages"] = tuple(
                 lang.strip().lower() for lang in languages.split(",") if lang.strip()
