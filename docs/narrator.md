@@ -6,14 +6,18 @@ The script never gets in the agent's way: it returns at once, speaks in the back
 
 ## Claude Code
 
-Install the plugin from this repository:
+Have the server running: on this computer, `uvx wilga-tts-server` is enough ([install](install.md#without-docker-uvx)). Install the plugin from this repository:
 
 ```sh
 claude plugin marketplace add Kamil-Krawiec/wilga-tts-server
 claude plugin install wilga@wilga-tts-server
 ```
 
-Give it your key in `~/.claude/settings.json`, next to any other settings there:
+Start a new session. That is all: Claude Code then speaks when it stops, and when it asks for a permission. The plugin also tells Claude Code to end each reply with the [summary line](#the-summary-line), so you do not edit `CLAUDE.md`.
+
+If it stays silent, run `/wilga:test`. It says a test sentence and waits for it, then prints `OK` or why there is no sound: the server is not running at `WILGA_URL`, it wants a key, the voice is muted, there is no audio player, or `python3` is older than 3.9. `/wilga:mute` turns the voice off for every session, and on again.
+
+A server started with `uvx wilga-tts-server` or `python -m wilga_tts_server` on `127.0.0.1` without `API_KEY` needs no key. A server with an `API_KEY`, such as the Docker image, does: give the same key to the plugin in `~/.claude/settings.json`, next to any other settings there, and start a new session:
 
 ```json
 {
@@ -21,7 +25,7 @@ Give it your key in `~/.claude/settings.json`, next to any other settings there:
 }
 ```
 
-Start a new session. Claude Code then speaks when it stops, and when it asks for a permission. `/wilga:mute` turns the voice off for every session, and on again.
+The other [settings](#settings) go in the same `env` block.
 
 ## Codex
 
@@ -38,11 +42,11 @@ Then add this line to `~/.codex/config.toml`, at the top, before any `[section]`
 notify = ["python3", "/home/you/.local/bin/wilga-say"]
 ```
 
-`wilga-say` reads its settings from the environment Codex runs in, so export `WILGA_API_KEY` in your shell profile. To mute, set `WILGA_MUTE=1` or run `python3 ~/.local/bin/wilga-say --mute` (the same switch as `/wilga:mute`).
+`wilga-say` reads its settings from the environment Codex runs in, so if your server has an `API_KEY`, export `WILGA_API_KEY` in your shell profile. To mute, set `WILGA_MUTE=1` or run `python3 ~/.local/bin/wilga-say --mute` (the same switch as `/wilga:mute`).
 
 ## The summary line
 
-The agent writes its own summary: add this to your `CLAUDE.md` (Claude Code) or `AGENTS.md` (Codex), in a project or for all projects (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`):
+The agent writes its own summary. In Claude Code, the plugin gives it this instruction at the start of every session (and after `/clear` or compaction), in English when `WILGA_VOICE` is an English voice, and not while muted. If you added the snippet below to `~/.claude/CLAUDE.md` for an earlier version, you can remove it. For Codex, add it to your `AGENTS.md`, in a project or for all projects (`~/.codex/AGENTS.md`):
 
 ```markdown
 ## Voice summary
@@ -61,10 +65,10 @@ All optional, as environment variables:
 | Variable | Default | Description |
 |---|---|---|
 | `WILGA_URL` | `http://127.0.0.1:8000` | The server |
-| `WILGA_API_KEY` | none | The server's `API_KEY` |
+| `WILGA_API_KEY` | none | The server's `API_KEY`. Not needed for a server on a loopback address (such as `127.0.0.1`) without `API_KEY` |
 | `WILGA_VOICE` | one per project | A [voice](../README.md#voices), Polish or English. Without it, one of the seven Polish voices, the same every time for a project folder name |
 | `WILGA_SPEED` | the server's `DEFAULT_SPEED` (`1.1`) | Speech speed, as `speed` in the [speech request](api.md#speech-request) |
 | `WILGA_EVENTS` | `stop,notification` | What to speak: `stop` (the summary), `notification` (permission requests, Claude Code only) |
 | `WILGA_MUTE` | none | `1` keeps it silent |
 
-To try it by hand: `WILGA_API_KEY=<your key> python3 wilga-say "Dzień dobry."`, or in English `WILGA_VOICE=emma WILGA_API_KEY=<your key> python3 wilga-say "Good morning."`.
+To try it by hand: `python3 wilga-say --check` (the same as `/wilga:test`), `python3 wilga-say "Dzień dobry."`, or in English `WILGA_VOICE=emma python3 wilga-say "Good morning."`. Add `WILGA_API_KEY=<your key>` in front for a server with a key.

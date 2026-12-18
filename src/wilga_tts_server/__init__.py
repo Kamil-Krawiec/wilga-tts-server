@@ -1,3 +1,3 @@
 """Self-hosted Polish/English TTS server powered by Wilga (unofficial)."""
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"

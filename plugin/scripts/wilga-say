@@ -3,11 +3,13 @@
 
 Claude Code hooks pass the event as JSON on stdin; Codex `notify` passes it as the last
 argument. Any other arguments are spoken as they are: `wilga-say "Dzień dobry."`.
-`wilga-say --mute` turns speech off for every session, and on again.
+`wilga-say --mute` turns speech off for every session, and on again. `wilga-say --context`
+prints the instruction for the 🔊 line (the plugin's SessionStart hook). `wilga-say --check`
+speaks a test sentence and waits for it, then prints OK or why the voice is silent.
 
-The server only synthesizes; this script plays the audio on this machine. It never fails and
-never blocks the agent: it returns at once, speaks in the background, and stays silent when
-anything goes wrong (server down, no player, bad input). Python 3.9+ standard library only.
+The server only synthesizes; this script plays the audio on this machine. As a hook it never
+fails and never blocks the agent: it returns at once, speaks in the background, and stays silent
+when anything goes wrong (server down, no player, bad input). Python 3.9+ standard library only.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import zlib
 from pathlib import Path
@@ -39,6 +42,12 @@ PLAYERS = (
     ("ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"),
 )
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "wilga-say"
+INSTRUCTION = (
+    "## Voice summary\n\n"
+    "End every final reply with one last line that starts with `🔊 ` and says in {language}, in "
+    "one or two short sentences, what you did or what you need from me. It is read aloud, so "
+    "write it for the ear: no code, file paths, links or Markdown."
+)
 SPEAKER = re.compile(r"^[\s>*_]*🔊\ufe0f?[\s:*_]*(.+)$", re.MULTILINE)
 
 
@@ -81,6 +90,13 @@ def plain(text: str) -> str:
     """Text without Markdown marks and links, on one line."""
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
     return " ".join(re.sub(r"[*`#>|]+", "", text).split())
+
+
+def context(cwd: str) -> str:
+    """The instruction for the 🔊 line, in the voice's language; empty when nothing is spoken."""
+    if not wanted("stop"):  # muted now: the next session, /clear or compaction asks again
+        return ""
+    return INSTRUCTION.format(language="English" if voice(cwd) in ENGLISH else "Polish")
 
 
 def permission(cwd: str) -> str:
@@ -126,13 +142,11 @@ def fetch(text: str, voice_name: str) -> bytes:
     body = {"model": "wilga", "voice": voice_name, "input": text, "response_format": "wav"}
     if speed := os.environ.get("WILGA_SPEED"):
         body["speed"] = float(speed)
+    headers = {"Content-Type": "application/json"}
+    if key := os.environ.get("WILGA_API_KEY"):  # a server on 127.0.0.1 without API_KEY needs none
+        headers["Authorization"] = f"Bearer {key}"
     request = urllib.request.Request(
-        f"{url}/v1/audio/speech",
-        data=json.dumps(body).encode(),
-        headers={
-            "Authorization": f"Bearer {os.environ.get('WILGA_API_KEY', '')}",
-            "Content-Type": "application/json",
-        },
+        f"{url}/v1/audio/speech", data=json.dumps(body).encode(), headers=headers
     )
     with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
         return response.read()
@@ -145,11 +159,14 @@ def player() -> list[str] | None:
     return None
 
 
-def play(audio: bytes) -> None:
-    """Play WAV audio, one clip at a time across every session on this machine."""
+def play(audio: bytes, wait: bool = True) -> int | None:
+    """Play WAV audio, one clip at a time across every session on this machine.
+
+    The player's exit code, or None when nothing played (no player, or muted meanwhile). With
+    `wait=False`, raise BlockingIOError instead of waiting while another session speaks."""
     command = player()
     if not command:
-        return
+        return None
     STATE.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(suffix=".wav", dir=STATE) as file:
         # The streamed header says "length unknown"; write the real sizes for strict players.
@@ -157,16 +174,94 @@ def play(audio: bytes) -> None:
         file.write(struct.pack("<I", len(audio) - 44) + audio[44:])
         file.flush()
         with open(STATE / "lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)  # waits while another session speaks
+            # waits while another session speaks
+            fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
             if muted():  # muted while this clip was fetched or waiting
-                return
-            subprocess.run(
+                return None
+            return subprocess.run(
                 [*command, file.name],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=PLAY_TIMEOUT,
-            )
+            ).returncode
+
+
+def check() -> str:
+    """Speak a test sentence and wait for it; "OK: …", or the reason the voice is silent."""
+    if sys.version_info < (3, 9):  # noqa: UP036 (it runs on 3.8; older stop at parsing)
+        return f"Silent: wilga-say needs Python 3.9 or newer, this is {sys.version.split()[0]}."
+    if os.environ.get("WILGA_MUTE") == "1":
+        return "Silent: WILGA_MUTE=1 is set. Remove it to hear the voice."
+    if muted():
+        return "Silent: the voice is muted. Run /wilga:mute (or wilga-say --mute) to turn it on."
+    command = player()
+    if not command:
+        return "Silent: no audio player found. Install ffmpeg (for ffplay), paplay or aplay."
+    speed = os.environ.get("WILGA_SPEED")
+    try:
+        float(speed or 0)
+    except ValueError:
+        return (
+            f"Silent: WILGA_SPEED={speed} is not a number. Set it to one, such as 1.1, or unset it."
+        )
+    url = os.environ.get("WILGA_URL", "http://127.0.0.1:8000").rstrip("/")
+    name = voice(os.getcwd())
+    try:
+        audio = fetch("I am working." if name in ENGLISH else "Wilga działa.", name)
+    except urllib.error.HTTPError as error:
+        return f"Silent: {refused(url, error)}"
+    except (OSError, ValueError) as error:  # refused, unknown host, timeout, bad WILGA_URL
+        reason = getattr(error, "reason", error)
+        return (
+            f"Silent: no wilga-tts-server at {url} ({reason}). Start it with "
+            "`uvx wilga-tts-server`, or set WILGA_URL to where it runs."
+        )
+    program = Path(command[0]).name
+    try:
+        code = play(audio, wait=False)
+    except BlockingIOError:
+        return "Silent: another session is speaking right now. Run the test again in a moment."
+    except subprocess.TimeoutExpired:
+        return (
+            f"Silent: the player {program} did not finish in {PLAY_TIMEOUT} s. "
+            "Check the sound output."
+        )
+    except OSError as error:  # the state folder (clip, lock) or the player itself
+        return f"Silent: could not play the test sentence ({error}). Check {STATE} and {program}."
+    if code is None:
+        return "Silent: muted while the test sentence was fetched."
+    if code:
+        return f"Silent: the player {program} failed (exit code {code}). Check the sound output."
+    return f"OK: the voice {name} spoke through {url}."
+
+
+def refused(url: str, error: urllib.error.HTTPError) -> str:
+    """Why the server at `url` answered with an error, and what to do."""
+    try:
+        detail = json.loads(error.read()).get("detail")
+    except (OSError, ValueError, AttributeError):
+        detail = None
+    said = f"{url} answered {error.code}" + (f" ({detail})" if isinstance(detail, str) else "")
+    if error.code == 401 and not os.environ.get("WILGA_API_KEY"):
+        return f"{said}: the server has an API_KEY. Set WILGA_API_KEY to the same key."
+    if error.code == 401:
+        return f"{said}: WILGA_API_KEY is not the server's API_KEY."
+    if error.code == 403:
+        return (
+            f"{said}: a server without a key accepts only localhost or a loopback IP in WILGA_URL. "
+            "Use the loopback address it listens on, such as 127.0.0.1 or [::1]."
+        )
+    if error.code == 503 and detail == "API key is not configured":
+        return (
+            f"{said}: a server that listens off loopback (such as Docker on 0.0.0.0) needs a "
+            "key. Set API_KEY on the server and the same key in WILGA_API_KEY."
+        )
+    if error.code == 503:
+        return f"{said}: the server is busy or still loading its models. Try again in a moment."
+    if error.code == 404 and "voice" not in str(detail):  # another program on that port
+        return f"{said}: this is not a wilga-tts-server. Check WILGA_URL."
+    return f"{said}."
 
 
 def detach() -> bool:
@@ -183,6 +278,16 @@ def detach() -> bool:
 def main(argv: list[str]) -> None:
     if argv == ["--mute"]:
         print(toggle_mute())
+        return
+    if argv == ["--context"]:  # the SessionStart hook: its output becomes the agent's context
+        if text := context(os.getcwd()):
+            print(text)
+        return
+    if argv == ["--check"]:
+        try:
+            print(check())
+        except Exception as error:  # never leave /wilga:test without an answer
+            print(f"Silent: wilga-say --check failed: {error!r}")
         return
     stdin = "" if argv or sys.stdin.isatty() else sys.stdin.read()
     found = event(argv, stdin)
