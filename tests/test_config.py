@@ -22,6 +22,7 @@ def test_defaults():
     assert settings.output_retention_hours == 0
     assert settings.mcp_audio_mode == "file"
     assert settings.allowed_origins == ()
+    assert settings.voice_aliases == {}
 
 
 def test_reads_environment():
@@ -41,6 +42,7 @@ def test_reads_environment():
             "OUTPUT_DIR": "/output",
             "OUTPUT_RETENTION_HOURS": "1.5",
             "MCP_AUDIO_MODE": "Both",
+            "VOICE_ALIASES": " Alloy = Marta ,onyx=tomasz,",
             "ALLOWED_ORIGINS": " https://App.example.com/ ,http://localhost:3000",
         }
     )
@@ -58,6 +60,7 @@ def test_reads_environment():
     assert settings.output_dir == Path("/output")
     assert settings.output_retention_hours == 1.5
     assert settings.mcp_audio_mode == "both"
+    assert settings.voice_aliases == {"alloy": "marta", "onyx": "tomasz"}
     assert settings.allowed_origins == ("https://app.example.com", "http://localhost:3000")
 
 
@@ -103,6 +106,14 @@ def test_blank_values_mean_default():
         {"DEFAULT_SPEED": "4.5"},
         {"DEFAULT_SPEED": "nan"},
         {"DEFAULT_SPEED": "fast"},
+        {"VOICE_ALIASES": "alloy"},
+        {"VOICE_ALIASES": "alloy="},
+        {"VOICE_ALIASES": "=marta"},
+        {"VOICE_ALIASES": "alloy=marta=tomasz"},
+        {"VOICE_ALIASES": "alloy marta"},
+        {"VOICE_ALIASES": "alloy=marta;onyx=tomasz"},
+        {"VOICE_ALIASES": "alloy=marta,alloy=tomasz"},
+        {"VOICE_ALIASES": "dorota=marta"},  # not an OpenAI voice name
     ],
 )
 def test_invalid_values(env):

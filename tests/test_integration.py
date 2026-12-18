@@ -43,6 +43,7 @@ SETTINGS = (
     "OUTPUT_HOST_DIR",
     "OUTPUT_RETENTION_HOURS",
     "MCP_AUDIO_MODE",
+    "VOICE_ALIASES",
     "ALLOWED_ORIGINS",
 )
 
@@ -76,7 +77,7 @@ def read_wav(data):
 
 def test_loaded_all_voices(engine):
     assert engine.sample_rate == RATE
-    assert engine.default_voice == "dorota"
+    assert engine.default_voice == "marta"
     assert engine.voices == {
         **dict.fromkeys(["dorota", "marta", "zosia", "nela", "tomasz", "kuba", "jerzy"], "pl"),
         **dict.fromkeys(["emma", "james", "henry"], "en"),
@@ -203,6 +204,13 @@ def test_api_speaks_every_format(client, voice, text, response_format, media_typ
     assert response.status_code == 200
     assert response.headers["content-type"] == media_type
     assert 0.5 < seconds_of_audio(response.content) < 5
+
+
+def test_api_model_id_without_voice_speaks_the_default_voice(client):
+    body = {"model": "wilga", "input": "Dzień dobry.", "response_format": "wav"}
+    response = client.post("/v1/audio/speech", json=body)
+    assert response.status_code == 200
+    assert 0.3 < seconds_of_audio(response.content) < 5
 
 
 def test_api_rejects_aac(client):

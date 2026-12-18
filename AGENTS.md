@@ -22,9 +22,9 @@ uv run scripts/bench.py --quick  # benchmark, by hand only (see docs/benchmarks.
 
 ## Scope
 
-In: `POST /v1/audio/speech`, `GET /v1/audio/voices`, `GET /v1/models`, public `GET /healthz`, MCP tools `speak` and `list_voices`; formats `wav`, `pcm` (native), `mp3`, `opus` (ffmpeg pipe); Polish and English Wilga voices; weights downloaded on first start, offline afterwards.
+In: `POST /v1/audio/speech`, `GET /v1/audio/voices`, `GET /v1/models`, public `GET /healthz`, MCP tools `speak`, `speak_dialogue` (several voices into one file with `.srt` subtitles) and `list_voices`, and the MCP prompt `podcast`; the voice narrator for coding agents (`wilga-say` and the Claude Code plugin in `plugin/`); optional `VOICE_ALIASES` (OpenAI voice name to Wilga voice); formats `wav`, `pcm` (native), `mp3`, `opus` (ffmpeg pipe); Polish and English Wilga voices; weights downloaded on first start, offline afterwards.
 
-Out (do not add without an issue and agreement): STT, Realtime API, WebSocket, Wyoming / Home Assistant, other TTS backends, `aac`/`flac`, per-client rate limiting, per-OpenAI-voice mapping, file download links for MCP output.
+Out (do not add without an issue and agreement): STT, Realtime API, WebSocket, Wyoming / Home Assistant, other TTS backends, `aac`/`flac`, per-client rate limiting, voice mapping beyond `VOICE_ALIASES`, file download links for MCP output.
 
 Design constraints: only `synthesis.py` touches Wilga; the synthesis semaphore covers a single sentence so requests interleave; the queue is bounded (overflow returns 503 with `Retry-After`); input is capped by `MAX_INPUT_CHARS`; auth is a single `API_KEY` (Bearer) and fails closed; the container runs as a non-root user.
 
@@ -33,10 +33,12 @@ Design constraints: only `synthesis.py` touches Wilga; the synthesis semaphore c
 | Module | Role |
 |---|---|
 | `config.py` | Environment variables and validation |
-| `synthesis.py` | The only module touching Wilga: model loading, sentence split, semaphore, queue, wav/pcm encoding, ffmpeg pipe |
-| `api.py` | FastAPI app, auth middleware, OpenAI endpoints |
-| `mcp_server.py` | MCP tools `speak` and `list_voices`, mounted at `/mcp`, calls `synthesis.py` |
+| `synthesis.py` | The only module touching Wilga: model loading, sentence split, silence trimming, semaphore, queue, wav/pcm encoding, ffmpeg pipe, dialogue assembly and subtitles |
+| `api.py` | FastAPI app, auth middleware, OpenAI endpoints (voice selection from `voice`, `model` and `VOICE_ALIASES`) |
+| `mcp_server.py` | MCP tools `speak`, `speak_dialogue` and `list_voices` and the prompt `podcast`, mounted at `/mcp`, calls `synthesis.py` |
 | `__main__.py` | HTTP start and `--sd-activate` |
+
+Outside `src/`: `plugin/` (Claude Code plugin and `wilga-say`, a stdlib-only script that must keep working on Python 3.9 and never blocks the agent), `scripts/bench.py`, `docs/`, `tests/`.
 
 Create modules only when a change needs them.
 

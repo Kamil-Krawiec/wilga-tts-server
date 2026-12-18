@@ -13,6 +13,11 @@ from pathlib import Path
 SUPPORTED_LANGUAGES = ("pl", "en")
 # What the MCP `speak` tool does with the audio: save it, return it, or both.
 MCP_AUDIO_MODES = ("file", "inline", "both")
+# Voices of OpenAI's speech API. Clients written for it send these, so the HTTP API maps them to
+# DEFAULT_VOICE, or to the voice VOICE_ALIASES names.
+OPENAI_VOICES = frozenset(
+    "alloy ash ballad cedar coral echo fable marin nova onyx sage shimmer verse".split()
+)
 # Inclusive bounds of a speaking rate (`speed`, DEFAULT_SPEED); the synthesis core uses them too.
 SPEED = (0.25, 4.0)
 
@@ -27,6 +32,24 @@ def _default_threads() -> int:
         return len(os.sched_getaffinity(0))
     except AttributeError:  # not available on macOS
         return os.cpu_count() or 1
+
+
+def _parse_aliases(raw: str) -> dict[str, str]:
+    """`alloy=marta,onyx=tomasz` as {"alloy": "marta", "onyx": "tomasz"}; names are lowercased."""
+    aliases: dict[str, str] = {}
+    for entry in raw.split(","):
+        if not entry.strip():
+            continue  # a trailing comma
+        name, separator, voice = (part.strip().lower() for part in entry.partition("="))
+        if not (separator and name and voice) or "=" in voice:
+            raise ConfigError(
+                f"VOICE_ALIASES: expected openai_name=wilga_voice pairs "
+                f"such as alloy=marta,onyx=tomasz, not {entry.strip()!r}"
+            )
+        if name in aliases:
+            raise ConfigError(f"VOICE_ALIASES: {name!r} appears twice")
+        aliases[name] = voice
+    return aliases
 
 
 @dataclass(frozen=True)
@@ -54,6 +77,8 @@ class Settings:
     # 0 keeps saved files forever; otherwise each save deletes our files older than this.
     output_retention_hours: float = 0
     mcp_audio_mode: str = "file"
+    # OpenAI voice name -> Wilga voice, for the HTTP API; names not listed get the default voice.
+    voice_aliases: Mapping[str, str] = field(default_factory=dict)
     # Origins (`scheme://host[:port]`, lowercase) a browser may call `/mcp` from.
     allowed_origins: tuple[str, ...] = ()
 
@@ -86,6 +111,14 @@ class Settings:
             raise ConfigError("OUTPUT_RETENTION_HOURS must be a number, at least 0")
         if self.mcp_audio_mode not in MCP_AUDIO_MODES:
             raise ConfigError(f"MCP_AUDIO_MODE must be one of {', '.join(MCP_AUDIO_MODES)}")
+        # A key that is not an OpenAI name would hide a Wilga voice behind another one. Whether
+        # the target is a loaded voice is checked when the models are loaded.
+        for name in self.voice_aliases:
+            if name not in OPENAI_VOICES:
+                raise ConfigError(
+                    f"VOICE_ALIASES: {name!r} is not an OpenAI voice name; "
+                    f"choose from {', '.join(sorted(OPENAI_VOICES))}"
+                )
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -105,6 +138,8 @@ class Settings:
             values["output_host_dir"] = host_dir
         if mode := env.get("MCP_AUDIO_MODE", "").strip():
             values["mcp_audio_mode"] = mode.lower()
+        if aliases := env.get("VOICE_ALIASES", "").strip():
+            values["voice_aliases"] = _parse_aliases(aliases)
         if origins := env.get("ALLOWED_ORIGINS", "").strip():
             # Browsers send origins without a trailing slash; scheme and host are case-insensitive.
             cleaned = (origin.strip().rstrip("/").lower() for origin in origins.split(","))

@@ -114,11 +114,11 @@ def test_lists_the_tools_with_server_name(output):
 
 
 def test_list_voices_has_languages_descriptions_samples_and_default(output):
-    result = call(make_app(output, default_voice="marta")[0], "list_voices")
+    result = call(make_app(output, default_voice="dorota")[0], "list_voices")
     assert not result.is_error
     samples = "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/samples"
     assert result.structured_content == {
-        "default_voice": "marta",
+        "default_voice": "dorota",
         "voices": [
             {
                 "id": "dorota",
@@ -160,7 +160,7 @@ def test_file_mode_saves_a_complete_wav_and_describes_it(output):
     assert info == {
         "path": str(output / "wilga-intro.wav"),
         "duration_seconds": 0.35,
-        "voice": "dorota",
+        "voice": "marta",
         "format": "wav",
         "warnings": [],
     }
@@ -807,11 +807,14 @@ def get_prompt(app, arguments):
 
 
 @pytest.mark.parametrize(
-    ("language", "voices", "words", "chars"),
-    [("pl", ("dorota", "tomasz"), "Polish", 2850), ("en", ("emma", "james"), "English", 3150)],
+    ("language", "voices", "words", "size"),
+    [
+        ("pl", ("marta", "tomasz"), "Polish", "2950 to 3400 characters long"),
+        ("en", ("emma", "james"), "English", "3000 to 3450 characters long"),
+    ],
 )
 def test_podcast_prompt_teaches_the_script_and_names_the_tool(
-    output, language, voices, words, chars
+    output, language, voices, words, size
 ):
     app = make_app(output, max_dialogue_chars=6000)[0]
     arguments = {"source": "docs/README.md", "language": language, "minutes": "3"}
@@ -829,7 +832,7 @@ def test_podcast_prompt_teaches_the_script_and_names_the_tool(
     for expected in ["docs/README.md", words, *voices, "speak_dialogue", "about 3 minutes"]:
         assert expected in text
     assert "numbers" in text and "abbreviations" in text and "as words" in text
-    assert f"under {chars} characters" in text  # 3 minutes at the language's pace
+    assert size in text  # 3 minutes at the language's pace: minutes x rate, -5% to +10%
 
 
 def test_podcast_prompt_does_not_promise_files_in_inline_mode(output):
@@ -844,14 +847,30 @@ def test_podcast_prompt_sizes_the_script_for_the_default_speed(output):
     app = make_app(output, default_speed=0.55)[0]
     _, prompt = get_prompt(app, {"source": "x", "language": "pl", "minutes": "5"})
     text = prompt.messages[0].content.text
-    assert "under 2375 characters (about 5 minutes)" in text  # 950 / 2 per minute
+    assert (
+        "2450 to 2850 characters long (about 5 minutes; aim for 2600" in text
+    )  # 1030 / 2 a minute
 
 
 def test_podcast_prompt_is_capped_by_the_dialogue_limit(output):
-    app = make_app(output, max_dialogue_chars=2000)[0]
+    app = make_app(output, max_dialogue_chars=5000)[0]
     _, prompt = get_prompt(app, {"source": "x", "minutes": "60"})
     text = prompt.messages[0].content.text
-    assert "2000 characters" in text and "about 2 minutes" in text
+    # 4 minutes is the longest whose upper bound (4 x 1030 + 10%) fits in 5000 characters
+    assert "3900 to 4550 characters long (about 4 minutes" in text
+    app = make_app(output, max_dialogue_chars=500)[0]
+    _, prompt = get_prompt(app, {"source": "x", "minutes": "60"})
+    assert "500 characters long (about 1 minutes" in prompt.messages[0].content.text
+
+
+@pytest.mark.parametrize(
+    ("cap", "minutes"),
+    [(3464, 1), (3465, 2), (3466, 2)],  # English at 1.65: 1575 a minute, 110% of 2 minutes is 3465
+)
+def test_podcast_prompt_keeps_the_minutes_when_the_upper_bound_fits_exactly(output, cap, minutes):
+    app = make_app(output, default_speed=1.65, max_dialogue_chars=cap)[0]
+    _, prompt = get_prompt(app, {"source": "x", "language": "en", "minutes": "2"})
+    assert f"(about {minutes} minute" in prompt.messages[0].content.text
 
 
 @pytest.mark.parametrize(

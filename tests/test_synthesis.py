@@ -55,7 +55,7 @@ def test_load_warms_up_and_lists_voices():
     engine, models = make_engine()
     assert engine.ready
     assert engine.voices == {"dorota": "pl", "marta": "pl", "emma": "en"}
-    assert engine.default_voice == "dorota"
+    assert engine.default_voice == "marta"
     assert engine.sample_rate == RATE
     assert [call[0] for call in models["pl"].calls] == [synthesis.WARM_UP["pl"]]
     assert [call[0] for call in models["en"].calls] == [synthesis.WARM_UP["en"]]
@@ -69,6 +69,13 @@ def test_default_voice_follows_first_language():
 def test_default_voice_must_be_loaded():
     with pytest.raises(ConfigError, match="DEFAULT_VOICE"):
         make_engine(languages=("pl",), default_voice="emma")
+
+
+def test_voice_aliases_must_name_loaded_voices():
+    engine, _ = make_engine(voice_aliases={"alloy": "marta", "echo": "emma"})
+    assert engine.ready
+    with pytest.raises(ConfigError, match=r"VOICE_ALIASES: alloy=emma"):
+        make_engine(languages=("pl",), voice_aliases={"alloy": "emma"})
 
 
 def test_load_wilga_passes_data_dir_and_threads(monkeypatch, tmp_path):

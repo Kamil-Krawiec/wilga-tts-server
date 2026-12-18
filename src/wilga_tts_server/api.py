@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.datastructures import Headers
 
-from wilga_tts_server.config import Settings
+from wilga_tts_server.config import OPENAI_VOICES, Settings
 from wilga_tts_server.mcp_server import create_mcp
 from wilga_tts_server.synthesis import (
     DEFAULT_SENTENCE_GAP,
@@ -28,11 +28,7 @@ from wilga_tts_server.synthesis import (
     UnknownVoice,
 )
 
-# Voices of OpenAI's speech API; clients written for it get the default Wilga voice.
-OPENAI_VOICES = frozenset(
-    "alloy ash ballad cedar coral echo fable marin nova onyx sage shimmer verse".split()
-)
-MODEL_ID = "wilga"
+MODEL_IDS = ("wilga",)  # what `/v1/models` lists; a request naming one of them chose no voice
 RETRY_AFTER = "1"  # seconds; a queue slot frees up as soon as any request finishes
 
 BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*", re.ASCII)
@@ -41,7 +37,7 @@ BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*", re.ASCII)
 class SpeechRequest(BaseModel):
     """Body of `POST /v1/audio/speech`, as OpenAI defines it plus Wilga's extensions."""
 
-    model: str  # required by OpenAI clients; only used as the voice when `voice` is missing
+    model: str  # required by OpenAI clients; names the voice only when `voice` is missing
     input: str
     voice: str | None = None
     response_format: str | None = None
@@ -161,11 +157,15 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     @app.post("/audio/speech", include_in_schema=False)
     @app.post("/v1/audio/speech")
     async def speech(body: SpeechRequest):
-        voice = body.voice or body.model
+        # None means the default voice. Without `voice`, `model` is a voice name (Open WebUI sends
+        # it that way), unless it is one of our model ids.
+        voice = body.voice or (None if body.model in MODEL_IDS else body.model)
+        if voice in OPENAI_VOICES:
+            voice = engine.settings.voice_aliases.get(voice)
         response_format = body.response_format or body.format or "wav"
         stream = engine.synthesize(
             body.input,
-            None if voice in OPENAI_VOICES else voice,
+            voice,
             response_format=response_format,
             speed=body.speed,
             pitch_shift=body.pitch_shift,
@@ -191,13 +191,14 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         return {
             "object": "list",
             "data": [
-                {"id": MODEL_ID, "object": "model", "created": 0, "owned_by": "wilga-tts-server"}
+                {"id": model, "object": "model", "created": 0, "owned_by": "wilga-tts-server"}
+                for model in MODEL_IDS
             ],
         }
 
     @app.get("/v1/audio/models")
     async def audio_models():
         # The shape Open WebUI reads from `<base URL>/audio/models`.
-        return {"models": [{"id": MODEL_ID}]}
+        return {"models": [{"id": model} for model in MODEL_IDS]}
 
     return app

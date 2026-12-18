@@ -11,10 +11,10 @@ In **Admin Panel → Settings → Audio → Text-to-Speech**:
 | Text-to-Speech Engine | `OpenAI` |
 | API Base URL | `http://127.0.0.1:8000/v1`, or `http://wilga-tts:8000/v1` from another container (below) |
 | API Key | your `API_KEY` |
-| TTS Voice | a voice from [Voices](../README.md#voices), e.g. `dorota` or `marta` |
-| TTS Model | `wilga` (any value works) |
+| TTS Voice | a voice from [Voices](../README.md#voices), e.g. `marta` or `dorota` |
+| TTS Model | `wilga` (with a voice set, any value works) |
 
-Open WebUI asks for the voice list without sending the key, so its voice drop-down offers OpenAI's names. Type a Wilga voice into the field instead. OpenAI names such as `alloy` also work: they all get `DEFAULT_VOICE`.
+Open WebUI asks for the voice list without sending the key, so its voice drop-down offers OpenAI's names. Type a Wilga voice into the field instead. OpenAI names such as `alloy` also work: they all get `DEFAULT_VOICE`, unless you map them to Wilga voices with [`VOICE_ALIASES`](configuration.md), e.g. `alloy=marta,onyx=tomasz`.
 
 If Open WebUI runs in Docker, `127.0.0.1` is the container itself. Put both containers on one network and use the service name, for example by adding Open WebUI to the same compose file:
 
@@ -28,7 +28,7 @@ If Open WebUI runs in Docker, `127.0.0.1` is the container itself. Put both cont
       AUDIO_TTS_OPENAI_API_BASE_URL: http://wilga-tts:8000/v1
       AUDIO_TTS_OPENAI_API_KEY: ${API_KEY}
       AUDIO_TTS_MODEL: wilga
-      AUDIO_TTS_VOICE: dorota
+      AUDIO_TTS_VOICE: marta
 ```
 
 These variables only set the initial values; after the first start, change them in the admin panel. Open WebUI splits replies into sentences and sends them one by one, which also covers its voice-call mode. It sends no `speed`, so the server's `DEFAULT_SPEED` (1.1) applies; its own playback speed setting speeds the audio up further in the browser.
@@ -59,7 +59,7 @@ Use an **HTTP Request** node (or any HTTP client) with:
 
 - Method `POST`, URL `http://127.0.0.1:8000/v1/audio/speech`
 - Header `Authorization: Bearer <your key>`
-- JSON body `{"model": "wilga", "voice": "dorota", "input": "Dzień dobry.", "response_format": "mp3"}`
+- JSON body `{"model": "wilga", "voice": "marta", "input": "Dzień dobry.", "response_format": "mp3"}`
 - Response format: file (binary)
 
 This is the same request as the `curl` example in [First request](install.md#first-request).

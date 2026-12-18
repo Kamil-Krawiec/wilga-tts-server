@@ -57,14 +57,14 @@ Claude Desktop, Cursor, the tools and where the files go: [docs/mcp.md](docs/mcp
 
 ## OpenAI API
 
-Use the base URL `http://127.0.0.1:8000/v1` and your `API_KEY` in any OpenAI-compatible client, with the model `wilga` and a [voice](#voices) such as `dorota`. Setups for [Open WebUI](docs/clients.md#open-webui), the [OpenAI SDK](docs/clients.md#openai-sdk-python) and [n8n](docs/clients.md#n8n-and-other-http-clients) are in [docs/clients.md](docs/clients.md); the reference is [docs/api.md](docs/api.md).
+Use the base URL `http://127.0.0.1:8000/v1` and your `API_KEY` in any OpenAI-compatible client, with the model `wilga` and a [voice](#voices) such as `marta`. Setups for [Open WebUI](docs/clients.md#open-webui), the [OpenAI SDK](docs/clients.md#openai-sdk-python) and [n8n](docs/clients.md#n8n-and-other-http-clients) are in [docs/clients.md](docs/clients.md); the reference is [docs/api.md](docs/api.md).
 
 ## Voices
 
 | Voice | Language | Description | Sample |
 |---|---|---|---|
-| `dorota` (default) | Polish | mature woman | [listen](docs/samples/pl-dorota.mp3) |
-| `marta` | Polish | woman, warm | [listen](docs/samples/pl-marta.mp3) |
+| `dorota` | Polish | mature woman | [listen](docs/samples/pl-dorota.mp3) |
+| `marta` (default) | Polish | woman, warm | [listen](docs/samples/pl-marta.mp3) |
 | `zosia` | Polish | young woman | [listen](docs/samples/pl-zosia.mp3) |
 | `nela` | Polish | young woman, melancholic | [listen](docs/samples/pl-nela.mp3) |
 | `tomasz` | Polish | man, baritone | [listen](docs/samples/pl-tomasz.mp3) |

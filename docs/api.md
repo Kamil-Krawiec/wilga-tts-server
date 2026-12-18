@@ -27,9 +27,9 @@ Body of `POST /v1/audio/speech`:
 
 | Field | Default | Description |
 |---|---|---|
-| `model` | required | Ignored, except that it is used as the voice when `voice` is missing |
+| `model` | required | Ignored, except when `voice` is missing: `wilga` (the id `GET /v1/models` lists) then means the default voice, and a voice name such as `dorota` means that voice |
 | `input` | required | Text, at most `MAX_INPUT_CHARS` characters |
-| `voice` | the value of `model` | A Wilga voice. OpenAI names (`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`, `onyx`, `sage`, `shimmer`, `verse`) get `DEFAULT_VOICE`; other unknown names get 404. Without `voice`, `model` is the voice, so `{"model": "wilga", "input": "Dzień dobry."}` gets 404 and `{"model": "dorota", "input": "Dzień dobry."}` works |
+| `voice` | `DEFAULT_VOICE`, or the value of `model` if that is a voice | A Wilga voice. OpenAI names (`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`, `onyx`, `sage`, `shimmer`, `verse`) get `DEFAULT_VOICE`, or the voice `VOICE_ALIASES` gives them; other unknown names get 404 |
 | `response_format` | `wav` | `wav`, `pcm` (16-bit signed little-endian mono), `mp3` or `opus` (in Ogg). `format` is accepted as an alias |
 | `speed` | `DEFAULT_SPEED` (`1.1`) | 0.25 to 4; larger is faster, `1` is Wilga's own pace. Missing or `null` means `DEFAULT_SPEED` ([Speed](configuration.md#speed)) |
 | `pitch_shift` | `0.0` | -1 to 1, added to the log of the pitch (about 0.058 per semitone) |
@@ -38,7 +38,22 @@ Body of `POST /v1/audio/speech`:
 
 ### Voices
 
-The language follows from the voice; the voices are listed in the [README](../README.md#voices). `DEFAULT_VOICE` (by default `dorota`, the default voice of the first language in `LANGUAGES`) is used when the MCP tool `speak` gets no voice, and for OpenAI voice names such as `alloy` in the HTTP API. An HTTP request without `voice` uses the value of `model` as the voice (see the table above), so always send `voice`. `GET /v1/audio/voices` and the MCP tool `list_voices` list the voices of the loaded languages.
+The language follows from the voice; the voices are listed in the [README](../README.md#voices). `DEFAULT_VOICE` (by default `marta` if `pl` is the first of `LANGUAGES`, else `emma`) is the voice when the MCP tool `speak` gets none, and in the HTTP API it is the voice of every request that names none or an OpenAI voice such as `alloy`. The voice of a speech request is found like this:
+
+| Request | Voice |
+|---|---|
+| `voice` is a Wilga voice (`marta`) | that voice, whatever `model` says |
+| `voice` is an OpenAI name (`alloy`) | the voice `VOICE_ALIASES` gives it, else `DEFAULT_VOICE` |
+| no `voice`, `model` is `wilga` | `DEFAULT_VOICE` |
+| no `voice`, `model` is a Wilga voice (`emma`; Open WebUI sends it that way) | that voice |
+| no `voice`, `model` is an OpenAI name | as for `voice` above |
+| anything else, including `voice` set to `wilga` or to a voice of a language that is not loaded | 404 with the name in the message |
+
+Sending `voice` is still the clearest. `GET /v1/audio/voices` and the MCP tool `list_voices` list the voices of the loaded languages.
+
+#### Voice aliases
+
+To let a client that only offers OpenAI's voice names pick between Wilga voices, set `VOICE_ALIASES`, for example `alloy=marta,onyx=tomasz`: a request with the voice `onyx` is then spoken by `tomasz`. It is off by default. Only OpenAI names can be aliased, so a Wilga voice always keeps its own name. A voice named on the right must belong to a loaded language: otherwise, like any other bad value (an empty side, a repeated name), the server stops at startup with a message. The MCP tools do not use aliases; they take Wilga voice names only. See [configuration.md](configuration.md).
 
 ### Streaming
 

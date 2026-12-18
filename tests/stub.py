@@ -40,7 +40,6 @@ class StubModel:
     def __init__(self, language, delay=0.0):
         self.language = language
         self.voices = VOICES[language]
-        self.default_voice = self.voices[0]
         self.sample_rate = RATE
         self.frontend = StubFrontend()
         self.delay = delay

@@ -8,7 +8,8 @@ All settings are environment variables. Invalid values stop the server at startu
 | `PORT` | `8000` | Port to listen on (all interfaces). Not used with `--sd-activate` |
 | `DATA_DIR` | Hugging Face cache; `/data` in the image | Where the models are downloaded and cached |
 | `LANGUAGES` | `pl,en` | Languages to load, comma-separated: `pl`, `en` or both. Each costs RAM |
-| `DEFAULT_VOICE` | default voice of the first language (`dorota`) | Voice for MCP `speak` without a voice and for OpenAI voice names in the HTTP API. Must belong to a loaded language |
+| `DEFAULT_VOICE` | default voice of the first language (`marta` for `pl`, `emma` for `en`) | Voice for MCP `speak` without a voice, and in the HTTP API for requests without a voice (model `wilga`) and for OpenAI voice names that `VOICE_ALIASES` does not list. Must belong to a loaded language |
+| `VOICE_ALIASES` | none | Comma-separated `openai_name=wilga_voice` pairs, e.g. `alloy=marta,onyx=tomasz`, so that clients which only offer OpenAI's voice names can choose a Wilga voice. HTTP API only. The names are OpenAI's (`alloy`, `echo`, …, see [api.md](api.md#voices)), each at most once; every Wilga voice must belong to a loaded language. Anything else stops the server at startup |
 | `DEFAULT_SPEED` | `1.1` | Speaking rate, 0.25 to 4, for every request that does not set one; `1` is Wilga's own pace. See [Speed](#speed) |
 | `WILGA_THREADS` | number of CPUs the process may use | ONNX Runtime threads per synthesis |
 | `MAX_CONCURRENT_SYNTHESIS` | `1` | Sentences synthesized at the same time. Requests take turns sentence by sentence |

@@ -4,8 +4,8 @@ One short clip per voice, made by this server with its default settings. The Pol
 
 | Voice | Language | Sample |
 |---|---|---|
-| `dorota` (default) | pl | [pl-dorota.mp3](pl-dorota.mp3) |
-| `marta` | pl | [pl-marta.mp3](pl-marta.mp3) |
+| `dorota` | pl | [pl-dorota.mp3](pl-dorota.mp3) |
+| `marta` (default) | pl | [pl-marta.mp3](pl-marta.mp3) |
 | `zosia` | pl | [pl-zosia.mp3](pl-zosia.mp3) |
 | `nela` | pl | [pl-nela.mp3](pl-nela.mp3) |
 | `tomasz` | pl | [pl-tomasz.mp3](pl-tomasz.mp3) |
@@ -52,10 +52,10 @@ Two short podcasts made with the MCP tool `speak_dialogue` (see [podcast.md](../
 
 | Language | Voices | Audio | Subtitles | Script |
 |---|---|---|---|---|
-| Polish | `dorota`, `tomasz` | [podcast-pl.mp3](podcast-pl.mp3) | [podcast-pl.srt](podcast-pl.srt) | [podcast-pl.json](podcast-pl.json) |
+| Polish | `marta`, `tomasz` | [podcast-pl.mp3](podcast-pl.mp3) | [podcast-pl.srt](podcast-pl.srt) | [podcast-pl.json](podcast-pl.json) |
 | English | `emma`, `james` | [podcast-en.mp3](podcast-en.mp3) | [podcast-en.srt](podcast-en.srt) | [podcast-en.json](podcast-en.json) |
 
-- Server: the Docker image built from commit [`bddb5a4`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/bddb5a4), started with [`compose.yaml`](../../compose.yaml) and no settings other than `API_KEY`.
+- Server: the Docker image built from commit [`9702ecb`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/9702ecb), started with [`compose.yaml`](../../compose.yaml) and no settings other than `API_KEY`.
 - Engine: `wilga` 0.3.0, model `lion-ai/wilga` at revision `21dc156`, onnxruntime 1.32.0; ffmpeg 7.1 from Debian, `mp3` at 64 kbit/s, mono, 24 kHz.
 - Request: each `.json` file holds the exact arguments of the `speak_dialogue` call; `pause_ms` and `speed` left at their defaults (300 ms, 1.1). The files are renamed from `wilga-podcast-*` and not edited otherwise.
 

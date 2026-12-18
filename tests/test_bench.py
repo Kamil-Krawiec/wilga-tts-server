@@ -139,7 +139,6 @@ def load_stub(engine, env):
         loaded[language] = StubModel(language)
         if engine == "piper":
             loaded[language].voices = ("gosia",)
-            loaded[language].default_voice = "gosia"
         return loaded[language]
 
     stub = Engine(bench.bench_settings(engine, env), load_model=load_model)

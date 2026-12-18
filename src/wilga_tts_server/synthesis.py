@@ -61,6 +61,8 @@ SILENCE_MARGIN = 0.02  # seconds
 MAX_DIALOGUE_SECONDS = 3600.0
 
 WARM_UP = {"pl": "Dzień dobry.", "en": "Good morning."}
+# The voice of a language when DEFAULT_VOICE is not set (the first of LANGUAGES decides).
+DEFAULT_VOICES = {"pl": "marta", "en": "emma"}
 
 
 class InvalidInput(ValueError):
@@ -128,7 +130,6 @@ class Model(Protocol):
     language: str
     frontend: wilga.Frontend  # normalize() writes numbers and symbols out; phonemize()
     voices: tuple[str, ...]
-    default_voice: str
     sample_rate: int
 
     def speak(
@@ -266,12 +267,18 @@ class Engine:
         rates = {model.sample_rate for model in models.values()}
         if len(rates) != 1:
             raise RuntimeError(f"models disagree on the sample rate: {sorted(rates)}")
-        default = self.settings.default_voice or models[self.settings.languages[0]].default_voice
+        default = self.settings.default_voice or DEFAULT_VOICES[self.settings.languages[0]]
         if default not in voices:
             raise ConfigError(
                 f"DEFAULT_VOICE {default!r} is not a voice of LANGUAGES; "
                 f"choose from {', '.join(voices)}"
             )
+        for name, target in self.settings.voice_aliases.items():
+            if target not in voices:
+                raise ConfigError(
+                    f"VOICE_ALIASES: {name}={target}: {target!r} is not a voice of LANGUAGES; "
+                    f"choose from {', '.join(voices)}"
+                )
         self._voices, self.default_voice, self.sample_rate = voices, default, rates.pop()
         self._models = models  # last: `ready` turns true only when everything is set
 

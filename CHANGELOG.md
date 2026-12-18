@@ -4,13 +4,21 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- `VOICE_ALIASES` (off by default): `openai_name=wilga_voice` pairs such as `alloy=marta,onyx=tomasz`, so that clients which only offer OpenAI's voice names can choose a Wilga voice. HTTP API only. The server refuses to start when a name is not an OpenAI voice name, a voice is not one of the loaded languages, or the syntax is wrong.
+
 ### Changed
 
+- `POST /v1/audio/speech` with `"model": "wilga"` and no `voice` speaks `DEFAULT_VOICE` instead of answering 404. A voice name as `model` without `voice` (what Open WebUI sends) and an OpenAI name as `voice` work as before; any other unknown voice is still 404.
+- Behaviour change: the default Polish voice is `marta` instead of `dorota`. A request that names no voice (`"model": "wilga"` only, MCP `speak` without `voice`) or an OpenAI voice such as `alloy` without an alias now gets `marta`; `list_voices` reports it as the default. The English default stays `emma`. Set `DEFAULT_VOICE=dorota` to keep the old voice.
+- The `podcast` prompt makes `marta` the Polish host (with `tomasz`). The Polish podcast sample is re-rendered with `marta` and `tomasz`; its intro now says "Tu Marta i Tomasz".
+- The `podcast` prompt asks for a script of a range of characters (minutes × rate, from 5% below to 10% above, never past `MAX_DIALOGUE_CHARS`) instead of only an upper bound, because agents wrote episodes 12 to 17% shorter than asked. Polish is calibrated for `marta` and `tomasz` at 1030 characters per minute (the earlier 950 was measured with `dorota`); English stays at 1050.
 - Faster default tempo. Each sentence is cut down to 0.02 s of silence before and after its sound (Wilga pads it with up to about 0.25 s; only audio below -60 dBFS is cut, so quiet word endings stay), in every path: the HTTP stream, MCP `speak`, `speak_dialogue` and so `wilga-say`. Subtitle cues follow the trimmed audio.
 - Sentences are 0.15 s apart: `sentence_gap` defaults to 0.15 instead of 0, and the sentences of a `speak_dialogue` line are joined the same way.
 - New `DEFAULT_SPEED` (default 1.1): the speed of every request that does not send one (HTTP `speed` missing or `null`, MCP `speak` and `speak_dialogue` without `speed`). An explicit `speed` is used as given.
 - `speak_dialogue` pauses 300 ms between lines by default instead of 500 ms.
-- The `podcast` prompt sizes scripts for the faster tempo (950 Polish or 1050 English characters per minute).
+- The `podcast` prompt sizes scripts for the faster tempo.
 - Voice samples and podcast samples re-rendered with the new defaults.
 
 ## [0.3.0] - 2026-12-18
