@@ -71,7 +71,7 @@ SAMPLES = "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/sa
 # The two voices of a podcast in each language, the first one hosts.
 PODCAST_VOICES = {"pl": ("dorota", "tomasz"), "en": ("emma", "james")}
 # Script characters per minute of audio at speed RATE_SPEED, measured on a plain paragraph:
-# dorota 928, tomasz 1087, emma 1156, james 1098; rounded down a little for the pauses. The
+# dorota 919, tomasz 1057, emma 1161, james 1099; rounded down a little for the pauses. The
 # prompt scales them by DEFAULT_SPEED, the speed `speak_dialogue` reads the script at.
 CHARS_PER_MINUTE = {"pl": 950, "en": 1050}
 RATE_SPEED = 1.1

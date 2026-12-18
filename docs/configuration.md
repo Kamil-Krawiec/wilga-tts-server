@@ -27,7 +27,7 @@ All settings are environment variables. Invalid values stop the server at startu
 
 Open WebUI sends only `input`, `voice` and `model` (its playback speed setting speeds up the audio in the browser, on top of ours), and the OpenAI SDK sends `speed` only when you pass it, so both get `DEFAULT_SPEED`. A client that always sends `speed` decides the speed itself: set it there.
 
-Every sentence is also cut down to 0.06 s of silence before and after its speech (Wilga pads each one with about 0.2 s), and sentences are joined with 0.15 s of silence. The trimming is always on. The gap is fixed in MCP `speak` and `speak_dialogue`; a speech request may change it with `sentence_gap` ([speech request](api.md#speech-request)).
+Every sentence is also cut down to 0.02 s of silence before and after its sound (Wilga pads each one with up to about 0.25 s). Only audio quieter than -60 dBFS is cut, measured in 10 ms steps, so quiet word endings such as a final *f* or *s* stay. Sentences are joined with 0.15 s of silence. The trimming is always on. The gap is fixed in MCP `speak` and `speak_dialogue`; a speech request may change it with `sentence_gap` ([speech request](api.md#speech-request)).
 
 ## Other variables
 

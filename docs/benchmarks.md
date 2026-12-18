@@ -52,7 +52,7 @@ A shared VPS with other workloads on it. Steal time from neighbours is part of t
 
 #### Wilga, default settings
 
-Measured with v0.3.0, at speed 1.0 and without the trimming of Wilga's sentence padding. Since then the default speed is 1.1, so the same text gives about 12% less audio and takes about as much less time: a quick run of the paragraph gave 30.61 s of audio before and 26.98 s after, at the same real-time factor within noise.
+Measured with v0.3.0, at speed 1.0 and without the trimming of Wilga's sentence padding. Since then the default speed is 1.1, so the same text gives about 11% less audio and takes about as much less time: a quick run of the paragraph gave 30.61 s of audio before and 27.26 s after, at the same real-time factor within noise.
 
 - Date: 2026-12-17 14:38 UTC
 - CPU: AMD EPYC 9354P 32-Core Processor

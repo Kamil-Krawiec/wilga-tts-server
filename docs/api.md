@@ -34,7 +34,7 @@ Body of `POST /v1/audio/speech`:
 | `speed` | `DEFAULT_SPEED` (`1.1`) | 0.25 to 4; larger is faster, `1` is Wilga's own pace. Missing or `null` means `DEFAULT_SPEED` ([Speed](configuration.md#speed)) |
 | `pitch_shift` | `0.0` | -1 to 1, added to the log of the pitch (about 0.058 per semitone) |
 | `pitch_range` | `1.0` | 0 to 2, scales pitch movement |
-| `sentence_gap` | `0.15` | 0 to 5 seconds of silence between sentences. Each sentence keeps 0.06 s of silence before and after its speech on top of this |
+| `sentence_gap` | `0.15` | 0 to 5 seconds of silence between sentences. Each sentence keeps 0.02 s of silence before and after its sound on top of this |
 
 ### Voices
 

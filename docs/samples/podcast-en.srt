@@ -1,31 +1,31 @@
 1
-00:00:00,000 --> 00:00:01,062
+00:00:00,000 --> 00:00:01,070
 [emma] Hello, and welcome.
 
 2
-00:00:01,212 --> 00:00:02,990
+00:00:01,220 --> 00:00:02,980
 [emma] I am Emma, and with me is James.
 
 3
-00:00:03,140 --> 00:00:05,393
+00:00:03,130 --> 00:00:05,350
 [emma] We are the English voices of the Wilga server.
 
 4
-00:00:05,693 --> 00:00:11,691
+00:00:05,650 --> 00:00:11,660
 [james] This server turns text into speech on an ordinary computer, with no graphics card and no internet connection.
 
 5
-00:00:11,991 --> 00:00:13,724
+00:00:11,960 --> 00:00:13,680
 [emma] So how was this episode made?
 
 6
-00:00:14,024 --> 00:00:19,565
+00:00:13,980 --> 00:00:19,540
 [james] An agent wrote the script, and the server read it in two voices and saved one file with subtitles.
 
 7
-00:00:19,865 --> 00:00:24,724
+00:00:19,840 --> 00:00:24,680
 [emma] We read like audiobook narrators: calmly, one after the other, without interrupting each other.
 
 8
-00:00:25,024 --> 00:00:26,743
+00:00:24,980 --> 00:00:26,690
 [james] Thank you for listening, and goodbye.

@@ -36,7 +36,7 @@ With the [compose file](install.md#docker-compose) the files are in `output` nex
 
 ```text
 1
-00:00:00,000 --> 00:00:00,732
+00:00:00,000 --> 00:00:00,780
 [dorota] Dzień dobry.
 ```
 
@@ -59,7 +59,7 @@ The `podcast` prompt asks the agent for all of this. Characters a voice cannot r
 | Argument | Default | Description |
 |---|---|---|
 | `lines` | required | The script in order: `[{"voice": "dorota", "text": "…"}, …]`. A line may add `pause_after_ms` to change the pause after it |
-| `pause_ms` | `300` | Silence between lines, 0 to 5000 ms. There is none after the last line. Each sentence also keeps 0.06 s of silence before and after its speech, so 300 ms is heard as about 0.42 s |
+| `pause_ms` | `300` | Silence between lines, 0 to 5000 ms. There is none after the last line. Each sentence also keeps 0.02 s of silence before and after its sound, so 300 ms is heard as about 0.34 s of silence |
 | `speed` | `DEFAULT_SPEED` (`1.1`) | Speaking rate for every line, 0.25 to 4; `1` is Wilga's own pace ([Speed](configuration.md#speed)) |
 | `format` | from `filename`, else `wav` | `wav`, `mp3` (64 kbit/s) or `opus` |
 | `filename` | a timestamp | Saved as `wilga-<filename>.<format>` and `wilga-<filename>.srt` ([Saved files](mcp.md#saved-files)) |
@@ -85,11 +85,11 @@ The server renders the whole dialogue before it answers. In our [benchmarks](ben
 
 | Dialogue | Audio | Render time | Real time |
 |---|---|---|---|
-| 20 Polish lines, 18,865 characters, `dorota` and `tomasz`, `mp3` | 18.9 min | 68.4 s | 16.6× |
-| 4 lines, Polish and English, `dorota` and `james`, `wav` / `mp3` | 3.7 min | 11.8 s / 11.0 s | 18.8× / 20.2× |
-| The same 4 lines, `wav`, through the Docker image (3 calls) | 3.7 min | 11.9–14.3 s | 15.5–18.7× |
+| 20 Polish lines, 18,865 characters, `dorota` and `tomasz`, `mp3` | 19.3 min | 68.0 s | 17× |
+| 4 lines, Polish and English, `dorota` and `james`, `wav` / `mp3` | 3.7 min | 10.2 s / 13.0 s | 21.9× / 17.2× |
+| The same 4 lines, `wav`, through the Docker image (3 calls) | 3.7 min | 11.8–12.1 s | 18.4–18.9× |
 
-So a podcast of the maximum length takes a little over a minute on two cores. Encoding `mp3` was lost in the noise of these runs. We did not time a dialogue on the M1 Pro. Other requests at the same time slow it down, as they share the CPU.
+So a podcast of the maximum length takes a little over a minute on two cores. The cost of encoding `mp3` varied from run to run on this shared machine (0 to 3 s here). We did not time a dialogue on the M1 Pro. Other requests at the same time slow it down, as they share the CPU.
 
 The server reports progress after each line (MCP `notifications/progress`). Clients may show it, but in Claude Code it does not extend the tool timeout: `MCP_TOOL_TIMEOUT` is a hard limit on the whole call. With `MCP_TOOL_TIMEOUT=10000`, Claude Code 2.1.352 gave up on a 36-second render after 10 seconds, although progress came every 4 to 5 seconds. Without it, renders of 36 seconds and two and a half minutes came back normally. If you set `MCP_TOOL_TIMEOUT`, or your client has a short timeout of its own, keep it above the render time or ask for shorter parts.
 
