@@ -3,7 +3,9 @@ name = "wilga-tts-server"
 version = "0.3.1"
 description = "Self-hosted Polish/English TTS server (OpenAI Speech API and MCP) powered by Wilga. Unofficial community project."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+# Wilga, a dependency, is CC BY-NC 4.0: NOTICE.md says what that means for the audio you make.
+license-files = ["LICENSE", "NOTICE.md"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "anyio>=4",
@@ -12,6 +14,14 @@ dependencies = [
     "uvicorn>=0.32",
     "wilga>=0.3,<0.4",
 ]
+
+[project.scripts]
+wilga-tts-server = "wilga_tts_server.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/Kamil-Krawiec/wilga-tts-server"
+Documentation = "https://kamil-krawiec.github.io/wilga-tts-server/"
+Changelog = "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/CHANGELOG.md"
 
 [dependency-groups]
 dev = [
@@ -31,6 +41,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/wilga_tts_server"]
+
+# Only what builds the wheel: no tests, docs, audio samples or local files.
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "README.md", "CHANGELOG.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

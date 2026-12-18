@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes the image when a plain version tag (vX.Y.Z) is pushed, which also happens when a GitHub
+# Publishes the image, and the package to PyPI, when a plain version tag (vX.Y.Z) is pushed, which also happens when a GitHub
 # Release is created with a new tag. A Release alone does not trigger it: a Release for a pushed tag
 # would publish the same image twice. Pre-release and build-metadata tags (v1.2.3-rc.1, v1.2.3+test)
 # would overwrite X.Y.Z, X.Y or latest, so they never match.
@@ -138,6 +138,43 @@ jobs:
           cache-from: |
             type=gha,scope=ubuntu-24.04
             type=gha,scope=ubuntu-24.04-arm
+
+  pypi:
+    # Publishes the wheel and sdist to PyPI with trusted publishing: PyPI accepts this workflow's
+    # OIDC token from the `pypi` environment, so no PyPI token is stored anywhere. It waits for
+    # the image job, so a release whose image fails its smoke test never reaches PyPI, where a
+    # version can be uploaded only once.
+    needs: release
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/wilga-tts-server/
+    permissions:
+      contents: read
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: Build the wheel and the sdist
+        run: uv build
+      - name: The package version is the tag's
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          for file in "dist/wilga_tts_server-$version-py3-none-any.whl" "dist/wilga_tts_server-$version.tar.gz"; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error::No $file: the version in pyproject.toml is not $version"
+              ls dist
+              exit 1
+            fi
+          done
+      - name: The wheel installs and starts
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/check"
+          uv pip install --python "$RUNNER_TEMP/check" dist/*.whl
+          "$RUNNER_TEMP/check/bin/wilga-tts-server" --help
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   description:
     # Fills the Docker Hub repository page (short description and overview from docs/dockerhub.md)

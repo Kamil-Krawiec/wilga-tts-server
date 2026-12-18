@@ -1,4 +1,4 @@
-"""Tests of scripts/is_newest_tag.sh, the check before the release workflow updates Docker Hub."""
+"""Tests of the release workflow and of scripts/is_newest_tag.sh, its check before Docker Hub."""
 
 import subprocess
 from pathlib import Path
@@ -47,3 +47,13 @@ def test_the_workflow_gates_the_update_on_the_check():
         "      - if: steps.newest.outputs.newest == 'true'\n"
         "        uses: peter-evans/dockerhub-description@"
     ) in workflow
+
+
+def test_pypi_is_published_by_trusted_publishing_after_the_image():
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    job = workflow.split("\n  pypi:\n", 1)[1].split("\n\n  ", 1)[0]
+    assert "    needs: release\n" in job
+    assert "      name: pypi\n" in job  # the environment the PyPI trusted publisher names
+    assert "      id-token: write" in job
+    assert "password" not in job and "secrets." not in job  # no token
+    assert "      - uses: pypa/gh-action-pypi-publish@7245906" in job
