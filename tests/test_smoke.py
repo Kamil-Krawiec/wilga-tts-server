@@ -6,10 +6,12 @@ import time
 from pathlib import Path
 
 import httpx2
+import pytest
 import uvicorn
 
 import wilga_tts_server
 from wilga_tts_server import __main__
+from wilga_tts_server.api import RequireApiKey
 
 
 def test_version_is_set():
@@ -27,13 +29,32 @@ def test_main_serves_the_api_on_port(monkeypatch):
     assert any(route.path == "/v1/audio/speech" for route in app.routes)
 
 
-def test_main_listens_on_host(monkeypatch):
+@pytest.mark.parametrize(
+    ("host", "api_key", "keyless"),
+    [
+        ("127.0.0.1", "", True),
+        ("::1", "", True),
+        ("localhost", "", True),
+        ("127.0.0.1", "secret-key", False),
+        ("0.0.0.0", "", False),
+        ("::", "", False),
+        ("192.168.1.10", "", False),
+        ("wilga.lan", "", False),
+    ],
+)
+def test_main_listens_on_host_and_needs_no_key_only_on_loopback(
+    monkeypatch, host, api_key, keyless
+):
     served = []
-    monkeypatch.setenv("HOST", "0.0.0.0")
+    monkeypatch.setenv("HOST", host)
+    monkeypatch.setenv("API_KEY", api_key)
     monkeypatch.delenv("PORT", raising=False)
-    monkeypatch.setattr(uvicorn, "run", lambda app, **options: served.append(options))
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: served.append((app, options)))
     __main__.main([])
-    assert served == [{"host": "0.0.0.0", "port": 8000}]
+    [(app, options)] = served
+    assert options == {"host": host, "port": 8000}
+    [auth] = [entry for entry in app.user_middleware if entry.cls is RequireApiKey]
+    assert auth.kwargs["keyless"] is keyless
 
 
 def test_docker_image_listens_on_all_interfaces():
@@ -49,9 +70,7 @@ sys.path.insert(0, sys.argv[2])
 from stub import make_engine
 from wilga_tts_server import __main__
 os.dup2(int(sys.argv[1]), 3)
-__main__.Engine = lambda settings: make_engine(
-    load=False, api_key=settings.api_key, host=settings.host
-)[0]
+__main__.Engine = lambda settings: make_engine(load=False, api_key=settings.api_key)[0]
 __main__.main(["--sd-activate"])
 """
 

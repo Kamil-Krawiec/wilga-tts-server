@@ -425,35 +425,34 @@ def test_duplicate_authorization_headers_are_rejected(anonymous):
 
 @pytest.mark.parametrize("api_key", ["", "  ", "invalid key"])
 def test_missing_or_invalid_key_fails_closed_but_keeps_liveness(api_key):
-    client, _, _ = make_client(
-        api_key=api_key, host="0.0.0.0", headers={"Authorization": f"Bearer {api_key}"}
-    )
+    client, _, _ = make_client(api_key=api_key, headers={"Authorization": f"Bearer {api_key}"})
     with client:
         assert client.get("/healthz").json() == {"status": "ok"}
         assert client.get("/v1/audio/voices").status_code == 503
         assert client.post("/v1/audio/speech").status_code == 503
 
 
-# Without API_KEY: keyless on loopback only
+# Without API_KEY: keyless on loopback only (which HOST counts is tested in test_smoke.py)
 
 
-def keyless(host="127.0.0.1", base_url="http://127.0.0.1:8000", api_key=""):
-    engine, models = make_engine(load=False, api_key=api_key, host=host)
-    return TestClient(create_app(engine), base_url=base_url)
+def keyless(loopback_only=True, base_url="http://127.0.0.1:8000", api_key=""):
+    engine, models = make_engine(load=False, api_key=api_key)
+    return TestClient(create_app(engine, loopback_only=loopback_only), base_url=base_url)
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost"])
-def test_no_key_on_a_loopback_address_needs_no_key(host):
-    with keyless(host) as client:
+def test_no_key_on_a_loopback_address_needs_no_key():
+    with keyless() as client:
         assert client.get("/v1/audio/voices").status_code == 200
         assert speak(client).content.startswith(b"RIFF")
 
 
-@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.10", "wilga.lan", ""])
-def test_no_key_on_any_other_address_fails_closed(host):
-    with keyless(host) as client:
+def test_the_app_alone_needs_a_key_even_with_a_loopback_host_header():
+    # An ASGI server (uvicorn --factory, gunicorn) may bind the app to any address and passes
+    # on whatever Host a remote client sends, so only our own start can vouch for loopback.
+    engine, _ = make_engine(load=False, api_key="")  # HOST is 127.0.0.1 by default
+    with TestClient(create_app(engine), base_url="http://localhost:8000") as client:
         assert client.get("/healthz").status_code == 200
-        assert client.get("/v1/audio/voices").status_code == 503
+        assert client.get("/v1/models").status_code == 503
         assert speak(client).status_code == 503
 
 
@@ -472,22 +471,48 @@ def test_serving_without_a_key_is_logged_at_startup(caplog):
         keyless()
     assert "API_KEY is not set: serving without a key, to this machine only" in caplog.text
     caplog.clear()
-    keyless("0.0.0.0")
+    keyless(loopback_only=False)
     keyless(api_key=KEY)
     assert "API_KEY" not in caplog.text
 
 
 @pytest.mark.parametrize(
-    "base_url",
-    ["http://127.0.0.1:8000", "http://localhost:8000", "http://[::1]:8000", "http://127.0.0.1"],
+    "host",
+    [
+        "127.0.0.1:8000",
+        "127.0.0.1",
+        "127.0.0.1:65535",
+        "localhost:8000",
+        "LocalHost",
+        "[::1]:8000",
+        "[::1]",
+    ],
 )
-def test_without_key_loopback_host_headers_pass(base_url):
-    with keyless(base_url=base_url) as client:
-        assert client.get("/v1/models").status_code == 200
+def test_without_key_loopback_host_headers_pass(host):
+    with keyless() as client:
+        assert client.get("/v1/models", headers={"Host": host}).status_code == 200
 
 
 @pytest.mark.parametrize(
-    "host", ["evil.example.com:8000", "evil.example.com", "localhost.evil.example.com", "", "[::1"]
+    "host",
+    [
+        "evil.example.com:8000",
+        "evil.example.com",
+        "localhost.evil.example.com",
+        "",
+        "[::1",
+        "::1",
+        "localhost:bad",
+        "localhost:",
+        "localhost:0",
+        "localhost:65536",
+        "localhost:123456",
+        "localhost/path",
+        "example.org@localhost",
+        "localhost:8000:8000",
+        "[127.0.0.1]",
+        "[localhost]",
+    ],
 )
 def test_without_key_other_host_headers_are_refused(host):
     # A page whose name was rebound to 127.0.0.1 reaches the server with its own name as Host.
@@ -505,7 +530,8 @@ def test_without_key_a_cross_site_page_cannot_make_the_server_speak():
     # only send "simple" requests (no JSON content type, no preflight), which are refused before
     # any synthesis; a JSON request needs a preflight, which gets no CORS headers.
     engine, models = make_engine(load=False, api_key="")
-    with TestClient(create_app(engine), base_url="http://127.0.0.1:8000") as client:
+    app = create_app(engine, loopback_only=True)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         body = '{"model": "wilga", "input": "Raz."}'
         origin = {"Origin": "https://evil.example.com"}
         for content_type in ["text/plain", "application/x-www-form-urlencoded"]:

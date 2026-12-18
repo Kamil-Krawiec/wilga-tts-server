@@ -565,14 +565,15 @@ def test_mcp_requires_api_key(http):
 
 
 def test_mcp_fails_closed_without_configured_key(output):
-    engine, _ = make_engine(load=False, output_dir=output, host="0.0.0.0")
+    engine, _ = make_engine(load=False, output_dir=output)
     with TestClient(create_app(engine)) as client:
         assert post_mcp(client).status_code == 503
 
 
 def test_mcp_needs_no_key_on_loopback_without_one(output):
-    engine, _ = make_engine(load=False, output_dir=output)  # HOST is 127.0.0.1 by default
-    with TestClient(create_app(engine), base_url="http://127.0.0.1:8000") as client:
+    engine, _ = make_engine(load=False, output_dir=output)
+    app = create_app(engine, loopback_only=True)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         response = client.post("/mcp", json=INITIALIZE, headers={"Accept": MCP_HEADERS["Accept"]})
         assert response.status_code == 200
         assert "wilga-tts" in response.text

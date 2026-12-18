@@ -13,7 +13,6 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -36,6 +35,8 @@ MODEL_IDS = ("wilga",)  # what `/v1/models` lists; a request naming one of them 
 RETRY_AFTER = "1"  # seconds; a queue slot frees up as soon as any request finishes
 
 BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*", re.ASCII)
+# A Host header: a name or an IPv6 address in brackets, then an optional port.
+HOST_HEADER = re.compile(r"(\[[0-9A-Fa-f:.]+\]|[^:\[\]]+)(?::([0-9]{1,5}))?", re.ASCII)
 # Pages anyone may GET: liveness, and the playground, a static page that asks for the key itself.
 PUBLIC = frozenset({"/healthz", "/playground"})
 PLAYGROUND = (Path(__file__).parent / "playground.html").read_text(encoding="utf-8")
@@ -90,12 +91,12 @@ def _error(status: int, detail: str, headers: dict[str, str] | None = None) -> J
     return JSONResponse({"detail": detail}, status_code=status, headers=headers)
 
 
-def _host_name(host: str) -> str:
-    """The name in a `Host` header, without the port (`[::1]:8000` gives `::1`); "" if invalid."""
-    try:
-        return urlsplit(f"//{host}").hostname or ""
-    except ValueError:
-        return ""
+def _is_loopback_host(host: str) -> bool:
+    """Whether a `Host` header is exactly a loopback name with an optional valid port."""
+    match = HOST_HEADER.fullmatch(host)
+    if not match or (match[2] is not None and not 0 < int(match[2]) <= 65535):
+        return False
+    return is_loopback(match[1])
 
 
 class RequireApiKey:
@@ -119,7 +120,7 @@ class RequireApiKey:
             return await self.app(scope, receive, send)
         if self.keyless:
             hosts = Headers(scope=scope).getlist("host")
-            if len(hosts) != 1 or not is_loopback(_host_name(hosts[0])):
+            if len(hosts) != 1 or not _is_loopback_host(hosts[0]):
                 return await _error(403, "Host is not allowed")(scope, receive, send)
             return await self.app(scope, receive, send)
         if not BEARER_TOKEN.fullmatch(self.api_key):
@@ -140,7 +141,10 @@ class RequireApiKey:
         await self.app(scope, receive, send)
 
 
-def create_app(engine: Engine | None = None) -> FastAPI:
+def create_app(engine: Engine | None = None, *, loopback_only: bool = False) -> FastAPI:
+    """The app. `loopback_only` says that the caller serves it on a loopback address only; then,
+    and only without API_KEY, it needs no key. An ASGI server binding the app itself cannot vouch
+    for that, so the default requires the key."""
     engine = engine or Engine(Settings.from_env())
     mcp_server, mcp_app = create_mcp(engine)
 
@@ -156,13 +160,13 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     app = FastAPI(title="wilga-tts-server", lifespan=lifespan)
 
     settings = engine.settings
-    if settings.keyless:
+    keyless = loopback_only and not settings.api_key
+    if keyless:
         logger.warning(
-            "API_KEY is not set: serving without a key, to this machine only (HOST=%s). "
-            "Set API_KEY before listening on any other address.",
-            settings.host,
+            "API_KEY is not set: serving without a key, to this machine only. "
+            "Set API_KEY before listening on any other address."
         )
-    app.add_middleware(RequireApiKey, api_key=settings.api_key, keyless=settings.keyless)
+    app.add_middleware(RequireApiKey, api_key=settings.api_key, keyless=keyless)
     app.add_route("/mcp", mcp_app, include_in_schema=False)
 
     @app.exception_handler(RequestValidationError)

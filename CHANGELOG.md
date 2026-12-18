@@ -16,7 +16,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Changed
 
 - Behaviour change: started directly (`python -m wilga_tts_server`, `wilga-tts-server`, `uvx`), the server listens on `127.0.0.1` instead of `0.0.0.0`. Set `HOST=0.0.0.0` to listen on all interfaces as before. The Docker image sets `HOST=0.0.0.0` itself, so containers are unchanged.
-- Without `API_KEY`, a server that listens on a loopback address (`127.0.0.1`, `::1`, `localhost`, or a systemd socket on one) needs no key and logs a warning at startup. It then answers 403 to requests whose `Host` is not `localhost` or a loopback address, so a web page cannot reach it through DNS rebinding. On any other address, the Docker image included, a missing key still means 503.
+- Without `API_KEY`, a server started by its own command that listens on a loopback address (`127.0.0.1`, `::1`, `localhost`, or a systemd socket on one) needs no key and logs a warning at startup. The app served by another ASGI server always needs the key. It then answers 403 to requests whose `Host` is not `localhost` or a loopback address, so a web page cannot reach it through DNS rebinding. On any other address, the Docker image included, a missing key still means 503.
 - Docs: Claude Desktop starts the server with `uvx wilga-tts-server --stdio` instead of going through `mcp-remote`; Claude Code can add it over stdio. `docs/podcast.md` explains timeouts on the first call and in custom clients, and why phonetic spellings end up in the subtitles. One sentence in `docs/api.md` about `DEFAULT_VOICE` no longer contradicts `VOICE_ALIASES`.
 
 ## [0.3.1] - 2026-12-18

@@ -9,9 +9,10 @@ from pathlib import Path
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-# The server with the stubbed engine. Its loading prints to stdout, as a library might.
+# The server with the stubbed engine. Its loading writes to stdout, as a library might: from
+# Python, buffered, and natively, straight to file descriptor 1 (C code such as ONNX Runtime).
 STDIO_SERVER = """
-import sys
+import os, sys
 sys.path.insert(0, sys.argv[1])
 from stub import make_engine
 from wilga_tts_server import __main__
@@ -21,6 +22,7 @@ def engine(settings):
     load = engine.load
     def noisy_load():
         print("stray output while loading")
+        os.write(1, b"native output while loading\\n")
         load()
     engine.load = noisy_load
     return engine
@@ -59,3 +61,4 @@ def test_stdio_serves_the_same_tools_with_only_the_protocol_on_stdout(tmp_path):
     lines = stdout.read_text().splitlines()
     assert lines and all(json.loads(line)["jsonrpc"] == "2.0" for line in lines)
     assert "stray output while loading" in stderr.read_text()
+    assert "native output while loading" in stderr.read_text()

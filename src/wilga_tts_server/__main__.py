@@ -3,14 +3,14 @@ MCP server over stdin and stdout (`--stdio`)."""
 
 import argparse
 import contextlib
-import dataclasses
+import os
 import socket
 import sys
 
 import uvicorn
 
 from wilga_tts_server.api import create_app
-from wilga_tts_server.config import Settings
+from wilga_tts_server.config import Settings, is_loopback
 from wilga_tts_server.mcp_server import create_mcp
 from wilga_tts_server.synthesis import Engine
 
@@ -28,11 +28,26 @@ class ActivatedSocket(socket.socket):
         pass
 
 
+@contextlib.contextmanager
+def stdout_to_stderr():
+    """Points file descriptor 1 at stderr, so Python and native writes alike go there."""
+    sys.stdout.flush()
+    saved = os.dup(1)
+    os.dup2(2, 1)
+    try:
+        yield
+    finally:
+        sys.stdout.flush()  # what Python buffered goes to stderr too, not to the protocol
+        os.dup2(saved, 1)
+        os.close(saved)
+
+
 def serve_stdio(settings: Settings) -> None:
     """The MCP server over stdio: stdout carries only the protocol, logs go to stderr."""
     engine = Engine(settings)
     try:
-        with contextlib.redirect_stdout(sys.stderr):  # the protocol has not started yet
+        # The SDK diverts stdout only once it serves; loading comes before.
+        with stdout_to_stderr():
             engine.load()
         create_mcp(engine)[0].run("stdio")
     finally:
@@ -65,11 +80,12 @@ def main(argv: list[str] | None = None) -> None:
         sock = ActivatedSocket(fileno=SD_LISTEN_FDS_START)
         # The socket's address decides whether the server may run without a key, not HOST.
         inet = sock.family in (socket.AF_INET, socket.AF_INET6)
-        settings = dataclasses.replace(settings, host=sock.getsockname()[0] if inet else "")
-        app = create_app(Engine(settings))
+        loopback = inet and is_loopback(sock.getsockname()[0])
+        app = create_app(Engine(settings), loopback_only=loopback)
         uvicorn.Server(uvicorn.Config(app)).run(sockets=[sock])
     else:
-        uvicorn.run(create_app(Engine(settings)), host=settings.host, port=settings.port)
+        app = create_app(Engine(settings), loopback_only=is_loopback(settings.host))
+        uvicorn.run(app, host=settings.host, port=settings.port)
 
 
 if __name__ == "__main__":

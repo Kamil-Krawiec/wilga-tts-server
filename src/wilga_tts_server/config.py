@@ -28,13 +28,15 @@ class ConfigError(ValueError):
 
 
 def is_loopback(host: str) -> bool:
-    """Whether `host` (`localhost` or an IP address, IPv6 with or without brackets) is loopback."""
+    """Whether `host` (`localhost` or an IP address; brackets only around IPv6) is loopback."""
     if host.lower() == "localhost":
         return True
+    bracketed = host.startswith("[") and host.endswith("]")
     try:
-        return ipaddress.ip_address(host.removeprefix("[").removesuffix("]")).is_loopback
+        address = ipaddress.ip_address(host[1:-1] if bracketed else host)
     except ValueError:
         return False
+    return address.is_loopback and (not bracketed or address.version == 6)
 
 
 def _default_threads() -> int:
@@ -132,11 +134,6 @@ class Settings:
                     f"VOICE_ALIASES: {name!r} is not an OpenAI voice name; "
                     f"choose from {', '.join(sorted(OPENAI_VOICES))}"
                 )
-
-    @property
-    def keyless(self) -> bool:
-        """No API key needed: none is set and the server listens on a loopback address only."""
-        return not self.api_key and is_loopback(self.host)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
