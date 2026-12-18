@@ -4,6 +4,21 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
+### Added
+
+- `/playground`: a page to try the voices in a browser. Type text, choose a voice and the speed, play the audio, download it as `wilga.wav`, and copy the same request as a `curl` command. It is one self-contained file served by the server, loads nothing from the internet (so it works offline and in Docker) and may connect only to this server. Opening it needs no key; the API key is typed into the page, kept only there and sent only to this server.
+- PyPI package `wilga-tts-server` with the command of the same name: `uvx wilga-tts-server` runs the server without Docker. The release workflow publishes it on the same tag as the images, through PyPI trusted publishing.
+- `wilga-tts-server --stdio`: the same MCP server (tools `speak`, `speak_dialogue`, `list_voices`, prompt `podcast`) over stdin and stdout, for clients that start the server themselves, such as Claude Desktop and Claude Code. No key, no port; logs go to stderr.
+- `HOST`: the address to listen on.
+
+### Changed
+
+- Behaviour change: started directly (`python -m wilga_tts_server`, `wilga-tts-server`, `uvx`), the server listens on `127.0.0.1` instead of `0.0.0.0`. Set `HOST=0.0.0.0` to listen on all interfaces as before. The Docker image sets `HOST=0.0.0.0` itself, so containers are unchanged.
+- Without `API_KEY`, a server that listens on a loopback address (`127.0.0.1`, `::1`, `localhost`, or a systemd socket on one) needs no key and logs a warning at startup. It then answers 403 to requests whose `Host` is not `localhost` or a loopback address, so a web page cannot reach it through DNS rebinding. On any other address, the Docker image included, a missing key still means 503.
+- Docs: Claude Desktop starts the server with `uvx wilga-tts-server --stdio` instead of going through `mcp-remote`; Claude Code can add it over stdio. `docs/podcast.md` explains timeouts on the first call and in custom clients, and why phonetic spellings end up in the subtitles. One sentence in `docs/api.md` about `DEFAULT_VOICE` no longer contradicts `VOICE_ALIASES`.
+
 ## [0.3.1] - 2026-12-18
 
 ### Added
@@ -71,7 +86,8 @@ First release.
 - Benchmark script `scripts/bench.py` and measured results on two machines in `docs/benchmarks.md`.
 - Voice samples in `docs/samples/`.
 
-[Unreleased]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Kamil-Krawiec/wilga-tts-server/compare/v0.1.0...v0.2.0
