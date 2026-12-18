@@ -4,8 +4,13 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- `VOICE_ALIASES` (off by default): `openai_name=wilga_voice` pairs such as `alloy=marta,onyx=tomasz`, so that clients which only offer OpenAI's voice names can choose a Wilga voice. HTTP API only. The server refuses to start when a name is not an OpenAI voice name, a voice is not one of the loaded languages, or the syntax is wrong.
+
 ### Changed
 
+- `POST /v1/audio/speech` with `"model": "wilga"` and no `voice` speaks `DEFAULT_VOICE` instead of answering 404. A voice name as `model` without `voice` (what Open WebUI sends) and an OpenAI name as `voice` work as before; any other unknown voice is still 404.
 - Faster default tempo. Each sentence is cut down to 0.02 s of silence before and after its sound (Wilga pads it with up to about 0.25 s; only audio below -60 dBFS is cut, so quiet word endings stay), in every path: the HTTP stream, MCP `speak`, `speak_dialogue` and so `wilga-say`. Subtitle cues follow the trimmed audio.
 - Sentences are 0.15 s apart: `sentence_gap` defaults to 0.15 instead of 0, and the sentences of a `speak_dialogue` line are joined the same way.
 - New `DEFAULT_SPEED` (default 1.1): the speed of every request that does not send one (HTTP `speed` missing or `null`, MCP `speak` and `speak_dialogue` without `speed`). An explicit `speed` is used as given.

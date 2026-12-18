@@ -272,6 +272,12 @@ class Engine:
                 f"DEFAULT_VOICE {default!r} is not a voice of LANGUAGES; "
                 f"choose from {', '.join(voices)}"
             )
+        for name, target in self.settings.voice_aliases.items():
+            if target not in voices:
+                raise ConfigError(
+                    f"VOICE_ALIASES: {name}={target}: {target!r} is not a voice of LANGUAGES; "
+                    f"choose from {', '.join(voices)}"
+                )
         self._voices, self.default_voice, self.sample_rate = voices, default, rates.pop()
         self._models = models  # last: `ready` turns true only when everything is set
 

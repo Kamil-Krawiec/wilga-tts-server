@@ -71,6 +71,13 @@ def test_default_voice_must_be_loaded():
         make_engine(languages=("pl",), default_voice="emma")
 
 
+def test_voice_aliases_must_name_loaded_voices():
+    engine, _ = make_engine(voice_aliases={"alloy": "marta", "echo": "emma"})
+    assert engine.ready
+    with pytest.raises(ConfigError, match=r"VOICE_ALIASES: alloy=emma"):
+        make_engine(languages=("pl",), voice_aliases={"alloy": "emma"})
+
+
 def test_load_wilga_passes_data_dir_and_threads(monkeypatch, tmp_path):
     import huggingface_hub
 

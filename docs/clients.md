@@ -12,9 +12,9 @@ In **Admin Panel → Settings → Audio → Text-to-Speech**:
 | API Base URL | `http://127.0.0.1:8000/v1`, or `http://wilga-tts:8000/v1` from another container (below) |
 | API Key | your `API_KEY` |
 | TTS Voice | a voice from [Voices](../README.md#voices), e.g. `dorota` or `marta` |
-| TTS Model | `wilga` (any value works) |
+| TTS Model | `wilga` (with a voice set, any value works) |
 
-Open WebUI asks for the voice list without sending the key, so its voice drop-down offers OpenAI's names. Type a Wilga voice into the field instead. OpenAI names such as `alloy` also work: they all get `DEFAULT_VOICE`.
+Open WebUI asks for the voice list without sending the key, so its voice drop-down offers OpenAI's names. Type a Wilga voice into the field instead. OpenAI names such as `alloy` also work: they all get `DEFAULT_VOICE`, unless you map them to Wilga voices with [`VOICE_ALIASES`](configuration.md), e.g. `alloy=marta,onyx=tomasz`.
 
 If Open WebUI runs in Docker, `127.0.0.1` is the container itself. Put both containers on one network and use the service name, for example by adding Open WebUI to the same compose file:
 
