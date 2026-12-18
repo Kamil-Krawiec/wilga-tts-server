@@ -70,11 +70,16 @@ DESCRIPTIONS = {
 SAMPLES = "https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/samples"
 # The two voices of a podcast in each language, the first one hosts.
 PODCAST_VOICES = {"pl": ("marta", "tomasz"), "en": ("emma", "james")}
-# Script characters per minute of audio at speed RATE_SPEED, measured on a plain paragraph:
-# dorota 919, tomasz 1057, emma 1161, james 1099; rounded down a little for the pauses. The
-# prompt scales them by DEFAULT_SPEED, the speed `speak_dialogue` reads the script at.
-CHARS_PER_MINUTE = {"pl": 950, "en": 1050}
+# Script characters per minute of audio at speed RATE_SPEED, pauses between lines included
+# (`speak_dialogue` defaults). Polish: 1030, the mean of three 3300 to 3500 character, 19 line
+# scripts read by marta and tomasz (1011, 1054, 1026 at their own lengths). English: 1048 for 16
+# lines of 3427 characters of prose read by emma and james, rounded. The prompt scales the rate
+# by DEFAULT_SPEED, the speed `speak_dialogue` reads the script at.
+CHARS_PER_MINUTE = {"pl": 1030, "en": 1050}
 RATE_SPEED = 1.1
+# The prompt asks for a script this far below and above minutes x rate: agents that were only
+# given an upper bound wrote 12 to 17% short.
+SCRIPT_RANGE = (0.95, 1.10)
 SPOKEN = {
     "pl": "Polish: 2026 as dwa tysiące dwadzieścia sześć, 15% as piętnaście procent, API as a-pe-i",
     "en": "English: 2026 as twenty twenty-six, 15% as fifteen percent, API as A P I",
@@ -103,8 +108,9 @@ complete sentences.
 4. Never read code, tables, URLs, file paths or Markdown aloud: say in words what they mean.
 5. Write numbers, dates, times, units, symbols and abbreviations out as words, the way they are \
 spoken in {spoken}.
-6. Keep the whole script under {chars} characters (about {minutes} minutes) and each line under \
-{line_chars} characters.
+6. Make the whole script, all lines together, {low} to {high} characters long (about {minutes} \
+minutes; aim for {target}, count the characters and add or cut lines until it fits) and each line \
+under {line_chars} characters.
 7. Call the tool speak_dialogue with the lines, for example \
 [{{"voice": "{host}", "text": "..."}}, {{"voice": "{guest}", "text": "..."}}], format "mp3" and \
 a short filename. Then tell me how long it is. If the result gives paths, tell me where the \
@@ -160,6 +166,10 @@ def file_stem(filename: str | None) -> str:
     if not stem:
         stem = f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
     return PREFIX + stem
+
+
+def nearest_50(number: float) -> int:
+    return round(number / 50) * 50
 
 
 def truncate(text: str, limit: int) -> str:
@@ -430,8 +440,11 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
         if minutes < 1:
             raise MCPError(INVALID_PARAMS, "minutes must be at least 1")
         rate = round(CHARS_PER_MINUTE[language] * settings.default_speed / RATE_SPEED)
-        chars = min(minutes * rate, settings.max_dialogue_chars)
-        minutes = max(1, chars // rate)
+        below, above = SCRIPT_RANGE
+        if minutes * rate * above > settings.max_dialogue_chars:  # as long as the server allows
+            minutes = max(1, int(settings.max_dialogue_chars / (rate * above)))
+        high = min(nearest_50(minutes * rate * above), settings.max_dialogue_chars)
+        low = min(nearest_50(minutes * rate * below), high)
         host, guest = PODCAST_VOICES[language]
         name = {"pl": "Polish", "en": "English"}[language]
         return PODCAST_PROMPT.format(
@@ -443,7 +456,9 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
             guest=guest,
             guest_kind=DESCRIPTIONS[guest],
             minutes=minutes,
-            chars=chars,
+            low=low,
+            high=high,
+            target=min(nearest_50(minutes * rate), high),
             line_chars=settings.max_input_chars,
         )
 

@@ -63,7 +63,7 @@ Clients that run in a web browser need more. Browsers send an `Origin` header, a
 
 ## Prompts
 
-- **`podcast(source, language?, minutes?)`**: tells the agent how to write a two-voice script about `source` (a file, a folder, a URL or a topic) for a narrator, in `pl` (default) or `en`, about `minutes` long (default 5, capped by `MAX_DIALOGUE_CHARS`), and to render it with `speak_dialogue`. In Claude Code it is the command `/mcp__wilga-tts__podcast` (see [podcast.md](podcast.md#make-one)).
+- **`podcast(source, language?, minutes?)`**: tells the agent how to write a two-voice script about `source` (a file, a folder, a URL or a topic) for a narrator, in `pl` (default) or `en`, about `minutes` long (default 5; it gives the agent a range of 95% to 110% of the characters that take that long to read, never more than `MAX_DIALOGUE_CHARS`), and to render it with `speak_dialogue`. In Claude Code it is the command `/mcp__wilga-tts__podcast` (see [podcast.md](podcast.md#make-one)).
 
 ## Saved files
 

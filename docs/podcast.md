@@ -52,6 +52,8 @@ The script matters more than the settings:
 
 The `podcast` prompt asks the agent for all of this. Characters a voice cannot read, such as emoji, are left out and listed in `warnings` with the line number.
 
+**Length.** The prompt gives the agent a range of characters, not only an upper bound: the minutes you ask for times the reading rate, from 5% below to 10% above. The rate is about 1,030 characters per minute for Polish (`marta` and `tomasz`, measured on three 3,300 to 3,500 character scripts, pauses between lines included) and 1,050 for English (`emma` and `james`, one 3,400 character text), at the default speed of 1.1. The prompt scales it with `DEFAULT_SPEED`. The range never goes past `MAX_DIALOGUE_CHARS`; when it would, the prompt asks for fewer minutes. In a test of the earlier prompt, which gave only "under N characters", agents wrote scripts 12 to 17% shorter than the minutes asked for. Agents count characters roughly, so expect the audio to land within about ±10% of the minutes you ask for.
+
 ## The tool
 
 `speak_dialogue(lines, pause_ms?, speed?, format?, filename?)`:
