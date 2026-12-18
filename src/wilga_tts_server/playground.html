@@ -28,7 +28,7 @@
   .lead { margin: 0 0 1.5rem; color: var(--muted); }
   .card {
     background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-    padding: 1.25rem; display: grid; gap: 1rem;
+    padding: 1.25rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem;
   }
   label { display: block; font-weight: 600; margin-bottom: .35rem; }
   .hint { font-weight: 400; color: var(--muted); font-size: .875rem; }
@@ -38,7 +38,7 @@
   }
   textarea { min-height: 8rem; resize: vertical; }
   input[type=range] { padding: 0; border: 0; accent-color: var(--accent); }
-  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
   @media (max-width: 34rem) { .row { grid-template-columns: 1fr; } }
   .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
   .actions > * { width: auto; }
@@ -53,8 +53,9 @@
   #status { min-height: 1.5em; margin: 0; color: var(--muted); }
   #status.error { color: var(--error); }
   pre {
-    margin: 0; padding: .75rem; overflow-x: auto; border-radius: 8px; border: 1px solid var(--line);
-    font: .85rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre;
+    margin: 0; padding: .75rem; border-radius: 8px; border: 1px solid var(--line);
+    font: .85rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap; overflow-wrap: anywhere;
   }
   footer { margin-top: 1.5rem; color: var(--muted); font-size: .875rem; }
 </style>
@@ -174,7 +175,7 @@ async function speak() {
     $("download").href = audioUrl;
     $("download").setAttribute("aria-disabled", "false");
     setStatus("");
-    await $("player").play().catch(() => {});
+    $("player").play().catch(() => {});  // a browser may refuse to autoplay; the controls stay
   } catch (error) {
     setStatus(`Could not reach the server: ${error.message}`, true);
   } finally {
