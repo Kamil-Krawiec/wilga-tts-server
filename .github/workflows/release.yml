@@ -151,7 +151,19 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+      # Checked again now: a rerun of this job keeps the saved `latest` of its first run, even if a
+      # newer release has been tagged since.
+      - name: Is this still the newest release tag?
+        id: newest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          tags=$(git ls-remote --tags --refs origin)
+          newest=$(bash scripts/is_newest_tag.sh "$TAG" <<< "$tags")
+          echo "$TAG is the newest release tag: $newest"
+          echo "newest=$newest" >> "$GITHUB_OUTPUT"
+      - if: steps.newest.outputs.newest == 'true'
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
         with:
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
