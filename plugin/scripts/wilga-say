@@ -947,7 +947,7 @@ def stop_playback() -> str:
     if role() == "remote":
         return (
             "Stop works on the computer with the speakers: /wilga:stop in a conversation there, "
-            f"or `{CONTROL_HINT} --stop`. "
+            "or `wilga stop` in its terminal. "
             "/wilga:off silences this conversation, /wilga:mute every session on this machine."
         )
     if signal_receiver():
@@ -1049,18 +1049,26 @@ def serve(lines, out, every_chat: bool = False) -> None:
 # `--check` and `--status`.
 
 
-def check() -> str:
-    """Speak a test sentence and wait for it; "OK: …", or the reason the voice is silent."""
+def control(action: str) -> str:
+    """How to run `action` (mute, stop) in a terminal of this machine."""
+    return f"wilga {action}" if role() == "local" else f"{CONTROL_HINT} --{action}"
+
+
+def check(ticket: bool = False) -> str:
+    """Speak a test sentence and wait for it; "OK: …", or the reason the voice is silent.
+
+    With `ticket` (`--test`, only from /wilga:test, which the user starts), one wilga_say call
+    with a test phrase may follow in this conversation even while its voice is off."""
     if sys.version_info < (3, 9):  # noqa: UP036 (it runs on 3.8; older stop at parsing)
         return f"Silent: wilga-say needs Python 3.9 or newer, this is {sys.version.split()[0]}."
     session = session_id()
-    if session:  # /wilga:test: one wilga_say call with a test phrase may follow, even if off
+    if session and ticket:
         with contextlib.suppress(OSError):
             leave("test", session, str(os.getpid()))
     if os.environ.get("WILGA_MUTE") == "1":
         return "Silent: WILGA_MUTE=1 is set. Remove it to hear the voice."
     if muted():
-        return f"Silent: the voice is muted. Run /wilga:mute (or {CONTROL_HINT} --mute) to unmute."
+        return f"Silent: the voice is muted. Run /wilga:mute (or {control('mute')}) to unmute."
     current = role()
     if current == "invalid":
         return (
@@ -1129,7 +1137,7 @@ def relayed(answer: dict, where: str) -> str:
     if status == "muted" or reason == "muted":
         return (
             "Silent: the voice is muted on the computer with the speakers "
-            f"(/wilga:mute there, or {CONTROL_HINT} --mute)."
+            "(/wilga:mute there, or `wilga mute` in its terminal)."
         )
     if reason in REFUSED:
         return f"Silent: the wilga-tts-server of {where} {REFUSED[reason]}"
@@ -1290,9 +1298,9 @@ def main(argv: list[str]) -> None:
     if argv in (["--mcp"], ["--mcp", "--every-chat"]):  # --every-chat: Codex, AGY (no gate)
         serve(sys.stdin, sys.stdout, every_chat=argv[1:] == ["--every-chat"])
         return
-    if argv == ["--check"]:
+    if argv in (["--check"], ["--test"]):  # --test: from /wilga:test only
         try:
-            print(check())
+            print(check(ticket=argv == ["--test"]))
         except Exception as error:  # never leave /wilga:test without an answer
             print(f"Silent: wilga-say --check failed: {error!r}")
         return

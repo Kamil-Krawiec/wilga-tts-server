@@ -363,16 +363,16 @@ def test_a_silent_receiver_costs_at_most_the_send_timeout(home, monkeypatch):
 
 
 def test_hints_name_commands_that_exist(home):
-    """`wilga-say` is not on PATH: hints name the copy setup installs, or a slash command."""
-    (home / "role").write_text("remote")
-    assert say.CONTROL_HINT in say.stop_playback() and "/wilga:stop" in say.stop_playback()
-    (home / "role").write_text("local")
+    """`wilga-say` is not on PATH: hints name the `wilga` launcher (local), the copy setup
+    installs (remote), or a slash command."""
+    (home / "role").write_text("remote")  # the speakers are on the computer with `wilga`
+    assert "`wilga stop`" in say.stop_playback() and "/wilga:stop" in say.stop_playback()
     say.STATE.mkdir(parents=True)
     (say.STATE / "muted").touch()
-    assert f"{say.CONTROL_HINT} --mute" in say.check()
-    muted = say.relayed({"status": "muted"}, "the receiver")
-    assert f"{say.CONTROL_HINT} --mute" in muted
-    assert say.CONTROL_HINT == "python3 ~/.wilga/bin/wilga-say"
+    assert "python3 ~/.wilga/bin/wilga-say --mute" in say.check()  # a VPS has no launcher
+    (home / "role").write_text("local")
+    assert "wilga mute" in say.check()
+    assert "`wilga mute`" in say.relayed({"status": "muted"}, "the receiver")
 
 
 def test_peer_uid_is_this_user():

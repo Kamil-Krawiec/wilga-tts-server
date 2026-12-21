@@ -570,7 +570,7 @@ def test_check_blames_a_bad_speed_without_asking_the_server(tmp_path, server, pl
 
 
 def test_check_always_prints_a_line(tmp_path, server, player, monkeypatch, capsys):
-    monkeypatch.setattr(say, "check", lambda: 1 / 0)
+    monkeypatch.setattr(say, "check", lambda **_: 1 / 0)
     say.main(["--check"])
     assert capsys.readouterr().out == (
         "Silent: wilga-say --check failed: ZeroDivisionError('division by zero')\n"

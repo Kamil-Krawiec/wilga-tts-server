@@ -461,6 +461,19 @@ def test_wilga_test_lets_one_test_phrase_through_in_a_silent_conversation(home, 
     assert not level_on(home)  # the conversation stays silent
 
 
+def test_only_the_slash_command_leaves_a_ticket(home):
+    """`--check` (the setup skill, `wilga test`) checks playback only; /wilga:test runs --test."""
+    subprocess.run(
+        [sys.executable, str(SCRIPT), "--check"],
+        env=environment(home, CLAUDE_CODE_SESSION_ID=SESSION),
+        check=True,
+        capture_output=True,
+    )
+    assert gate(home, text="Voice tool test.") == "deny"
+    command(home, "test")
+    assert gate(home, text="Voice tool test.") == "allow"
+
+
 def test_the_test_ticket_expires_and_belongs_to_its_conversation(home):
     command(home, "test")
     other = "9f1e2d3c-0000-4000-8000-000000000002"

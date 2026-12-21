@@ -10,6 +10,9 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - `wilga-say --listen`: one receiver per computer on a private Unix socket (`~/.wilga/play.sock`, mode 0600, peer UID checked, no TCP). It holds the only copy of the server key, plays one clip at a time from one bounded queue (frames up to 2048 bytes, at most four waiting, priorities, newest update wins, duplicates and bursts dropped, stale clips skipped) and writes only counts to `~/.wilga/status.json`.
 - `wilga-setup` (`/wilga:setup local|both|remote`, a plan first, `--apply` after consent) and `wilga start` (the receiver plus a private `uvx wilga-tts-server==0.4.1` or, with `--existing`, a running loopback server). `wilga ssh HOST` forwards a fresh `~/.wilga/sock/live-<8hex>.sock` on the remote account to the receiver with system OpenSSH, without editing `~/.ssh/config`; the remote machine needs no model, server or player.
 - `plugin/NOTICE.md`.
+- `wilga_say` fails closed: in Claude Code it speaks only with a one-time grant that the `PreToolUse` hook leaves for that very call (its `tool_use_id`), so with hooks off nothing is said, and after `/clear` the grant follows the new conversation. A client without conversations of its own (Codex, Antigravity) stays silent unless registered with `wilga-say --mcp --every-chat`.
+- `/wilga:test` (`wilga-say --test`) can come before `/wilga:on`: besides the test sentence, it lets exactly one `wilga_say` call with a fixed test phrase through in that conversation, so Claude Code can ask for the tool's approval while the voice stays off. `wilga-say --check` (setup, `wilga test`) checks playback only.
+- The receiver names why the server refused (401 key, 403 address, 404 voice, 503 loading), ignores answers that are not WAV audio without stopping its queue, lets `/wilga:test` past the burst limit, and stops its player when it exits.
 
 ### Changed
 

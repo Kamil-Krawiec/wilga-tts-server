@@ -139,14 +139,18 @@ speech is dropped. A clip already accepted on the Mac can still finish.
 
 ## Test in the panel
 
-1. Run `/wilga:test` before turning on voice. This explicit diagnostic can
-   play a fixed test sentence while the conversation is silent. It leaves
-   normal speech off. Confirm the sound on your Mac. If the panel only
-   tests playback, repeat `/wilga:test` after `/wilga:on` to check MCP.
+1. Run `/wilga:test` before turning on voice. This explicit diagnostic
+   plays a fixed test sentence on your Mac, then calls the `wilga_say` tool
+   once with a fixed test phrase. Only that one call gets through while the
+   conversation is silent, so Claude can ask for tool approval now. Normal
+   speech stays off. Confirm the sound on your Mac. If the tool call is
+   refused in your panel, repeat `/wilga:test` after `/wilga:on`.
    When Claude asks for tool approval, check the plugin's `live` server.
    If you choose to remember approval, select only
-   `mcp__plugin_wilga_live__wilga_say` and check its scope. You can decline
-   or undo it in `/permissions`. Installing a plugin does not grant tool approval.
+   `mcp__plugin_wilga_live__wilga_say` and check its scope. Approval does not
+   turn voice on: the tool speaks only in conversations with `/wilga:on`.
+   You can decline or undo it in `/permissions`. Installing a plugin does not
+   grant tool approval.
 2. Run `/wilga:on` in one conversation. Try “Why did the test fail and what
    should I try next?” Keep another conversation silent. Try `/wilga:quiet`
    for fewer interruptions and `/wilga:off` to stop that conversation.
@@ -168,20 +172,22 @@ speech is dropped. A clip already accepted on the Mac can still finish.
 | No MCP tool | Check the plugin server and approvals. Managed policies or strict MCP settings may prevent it loading. Do not bypass them. |
 | Port busy or server down | Check the current process and `/healthz`. Use `--existing` only for your own server. For a new server, check uvx and model downloads. |
 | Silent after reconnect | Check the listener and SSH terminals. Remove the saved HOME for that alias if it changed. Verify both private directories are owned by the account and mode 0700. Socket paths must fit in 100 bytes. |
+| Tool says "not spoken" with voice on | The plugin's hooks must run. With `disableAllHooks` or a policy that blocks plugin hooks, the tool stays silent by design. Check `/hooks`. Do not bypass the policy. |
 | Some updates skipped | Short, duplicate or stale events may be filtered. The receiver accepts bounded messages and queues at most four pending clips. Check mute and the Mac audio output. |
 
 ## Experimental MCP clients
 
 Try this only in an isolated profile. Codex and Antigravity do not inherit
-Claude's session controls. Registration can expose the tool to all conversations
-of that profile. **Panel support and per-chat isolation are unverified.** Run
+Claude's session controls, so `wilga_say` stays silent there by default.
+Registering it with `--every-chat` lets every conversation of that profile
+speak. **Panel support and per-chat isolation are unverified.** Run
 setup for the appropriate host first. Choose one command in the agent host's
 terminal, then inspect the client's MCP list and explicitly test one short
 utterance with normal approval. Stop if the tool is missing or other chats speak.
 
 ```sh
-codex mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp
-agy mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp
+codex mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp --every-chat
+agy mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp --every-chat
 ```
 
 ## Rollback and update

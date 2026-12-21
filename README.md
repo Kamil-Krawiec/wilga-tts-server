@@ -18,8 +18,8 @@ Polish and English voices for your AI agents and your apps, running on your own 
 
 ## Live Voice beta for VS Code
 
-After setup, run `/wilga:test` for a diagnostic sound while voice is off.
-This test leaves the conversation silent. Enable spoken replies and updates for one
+After setup, run `/wilga:test` for a diagnostic sound and one test call of the voice
+tool, so Claude Code can ask for approval while the conversation stays silent. Enable spoken replies and updates for one
 conversation with `/wilga:on`. For Remote SSH, keep the voices and playback on your
 Mac and use one voice tunnel for all projects on the same VPS account.
 

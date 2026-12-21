@@ -1,10 +1,10 @@
 ---
 description: Say a test sentence, or tell why the Wilga voice is silent
 disable-model-invocation: true
-allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-say" --check)
+allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-say" --test)
 ---
 
-!`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-say" --check`
+!`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-say" --test`
 
 Repeat the lines above to the user, word for word.
 
