@@ -1,0 +1,420 @@
+"""Tests for the voice per conversation in Claude Code: /wilga:on and off, the hooks, the gate on
+the `wilga_say` MCP tool and the MCP server itself.
+
+Hooks and commands run as Claude Code runs them, from hooks.json and the command files; a thread
+plays the receiver, so nothing plays and no server is needed.
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).parent.parent / "plugin"
+SCRIPT = PLUGIN / "scripts" / "wilga-say"
+loader = importlib.machinery.SourceFileLoader("wilga_say_live", str(SCRIPT))
+spec = importlib.util.spec_from_loader("wilga_say_live", loader)
+say = importlib.util.module_from_spec(spec)
+loader.exec_module(say)
+
+SESSION = "0d3c5a52-1f43-4c1f-9b8e-2f1c7a3e9b10"
+HOOKS = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]
+
+
+@pytest.fixture
+def home():
+    folder = Path(tempfile.mkdtemp(prefix="wl", dir="/tmp"))
+    wilga = folder / "w"
+    wilga.mkdir(mode=0o700)
+    yield wilga
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.fixture
+def receiver(home):
+    """A stand-in receiver at ~/.wilga/play.sock: the frames it got; it answers `status`."""
+    frames, server = Frames(), socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(home / "play.sock"))
+    server.listen(8)
+
+    def run():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                frames.append(json.loads(conn.recv(4096)))
+                conn.sendall(json.dumps({"status": frames.status}).encode() + b"\n")
+
+    threading.Thread(target=run, daemon=True).start()
+    yield frames
+    server.close()
+
+
+class Frames(list):
+    status = "queued"
+
+    def wait(self, count, seconds=5):
+        deadline = time.monotonic() + seconds
+        while len(self) < count and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return list(self)
+
+
+def environment(home, **extra):
+    folder = home.parent
+    return {
+        "PATH": os.environ["PATH"],
+        "HOME": str(folder),
+        "WILGA_HOME": str(home),
+        "XDG_STATE_HOME": str(folder / "state"),
+        "CLAUDE_PLUGIN_ROOT": str(PLUGIN),
+        **extra,
+    }
+
+
+def hook(home, name, payload, matcher=None, **env):
+    """Run the plugin's hook for `name` as Claude Code does; returns stdout."""
+    (entry,) = [e for e in HOOKS[name] if matcher is None or e.get("matcher") == matcher]
+    (command,) = [h["command"] for h in entry["hooks"]]
+    result = subprocess.run(
+        ["sh", "-c", command],
+        input=json.dumps({"session_id": SESSION, "cwd": "/home/me/shop-api", **payload}),
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=environment(home, **env),
+    )
+    assert (result.returncode, result.stderr) == (0, "")
+    return result.stdout
+
+
+def command(home, name, **env):
+    """Run the shell line of a plugin command (`!`…``) as Claude Code does; returns stdout."""
+    text = (PLUGIN / "commands" / f"{name}.md").read_text()
+    (line,) = re.findall(r"^!`(.+)`$", text, flags=re.MULTILINE)
+    line = line.replace("${CLAUDE_PLUGIN_ROOT}", str(PLUGIN))
+    result = subprocess.run(
+        ["sh", "-c", line],
+        capture_output=True,
+        text=True,
+        timeout=40,
+        env=environment(home, CLAUDE_CODE_SESSION_ID=SESSION, **env),
+    )
+    assert (result.returncode, result.stderr) == (0, "")
+    return result.stdout
+
+
+def stop(message):
+    return {"hook_event_name": "Stop", "last_assistant_message": message}
+
+
+# On and off per conversation.
+
+
+def test_on_turns_the_voice_on_for_this_conversation_only(home):
+    out = command(home, "on")
+    assert out.startswith("Voice is on in this conversation (NORMAL).")
+    assert "## Voice is on in this conversation\n" in out and "in Polish" in out
+    assert "`wilga_say`" in out and "at most twelve words" in out
+    assert "Note: no receiver is set up yet" in out
+    assert (home / "on" / SESSION).read_text() == "normal"
+    assert oct((home / "on").stat().st_mode & 0o777) == "0o700"
+
+
+def test_quiet_speaks_only_what_needs_the_user(home):
+    out = command(home, "quiet", WILGA_VOICE="emma")
+    assert "(QUIET: only what needs you)" in out and "in English" in out
+    assert "only when something blocks you and you need the user" in out
+    assert (home / "on" / SESSION).read_text() == "quiet"
+
+
+def test_off_turns_it_off(home):
+    command(home, "on")
+    assert command(home, "off").strip() == say.OFF
+    assert not (home / "on" / SESSION).exists()
+
+
+def test_new_resumed_and_cleared_conversations_start_silent(home):
+    for source in ("startup", "resume", "clear", "fork"):
+        command(home, "on")
+        assert (
+            hook(home, "SessionStart", {"hook_event_name": "SessionStart", "source": source}) == ""
+        )
+        assert not (home / "on" / SESSION).exists()
+
+
+def test_a_compacted_conversation_gets_its_instruction_again(home):
+    start = {"hook_event_name": "SessionStart", "source": "compact"}
+    assert hook(home, "SessionStart", start) == ""
+    command(home, "quiet")
+    assert hook(home, "SessionStart", start).startswith(
+        "## Voice is on in this conversation, quietly"
+    )
+    (home.parent / "state" / "wilga-say").mkdir(parents=True)
+    (home.parent / "state" / "wilga-say" / "muted").touch()
+    assert hook(home, "SessionStart", start) == ""
+
+
+# The gate on the MCP tool.
+
+
+def test_the_tool_is_denied_while_the_voice_is_off(home):
+    pre = {"hook_event_name": "PreToolUse", "tool_name": say.FULL_TOOL, "tool_input": {"text": "x"}}
+    decision = json.loads(hook(home, "PreToolUse", pre, matcher=say.FULL_TOOL))
+    assert decision["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "/wilga:on" in decision["hookSpecificOutput"]["permissionDecisionReason"]
+    command(home, "on")
+    assert hook(home, "PreToolUse", pre, matcher=say.FULL_TOOL).strip() == ""  # Claude asks
+
+
+def test_the_gate_fails_closed():
+    assert json.loads(say.gate("{not json"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert json.loads(say.gate('{"session_id": "../x"}'))  # not a session id: deny
+
+
+def test_the_gate_matches_the_mcp_server_and_tool_name():
+    servers = json.loads((PLUGIN / ".mcp.json").read_text())["mcpServers"]
+    assert list(servers) == ["live"] and servers["live"]["alwaysLoad"] is True
+    assert servers["live"]["args"] == ["${CLAUDE_PLUGIN_ROOT}/scripts/wilga-say", "--mcp"]
+    assert say.FULL_TOOL == f"mcp__plugin_wilga_live__{say.TOOL}"
+    assert [e["matcher"] for e in HOOKS["PreToolUse"]] == [say.FULL_TOOL]
+
+
+# Stop and Notification.
+
+
+def test_a_conversation_without_the_voice_says_nothing(home, receiver):
+    hook(home, "Stop", stop("Done.\n\n🔊 Gotowe."))
+    time.sleep(0.5)
+    assert receiver == []
+
+
+def test_stop_speaks_only_the_speaker_line(home, receiver):
+    command(home, "on")
+    hook(home, "Stop", stop("Długa odpowiedź.\n\n🔊 Przyczyną był rabat. Popraw próg."))
+    (frame,) = receiver.wait(1)
+    assert (frame["kind"], frame["text"]) == ("stop", "Przyczyną był rabat. Popraw próg.")
+    assert frame["project"] == "shop-api" and frame["voice"] == say.voice("/home/me/shop-api")
+
+
+def test_stop_without_a_speaker_line_is_silent_when_the_voice_is_on(home, receiver):
+    command(home, "on")
+    hook(home, "Stop", stop("Naprawiłem test. Wszystko przechodzi."))
+    time.sleep(0.5)
+    assert receiver == []  # no first-sentence fallback: it would repeat the updates
+
+
+def test_a_permission_request_is_spoken(home, receiver):
+    command(home, "on")
+    note = {"hook_event_name": "Notification", "notification_type": "permission_prompt"}
+    hook(home, "Notification", note, matcher="permission_prompt")
+    (frame,) = receiver.wait(1)
+    assert (frame["kind"], frame["text"]) == (
+        "permission",
+        "Potrzebuję Twojej zgody w projekcie shop-api.",
+    )
+
+
+def test_claude_code_never_plays_on_this_machine(home):
+    """No receiver: the clip is dropped, not played here (no player runs, no server is asked)."""
+    bin_dir = home.parent / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "afplay").write_text(f"#!/bin/sh\ntouch {home.parent / 'played'}\n")
+    (bin_dir / "afplay").chmod(0o755)
+    command(home, "on")
+    hook(
+        home,
+        "Stop",
+        stop("🔊 Gotowe."),
+        PATH=f"{bin_dir}:/usr/bin:/bin",
+        WILGA_URL="http://127.0.0.1:9",
+    )
+    time.sleep(1)
+    assert not (home.parent / "played").exists()
+
+
+# The MCP server.
+
+
+def mcp(home, *requests, **env):
+    lines = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--mcp"],
+        input=lines,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=environment(home, CLAUDE_CODE_SESSION_ID=SESSION, **env),
+    )
+    assert result.stderr == ""
+    return [json.loads(line) for line in result.stdout.splitlines()]
+
+
+def call(text):
+    return {
+        "id": 3,
+        "method": "tools/call",
+        "params": {"name": "wilga_say", "arguments": {"text": text}},
+    }
+
+
+def test_mcp_lists_one_tool(home):
+    init, tools = mcp(
+        home,
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/list"},
+    )
+    assert init["result"]["serverInfo"] == {"name": "wilga", "version": say.VERSION}
+    (tool,) = tools["result"]["tools"]
+    assert tool["name"] == "wilga_say" and tool["inputSchema"]["required"] == ["text"]
+
+
+def test_wilga_say_queues_text_and_returns_at_once(home, receiver):
+    started = time.monotonic()
+    (answer,) = mcp(
+        home, call("Mam przyczynę: **rabat** w `cart.py`."), CLAUDE_PROJECT_DIR="/x/shop"
+    )
+    assert time.monotonic() - started < 3
+    assert answer["result"] == {
+        "content": [{"type": "text", "text": "Queued. Carry on."}],
+        "isError": False,
+    }
+    (frame,) = receiver.wait(1)
+    assert (frame["kind"], frame["text"], frame["project"]) == (
+        "say",
+        "Mam przyczynę: rabat w cart.py.",
+        "shop",
+    )
+    assert frame["source"] == say.source_of(SESSION)
+
+
+def test_wilga_say_cuts_long_text(home, receiver):
+    mcp(home, call("słowo " * 100))
+    (frame,) = receiver.wait(1)
+    assert len(frame["text"]) <= say.KINDS["say"] and frame["text"].endswith("…")
+
+
+@pytest.mark.parametrize(
+    ("status", "reply"),
+    [
+        ("muted", "Muted, not spoken. Carry on."),
+        ("busy", "Not spoken: you spoke a moment ago. Carry on."),
+    ],
+)
+def test_wilga_say_passes_on_why_it_did_not_speak(home, receiver, status, reply):
+    receiver.status = status
+    (answer,) = mcp(home, call("Coś."))
+    assert answer["result"]["content"][0]["text"] == reply
+
+
+def test_wilga_say_without_a_receiver_carries_on(home):
+    (answer,) = mcp(home, call("Coś."))
+    assert answer["result"]["content"][0]["text"] == "Not spoken. Carry on without it."
+    assert answer["result"]["isError"] is False
+
+
+def test_wilga_say_refuses_a_bad_call(home):
+    bad = {"id": 3, "method": "tools/call", "params": {"name": "wilga_say", "arguments": {}}}
+    (answer,) = mcp(home, bad, {"id": 4, "method": "nope"})[:1]
+    assert answer["result"]["isError"] is True
+
+
+def test_the_plugin_runs_from_its_own_folder(home, receiver):
+    """Installed, the plugin is copied alone into Claude Code's cache: no repository next to it."""
+    cache = home.parent / "cache" / "wilga" / "0.5.0-beta.1"
+    shutil.copytree(PLUGIN, cache)
+    result = subprocess.run(
+        [sys.executable, str(cache / "scripts" / "wilga-say"), "--mcp"],
+        input=json.dumps({"jsonrpc": "2.0", **call("Z cache.")}) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=environment(home, CLAUDE_CODE_SESSION_ID=SESSION),
+    )
+    assert "Queued" in result.stdout
+    assert receiver.wait(1)[0]["text"] == "Z cache."
+
+
+# The commands and the consent.
+
+
+def test_commands_run_one_fixed_line_and_only_the_user_starts_them():
+    for path in (PLUGIN / "commands").glob("*.md"):
+        text = path.read_text()
+        (line,) = re.findall(r"^!`(.+)`$", text, flags=re.MULTILINE)
+        assert "disable-model-invocation: true" in text, path.name
+        assert f"allowed-tools: Bash({line})" in text, path.name  # exactly this line, no wildcard
+        assert "$ARGUMENTS" not in text and "$1" not in text
+
+
+def test_the_test_command_offers_consent_for_the_tool_only_and_how_to_undo_it():
+    text = (PLUGIN / "commands" / "test.md").read_text()
+    assert say.FULL_TOOL in text and "/permissions" in text
+    assert "only if they say the voice is on in this conversation" in text
+
+
+def test_check_reports_the_conversation(home, receiver):
+    receiver.status = "played"
+    command(home, "on")
+    out = command(home, "test")
+    assert out.splitlines() == [
+        "OK: the test sentence played on the receiver.",
+        "Voice in this conversation: on (NORMAL).",
+    ]
+
+
+def test_check_on_a_remote_machine_without_a_connection(home):
+    (home / "role").write_text("remote")
+    out = command(home, "test")
+    assert out.startswith("Silent: no voice connection reaches this machine.")
+
+
+def test_status_without_a_receiver(home):
+    out = command(home, "status")
+    assert "Receiver: not running." in out and "This conversation: off." in out
+
+
+def test_nothing_spoken_is_written_to_disk(home, receiver):
+    command(home, "on")
+    hook(home, "Stop", stop("🔊 Sekretne zdanie testowe."))
+    mcp(home, call("Drugie sekretne zdanie."))
+    receiver.wait(2)
+    for path in home.parent.rglob("*"):
+        if path.is_file():
+            assert b"ekretne" not in path.read_bytes(), path
+
+
+@pytest.mark.skipif(
+    subprocess.run(["uv", "python", "find", "3.9"], capture_output=True).returncode != 0,
+    reason="Python 3.9 is not installed (uv python install 3.9)",
+)
+def test_mcp_and_hooks_run_on_python_3_9(home, receiver):
+    python = subprocess.run(
+        ["uv", "python", "find", "3.9"], capture_output=True, text=True
+    ).stdout.strip()
+    env = environment(home, CLAUDE_CODE_SESSION_ID=SESSION)
+    result = subprocess.run(
+        [python, str(SCRIPT), "--mcp"],
+        input=json.dumps({"jsonrpc": "2.0", **call("Trzy dziewięć.")}) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=env,
+    )
+    assert "Queued" in result.stdout, result.stderr
+    on = subprocess.run([python, str(SCRIPT), "--on"], capture_output=True, text=True, env=env)
+    assert on.stdout.startswith("Voice is on")

@@ -1,0 +1,539 @@
+"""Tests for the receiver (`wilga-say --listen`) and the sockets that reach it.
+
+The queue runs in-process with fakes; the socket protocol runs the real script against a fake
+server and a fake player, and a thread plays sshd's part for a remote forward. No audio device,
+no Wilga, no TCP listener.
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).parent.parent / "plugin" / "scripts" / "wilga-say"
+loader = importlib.machinery.SourceFileLoader("wilga_say_receive", str(SCRIPT))
+spec = importlib.util.spec_from_loader("wilga_say_receive", loader)
+say = importlib.util.module_from_spec(spec)
+loader.exec_module(say)
+
+WAV = (
+    struct.pack("<4sI4s4sIHHI", b"RIFF", 2**32 - 1, b"WAVE", b"fmt ", 16, 1, 1, 24000)
+    + struct.pack("<IHH4sI", 48000, 2, 16, b"data", 2**32 - 1)
+    + bytes(200)
+)
+
+
+@pytest.fixture
+def home(monkeypatch):
+    """A short private ~/.wilga (socket paths must stay under ~100 bytes)."""
+    folder = Path(tempfile.mkdtemp(prefix="wr", dir="/tmp"))
+    wilga = folder / "w"
+    wilga.mkdir(mode=0o700)
+    monkeypatch.setattr(say, "HOME", wilga)
+    monkeypatch.setattr(say, "STATE", folder / "state")
+    for name in ("CLAUDE_CODE_SESSION_ID", "SSH_CONNECTION", "SSH_TTY", "WILGA_MUTE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("WILGA_VOICE", raising=False)
+    yield wilga
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def item(kind="say", text="Mam przyczynę.", source="a", project="shop"):
+    return {
+        "v": 1,
+        "kind": kind,
+        "text": text,
+        "voice": "marta",
+        "project": project,
+        "source": source,
+    }
+
+
+# The queue, in-process.
+
+
+def test_one_update_per_source_waits_and_the_newest_wins(home):
+    receiver = say.Receiver("http://127.0.0.1:1")
+    assert receiver.admit(item(text="Pierwsze.")) == "queued"
+    assert receiver.admit(item(text="Drugie.")) == "queued"  # replaces the one still waiting
+    assert [i["text"] for i in receiver.pending] == ["Drugie."]
+    receiver.next()  # it plays now
+    assert receiver.admit(item(text="Trzecie.")) == "busy"  # this source spoke a moment ago
+    assert receiver.admit(item(text="Inne źródło.", source="b")) == "queued"
+
+
+def test_urgent_kinds_go_first(home):
+    receiver = say.Receiver("http://127.0.0.1:1")
+    receiver.admit(item("say", "Odkrycie."))
+    receiver.admit(item("stop", "Gotowe."))
+    receiver.admit(item("permission", "Potrzebuję zgody."))
+    assert [receiver.next()["kind"] for _ in range(3)] == ["permission", "stop", "say"]
+
+
+def test_the_same_text_is_not_said_twice(home):
+    receiver = say.Receiver("http://127.0.0.1:1")
+    assert receiver.admit(item("say", "Mam  przyczynę.")) == "queued"
+    assert receiver.admit(item("stop", "mam przyczynę.", source="b")) == "duplicate"
+
+
+def test_bursts_and_a_full_queue_are_refused(home):
+    receiver = say.Receiver("http://127.0.0.1:1")
+    for n in range(4):
+        assert receiver.admit(item("say", f"Zdanie {n}.", source=f"s{n}")) == "queued"
+    assert receiver.admit(item("say", "Piąte.", source="s5")) == "busy"  # four wait already
+    assert receiver.admit(item("permission", "Zgoda.", source="s6")) == "queued"  # drops a say
+    assert receiver.admit(item("stop", "Szóste.", source="s7")) == "queued"
+    assert receiver.admit(item("stop", "Siódme.", source="s8")) == "busy"  # six in ten seconds
+    assert len(receiver.pending) == 4
+
+
+def test_muted_refuses_and_drops(home):
+    receiver = say.Receiver("http://127.0.0.1:1")
+    receiver.admit(item())
+    say.STATE.mkdir(parents=True)
+    (say.STATE / "muted").touch()
+    assert receiver.admit(item(text="Inne.", source="b")) == "muted"
+    assert receiver.speak(receiver.next()) == ("muted", "muted")
+
+
+def test_a_stale_clip_is_dropped_before_synthesis(home, monkeypatch):
+    receiver = say.Receiver("http://127.0.0.1:1")
+    receiver.admit(item())
+    queued = receiver.next()
+    queued["at"] -= say.TTL["say"] + 1
+    monkeypatch.setattr(say, "fetch", lambda *_: pytest.fail("synthesized a stale clip"))
+    assert receiver.speak(queued) == ("failed", "stale")
+
+
+def test_a_long_clip_is_not_played(home, monkeypatch):
+    receiver = say.Receiver("http://127.0.0.1:1")
+    receiver.admit(item())
+    long_audio = WAV[:44] + bytes(48000 * (say.MAX_CLIP + 1))
+    monkeypatch.setattr(say, "fetch", lambda *_: long_audio)
+    monkeypatch.setattr(say, "play", lambda *_, **__: pytest.fail("played a long clip"))
+    assert receiver.speak(receiver.next()) == ("failed", "long")
+
+
+def test_another_project_is_named_before_it_speaks(home, monkeypatch):
+    spoken = []
+    monkeypatch.setattr(say, "fetch", lambda text, voice: spoken.append(text) or WAV)
+    monkeypatch.setattr(say, "play", lambda *_, **__: 0)
+    receiver = say.Receiver("http://127.0.0.1:1")
+    for n, name in enumerate(("shop-api", "shop-api", "blog_app")):
+        receiver.admit(item("stop", f"Zdanie {n}.", source=f"s{n}", project=name))
+        assert receiver.speak(receiver.next()) == ("played", "")
+    assert spoken == ["Zdanie 0.", "Zdanie 1.", "blog app: Zdanie 2."]
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        b"not json",
+        b"\xff\xfe",
+        json.dumps(item() | {"extra": 1}).encode(),
+        json.dumps(item(text="x" * 161)).encode(),
+        json.dumps(item(text="a\x1bb")).encode(),
+        json.dumps(item(kind="run")).encode(),
+        json.dumps(item() | {"voice": "../bin"}).encode(),
+        json.dumps(item(project="a/b")).encode(),
+        json.dumps(item() | {"v": 2}).encode(),
+        json.dumps(item(text="   ")).encode(),
+    ],
+)
+def test_parse_refuses_anything_but_a_frame(frame):
+    assert say.parse(frame) is None
+
+
+def test_parse_takes_a_frame():
+    assert say.parse(json.dumps(item(), ensure_ascii=False).encode()) == item()
+
+
+# The client side: which socket, and when it may play itself.
+
+
+def serve_unix(path, answer=b'{"status": "queued"}\n', frames=None):
+    """A stand-in receiver at `path` that records frames; returns the listening socket."""
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(8)
+
+    def run():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                data = conn.recv(4096)
+                if frames is not None:
+                    frames.append(json.loads(data))
+                conn.sendall(answer)
+
+    threading.Thread(target=run, daemon=True).start()
+    return server
+
+
+def test_the_local_receiver_is_the_only_endpoint_without_a_role(home):
+    assert say.endpoints() == []
+    frames = []
+    server = serve_unix(home / "play.sock", frames=frames)
+    try:
+        assert say.endpoints() == [home / "play.sock"]
+        assert say.send(item())["status"] == "queued"
+        assert frames == [item()]
+    finally:
+        server.close()
+
+
+def test_a_remote_machine_uses_its_newest_forward_and_clears_dead_ones(home):
+    (home / "role").write_text("remote\n")
+    folder = home / "sock"
+    folder.mkdir(mode=0o700)
+    frames = []
+    alive = serve_unix(folder / "live-0000000a.sock", frames=frames)
+    dead = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    dead.bind(str(folder / "live-0000000b.sock"))  # left behind by a dropped connection
+    dead.close()
+    os.utime(folder / "live-0000000b.sock", (time.time() + 5, time.time() + 5))
+    (folder / "other.sock").touch()
+    try:
+        assert say.endpoints()[0].name == "live-0000000b.sock"
+        assert say.send(item())["status"] == "queued"
+        assert frames == [item()]
+        assert not (folder / "live-0000000b.sock").exists()
+        assert (folder / "other.sock").exists()  # not ours to touch
+    finally:
+        alive.close()
+
+
+def test_a_folder_others_can_enter_is_not_used(home):
+    (home / "role").write_text("remote")
+    folder = home / "sock"
+    folder.mkdir(mode=0o755)
+    server = serve_unix(folder / "live-0000000a.sock")
+    try:
+        assert say.endpoints() == []
+        assert say.send(item())["status"] == "unavailable"
+    finally:
+        server.close()
+
+
+def test_a_symlinked_folder_is_not_used(home):
+    (home / "role").write_text("remote")
+    real = home / "real"
+    real.mkdir(mode=0o700)
+    (home / "sock").symlink_to(real)
+    server = serve_unix(real / "live-0000000a.sock")
+    try:
+        assert say.endpoints() == []
+    finally:
+        server.close()
+
+
+def test_a_remote_or_unknown_role_never_plays_here(home, monkeypatch):
+    assert say.direct_allowed()
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 5000 10.0.0.2 22")
+    assert not say.direct_allowed()  # reached over SSH and no role: these are not your speakers
+    monkeypatch.delenv("SSH_CONNECTION")
+    (home / "role").write_text("remote")
+    assert not say.direct_allowed()
+    (home / "role").write_text("speakers")
+    assert say.role() == "invalid" and not say.direct_allowed() and say.endpoints() == []
+    (home / "role").write_text("local")
+    assert say.direct_allowed()
+
+
+def test_no_receiver_answers_at_once(home):
+    started = time.monotonic()
+    assert say.send(item())["status"] == "unavailable"
+    assert time.monotonic() - started < 0.5
+
+
+def test_a_silent_receiver_costs_at_most_the_send_timeout(home, monkeypatch):
+    monkeypatch.setattr(say, "SEND_TIMEOUT", 0.3)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(home / "play.sock"))
+    server.listen(1)  # accepts, never answers: a stalled tunnel
+    try:
+        started = time.monotonic()
+        assert say.send(item())["status"] == "failed"
+        assert time.monotonic() - started < 1
+    finally:
+        server.close()
+
+
+def test_peer_uid_is_this_user():
+    left, right = socket.socketpair(socket.AF_UNIX)
+    with left, right:
+        assert say.peer_uid(left) == os.getuid()
+
+
+def test_printed_urls_keep_no_credentials():
+    assert say.shown("http://user:secret@127.0.0.1:8000/x?k=v") == "http://127.0.0.1:8000"
+    assert say.shown("http://[::1]:8000") == "http://[::1]:8000"
+
+
+# The real receiver, end to end.
+
+
+class FakeServer(BaseHTTPRequestHandler):
+    requests: list = []
+    delay = 0.0
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        FakeServer.requests.append((self.headers.get("Authorization"), body))
+        time.sleep(FakeServer.delay)
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/wav")
+        self.end_headers()
+        self.wfile.write(WAV)
+
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def server():
+    FakeServer.requests, FakeServer.delay = [], 0.0
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), FakeServer)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}"
+    httpd.shutdown()
+
+
+@pytest.fixture
+def receiver(home, server):
+    """The real `--listen` with a fake player that logs what it played; (process, log)."""
+    folder = home.parent
+    bin_dir, log = folder / "bin", folder / "played.log"
+    bin_dir.mkdir()
+    fake = bin_dir / "afplay"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import sys, time\n"
+        f"open({str(folder / 'started.log')!r}, 'a').write('started\\n')\n"
+        "time.sleep(0.4)\n"
+        f"open({str(log)!r}, 'a').write('played\\n')\n"
+    )
+    fake.chmod(0o755)
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "HOME": str(folder),
+        "WILGA_HOME": str(home),
+        "XDG_STATE_HOME": str(folder / "state"),
+        "WILGA_URL": server,
+        "WILGA_API_KEY": "server-key",
+    }
+    process = subprocess.Popen(
+        [sys.executable, str(SCRIPT), "--listen"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    first = process.stdout.readline()
+    assert first.startswith(f"Wilga: listening on {home / 'play.sock'}, server ")
+    assert "server-key" not in first
+    yield process, log, env
+    process.send_signal(signal.SIGINT)
+    process.wait(timeout=5)
+
+
+def lines(path, count, seconds=5):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if path.exists() and len(path.read_text().splitlines()) >= count:
+            return path.read_text().splitlines()
+        time.sleep(0.05)
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def test_the_receiver_listens_on_a_private_socket_only(receiver, home):
+    process, *_ = receiver
+    assert oct(os.stat(home / "play.sock").st_mode & 0o777) == "0o600"
+    assert oct(os.stat(home).st_mode & 0o777) == "0o700"
+    for name in ("receiver.lock", "status.json"):
+        assert oct(os.stat(home / name).st_mode & 0o777) == "0o600"
+    if sys.platform.startswith("linux"):  # no TCP or UDP socket of its own
+        inodes = {
+            os.readlink(f"/proc/{process.pid}/fd/{fd}")
+            for fd in os.listdir(f"/proc/{process.pid}/fd")
+        }
+        for table in ("tcp", "tcp6", "udp", "udp6"):
+            rows = Path(f"/proc/net/{table}").read_text().splitlines()[1:]
+            assert not {f"socket:[{row.split()[9]}]" for row in rows} & inodes
+
+
+def test_text_goes_in_and_the_receiver_holds_the_key(receiver, home):
+    _, log, _ = receiver
+    assert say.send(item(text="Mam przyczynę."))["status"] == "queued"
+    assert lines(log, 1) == ["played"]
+    auth, body = FakeServer.requests[0]
+    assert auth == "Bearer server-key"
+    assert (body["input"], body["voice"]) == ("Mam przyczynę.", "marta")
+
+
+def test_test_frames_wait_until_played(receiver):
+    answer = say.send(item("test", "Wilga działa."), wait=10)
+    assert answer == {"status": "played"}
+
+
+def test_a_down_server_is_reported_to_the_test(home, server, receiver, monkeypatch):
+    process, _, env = receiver
+    process.send_signal(signal.SIGINT)
+    process.wait(timeout=5)
+    down = subprocess.Popen(
+        [sys.executable, str(SCRIPT), "--listen"],
+        env=env | {"WILGA_URL": "http://127.0.0.1:9"},
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert "DOWN" in down.stdout.readline()
+        assert say.send(item("test", "Wilga działa."), wait=10) == {
+            "status": "unavailable",
+            "reason": "server",
+        }
+    finally:
+        down.send_signal(signal.SIGINT)
+        down.wait(timeout=5)
+
+
+def test_a_slow_client_does_not_block_others(receiver, home):
+    _, log, _ = receiver
+    slow = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    slow.connect(str(home / "play.sock"))
+    slow.sendall(b'{"v": 1')  # and nothing more
+    try:
+        started = time.monotonic()
+        assert say.send(item(text="Szybki.", source="b"))["status"] == "queued"
+        assert time.monotonic() - started < 1
+        slow.settimeout(5)
+        assert json.loads(slow.recv(100)) == {"status": "invalid"}  # after the read deadline
+    finally:
+        slow.close()
+
+
+def test_an_oversized_frame_is_invalid(receiver, home):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.connect(str(home / "play.sock"))
+        sock.sendall(b"x" * (say.MAX_FRAME + 10) + b"\n")
+        sock.settimeout(5)
+        assert json.loads(sock.recv(100)) == {"status": "invalid"}
+
+
+def test_stop_cuts_the_clip_and_drops_the_queue(receiver, home):
+    _, log, env = receiver
+    FakeServer.delay = 0.0
+    say.send(item(text="Pierwsze.", source="a"))
+    say.send(item(text="Drugie.", source="b"))
+    lines(home.parent / "started.log", 1)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--stop"], env=env, capture_output=True, text=True
+    )
+    assert result.stdout.startswith("Stopped")
+    time.sleep(1)
+    assert len(lines(home.parent / "started.log", 1)) == 1 and not log.exists()
+
+
+def test_muting_cuts_the_clip(receiver, home):
+    _, log, env = receiver
+    say.send(item(text="Pierwsze."))
+    lines(home.parent / "started.log", 1)
+    subprocess.run([sys.executable, str(SCRIPT), "--mute"], env=env, capture_output=True)
+    time.sleep(1)
+    assert not log.exists()
+    assert say.send(item(text="Inne.", source="b"))["status"] == "muted"
+
+
+def test_a_second_receiver_exits(receiver):
+    _, _, env = receiver
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--listen"], env=env, capture_output=True, timeout=5
+    )
+    assert result.returncode == 2
+
+
+def test_status_shows_counts_and_no_text(receiver):
+    _, log, env = receiver
+    say.send(item(text="Tajne zdanie."))
+    lines(log, 1)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--status"], env=env, capture_output=True, text=True
+    )
+    assert "Receiver: running" in result.stdout and "played 1" in result.stdout
+    assert "Tajne" not in result.stdout + (Path(env["WILGA_HOME"]) / "status.json").read_text()
+
+
+def test_a_remote_session_reaches_the_receiver_through_a_forward(receiver, home):
+    """A thread does what sshd does for `ssh -R remote.sock:play.sock`."""
+    _, log, _ = receiver
+    remote = home.parent / "r"
+    (remote / "sock").mkdir(parents=True, mode=0o700)
+    remote.chmod(0o700)
+    (remote / "role").write_text("remote")
+    forward = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    forward.bind(str(remote / "sock" / "live-1234abcd.sock"))
+    forward.listen(4)
+
+    def relay():
+        conn, _ = forward.accept()
+        with conn, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as out:
+            out.connect(str(home / "play.sock"))
+            out.sendall(conn.recv(4096))
+            conn.sendall(out.recv(4096))
+
+    threading.Thread(target=relay, daemon=True).start()
+    say.HOME = remote
+    try:
+        assert say.send(item(text="Zdalnie."))["status"] == "queued"
+    finally:
+        say.HOME = home
+        forward.close()
+    assert lines(log, 1) == ["played"]
+    assert FakeServer.requests[0][1]["input"] == "Zdalnie."
+
+
+@pytest.mark.parametrize(
+    ("env", "code"),
+    [({"WILGA_URL": "http://user:pw@example.com:8000"}, 4), ({"PATH": "/nonexistent"}, 3)],
+)
+def test_the_receiver_refuses_a_bad_setup(home, env, code):
+    full = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(home.parent),
+        "WILGA_HOME": str(home),
+        "XDG_STATE_HOME": str(home.parent / "state"),
+    }
+    bin_dir = home.parent / "bin2"
+    bin_dir.mkdir()
+    (bin_dir / "afplay").write_text("#!/bin/sh\n")
+    (bin_dir / "afplay").chmod(0o755)
+    full["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--listen"],
+        env=full | env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == code
+    assert "pw" not in result.stdout
