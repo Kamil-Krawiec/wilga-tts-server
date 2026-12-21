@@ -138,6 +138,83 @@ def test_another_project_is_named_before_it_speaks(home, monkeypatch):
     assert spoken == ["Zdanie 0.", "Zdanie 1.", "blog app: Zdanie 2."]
 
 
+def test_a_test_gets_past_the_burst_limit(home):
+    receiver = say.Receiver("http://127.0.0.1:1")
+    for n in range(say.BURST[0]):
+        assert receiver.admit(item("stop", f"Zdanie {n}.", source=f"s{n}")) == "queued"
+        receiver.next()  # played at once: the queue stays short
+    assert receiver.admit(item("stop", "Za dużo.", source="x")) == "busy"
+    assert receiver.admit(item("test", "Wilga działa.", source="t")) == "queued"
+
+
+def test_stop_in_a_signal_handler_touches_no_list(home, monkeypatch):
+    monkeypatch.setattr(say, "fetch", lambda *_: WAV)
+    monkeypatch.setattr(say, "play", lambda *_, **__: 0)
+    receiver = say.Receiver("http://127.0.0.1:1")
+    receiver.admit(item(text="Przed.", source="a"))
+    receiver.admit(item("stop", "Też przed.", source="b"))
+    receiver.flush()
+    assert len(receiver.pending) == 2  # unchanged by the handler
+    assert receiver.speak(receiver.next()) == ("failed", "stopped")
+    assert receiver.speak(receiver.next()) == ("failed", "stopped")
+    receiver.admit(item(text="Po.", source="c"))
+    assert receiver.speak(receiver.next()) == ("played", "")  # a later clip plays as usual
+
+
+def test_one_bad_clip_never_stops_the_worker(home, monkeypatch):
+    receiver = say.Receiver("http://127.0.0.1:1")
+    outcomes = iter([RuntimeError("boom"), ("played", "")])
+
+    def speak(_item):
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(receiver, "speak", speak)
+    monkeypatch.setattr(receiver, "report", lambda: None)
+    first, second = item("test", "Raz."), item("test", "Dwa.", source="b")
+    for one in (first, second):
+        one["done"] = threading.Event()
+        receiver.admit(one)
+    threading.Thread(target=receiver.work, daemon=True).start()
+    assert first["done"].wait(2) and first["result"] == ("failed", "error")
+    assert second["done"].wait(2) and second["result"] == ("played", "")
+
+
+@pytest.mark.parametrize(
+    ("audio", "plays"), [(b"", False), (b"RIFF", False), (b"x" * 60, False), (WAV, True)]
+)
+def test_only_wav_audio_reaches_the_player(home, monkeypatch, audio, plays):
+    monkeypatch.setattr(say, "fetch", lambda *_: audio)
+    monkeypatch.setattr(say, "play", lambda *_, **__: 0)
+    receiver = say.Receiver("http://127.0.0.1:1")
+    receiver.admit(item())
+    assert receiver.speak(receiver.next()) == (("played", "") if plays else ("failed", "audio"))
+
+
+@pytest.mark.parametrize(
+    ("code", "reason", "words"),
+    [
+        (401, "auth", "WILGA_API_KEY"),
+        (403, "host", "127.0.0.1"),
+        (503, "loading", "loading"),
+        (404, "voice", "LANGUAGES"),
+        (500, "server", "not running"),
+    ],
+)
+def test_server_refusals_keep_their_reason(home, monkeypatch, code, reason, words):
+    def refuse(*_):
+        raise say.urllib.error.HTTPError("http://127.0.0.1:1", code, "no", {}, None)
+
+    monkeypatch.setattr(say, "fetch", refuse)
+    receiver = say.Receiver("http://127.0.0.1:1")
+    receiver.admit(item("test", "Wilga działa."))
+    status, why = receiver.speak(receiver.next())
+    assert (status, why) == ("unavailable", reason)
+    assert words in say.relayed({"status": status, "reason": why}, "the receiver")
+
+
 @pytest.mark.parametrize(
     "frame",
     [
@@ -253,6 +330,16 @@ def test_a_remote_or_unknown_role_never_plays_here(home, monkeypatch):
     (home / "role").write_text("speakers")
     assert say.role() == "invalid" and not say.direct_allowed() and say.endpoints() == []
     (home / "role").write_text("local")
+    assert say.role() == "local"
+    (home / "role").unlink()
+    (home / "role").symlink_to(home.parent / "elsewhere")
+    (home.parent / "elsewhere").write_text("local")
+    assert say.role() == "invalid"  # a link is not the setup's file
+    (home / "role").unlink()
+    (home / "role").write_text("local")
+    home.chmod(0o755)
+    assert say.role() == "invalid"  # an open ~/.wilga
+    home.chmod(0o700)
     assert say.direct_allowed()
 
 
@@ -275,6 +362,19 @@ def test_a_silent_receiver_costs_at_most_the_send_timeout(home, monkeypatch):
         server.close()
 
 
+def test_hints_name_commands_that_exist(home):
+    """`wilga-say` is not on PATH: hints name the copy setup installs, or a slash command."""
+    (home / "role").write_text("remote")
+    assert say.CONTROL_HINT in say.stop_playback() and "/wilga:stop" in say.stop_playback()
+    (home / "role").write_text("local")
+    say.STATE.mkdir(parents=True)
+    (say.STATE / "muted").touch()
+    assert f"{say.CONTROL_HINT} --mute" in say.check()
+    muted = say.relayed({"status": "muted"}, "the receiver")
+    assert f"{say.CONTROL_HINT} --mute" in muted
+    assert say.CONTROL_HINT == "python3 ~/.wilga/bin/wilga-say"
+
+
 def test_peer_uid_is_this_user():
     left, right = socket.socketpair(socket.AF_UNIX)
     with left, right:
@@ -292,15 +392,18 @@ def test_printed_urls_keep_no_credentials():
 class FakeServer(BaseHTTPRequestHandler):
     requests: list = []
     delay = 0.0
+    code = 200
+    answer = WAV
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         FakeServer.requests.append((self.headers.get("Authorization"), body))
         time.sleep(FakeServer.delay)
-        self.send_response(200)
+        self.send_response(FakeServer.code)
         self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Length", str(len(FakeServer.answer)))
         self.end_headers()
-        self.wfile.write(WAV)
+        self.wfile.write(FakeServer.answer)
 
     def do_GET(self):
         self.send_response(200)
@@ -313,6 +416,7 @@ class FakeServer(BaseHTTPRequestHandler):
 @pytest.fixture
 def server():
     FakeServer.requests, FakeServer.delay = [], 0.0
+    FakeServer.code, FakeServer.answer = 200, WAV
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), FakeServer)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_port}"
@@ -415,6 +519,34 @@ def test_a_down_server_is_reported_to_the_test(home, server, receiver, monkeypat
     finally:
         down.send_signal(signal.SIGINT)
         down.wait(timeout=5)
+
+
+def test_a_broken_answer_does_not_stop_the_receiver(receiver):
+    FakeServer.answer = b"RIFF"  # shorter than a WAV header
+    assert say.send(item("test", "Wilga działa."), wait=10) == {
+        "status": "failed",
+        "reason": "audio",
+    }
+    FakeServer.answer = WAV
+    assert say.send(item("test", "Wilga działa.", source="b"), wait=10) == {"status": "played"}
+
+
+def test_a_refused_key_is_named_in_the_test(receiver):
+    FakeServer.code, FakeServer.answer = 401, b'{"detail": "Invalid API key"}'
+    answer = say.send(item("test", "Wilga działa."), wait=10)
+    assert answer == {"status": "unavailable", "reason": "auth"}
+    assert "server-key" not in json.dumps(answer)
+
+
+def test_sigterm_stops_the_player_with_the_receiver(receiver, home):
+    process, log, _ = receiver
+    say.send(item(text="Pierwsze."))
+    assert lines(home.parent / "started.log", 1)
+    process.send_signal(signal.SIGTERM)
+    process.wait(timeout=5)
+    time.sleep(0.8)  # the fake player would write its log after 0.4 s
+    assert not log.exists()
+    assert not (home / "play.sock").exists()
 
 
 def test_a_slow_client_does_not_block_others(receiver, home):

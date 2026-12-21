@@ -1,5 +1,8 @@
 # Voice summaries from Claude Code and Codex
 
+!!! note "Stable v0.4.1, not the Live Voice beta"
+    This page describes the stable plugin `wilga@wilga-tts-server` (v0.4.1), which speaks in every session from its start and plays the audio itself. The [Live Voice beta](live-voice.md) (v0.5.0-beta.1, `wilga@wilga-live-beta`) works differently: Claude Code stays silent until you run `/wilga:on` in a conversation, and it speaks only through a receiver you start with `wilga start`.
+
 When a coding agent finishes a task, it can say aloud, in Polish or English, what it did, and Claude Code can also tell you when it needs your permission (*"Potrzebuję Twojej zgody w projekcie shop-api."*, or with an English voice *"I need your permission in the shop-api project."*). This uses the HTTP API, not MCP. The script [`wilga-say`](../plugin/scripts/wilga-say) asks the server for the audio and plays it on your computer, so the server never needs speakers. It needs only Python 3.9 or newer and a player: `afplay` (macOS), `paplay` or `aplay` (Linux), or `ffplay` (comes with ffmpeg). It works on macOS and Linux. Python 3.9 is the floor only for this client script, so it runs on the system `python3` (such as the one macOS ships); the server itself needs Python 3.12.
 
 The script never gets in the agent's way: it returns at once, speaks in the background and stays silent when anything fails, such as the server being down (it gives up after 15 seconds). When several sessions finish at once, they speak one after another. Without `WILGA_VOICE`, each project folder gets its own Polish voice, picked from its name, so parallel agents are easy to tell apart. For English, set `WILGA_VOICE` to `emma`, `james` or `henry`.

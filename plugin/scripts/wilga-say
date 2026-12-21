@@ -84,6 +84,11 @@ PROJECT = re.compile(r"[A-Za-z0-9._-]{1,40}")
 SOURCE = re.compile(r"[A-Za-z0-9_-]{1,32}")
 SESSION = re.compile(r"[A-Za-z0-9_-]{1,64}")
 TUNNEL = re.compile(r"live-[0-9a-f]{8}\.sock")
+CONTROL_HINT = "python3 ~/.wilga/bin/wilga-say"  # the copy wilga-setup installs on each machine
+TOOL_USE = re.compile(r"[A-Za-z0-9_-]{1,80}")
+GRANT_TTL = 60  # seconds a call the hook allowed may take to reach the MCP server
+TICKET_TTL = 120  # seconds /wilga:test lets one test call through in a silent conversation
+TEST_PHRASES = ("Test narzędzia głosu.", "Voice tool test.")
 
 SUMMARY = (
     "## Voice summary\n\n"
@@ -317,13 +322,61 @@ def session_start(stdin: str) -> str:
     return ""
 
 
-def gate(stdin: str) -> str:
-    """The PreToolUse hook on wilga_say: deny it in a conversation without the voice on."""
+def leave(folder: str, name: str, value: str) -> None:
+    """Write a one-time note (a grant or a test ticket) in a private folder; drop stale ones."""
+    path = HOME / folder
+    if not (private_dir(HOME, create=True) and private_dir(path, create=True)):
+        raise OSError(f"{path} is not a private folder of this user")
+    for old in path.iterdir():
+        with contextlib.suppress(OSError):
+            if time.time() - old.lstat().st_mtime > max(GRANT_TTL, TICKET_TTL):
+                old.unlink()
+    temporary = path / f".{name}.{os.getpid()}"
+    temporary.write_text(value)
+    os.replace(temporary, path / name)
+
+
+def take(folder: str, name: object, ttl: float) -> str | None:
+    """Use up a one-time note: its value, or None when it is missing, stale or not ours."""
+    if not isinstance(name, str) or not TOOL_USE.fullmatch(name) or not private_dir(HOME / folder):
+        return None
+    path = HOME / folder / name
+    claimed = path.with_name(f".{name}.taken.{os.getpid()}.{threading.get_ident()}")
     try:
-        on = level(session_id((payload_of([], stdin) or {}).get("session_id")))
+        os.rename(path, claimed)  # atomic: only one caller gets it
+    except OSError:
+        return None
+    try:
+        info = os.lstat(claimed)
+        value = claimed.read_text()
+    except OSError:
+        return None
+    finally:
+        with contextlib.suppress(OSError):
+            claimed.unlink()
+    fresh = time.time() - info.st_mtime <= ttl
+    return value if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and fresh else None
+
+
+def gate(stdin: str) -> str:
+    """The PreToolUse hook on wilga_say: deny it in a conversation without the voice on.
+
+    An allowed call gets a one-time grant under its tool_use_id; the MCP server speaks only
+    with that grant, so without this hook (hooks off, an old Claude Code) nothing is said.
+    In a silent conversation, /wilga:test lets exactly one call with a test phrase through."""
+    try:
+        payload = payload_of([], stdin) or {}
+        session = session_id(payload.get("session_id"))
+        use = payload.get("tool_use_id")
+        text = (payload.get("tool_input") or {}).get("text")
+        allowed = bool(session and isinstance(use, str) and TOOL_USE.fullmatch(use)) and bool(
+            level(session) or (text in TEST_PHRASES and take("test", session, TICKET_TTL))
+        )
+        if allowed:
+            leave("grant", use, session)
     except Exception:  # fail closed
-        on = None
-    if on:
+        allowed = False
+    if allowed:
         return ""  # Claude Code's own permission check goes on as usual
     return json.dumps(
         {
@@ -362,11 +415,14 @@ def own_socket(path: Path) -> bool:
 def role() -> str | None:
     """ "local", "remote", None when not set, or "invalid"."""
     try:
+        info = os.lstat(HOME / "role")
         value = (HOME / "role").read_text()
     except FileNotFoundError:
         return None
     except OSError:
         return "invalid"
+    if not (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and private_dir(HOME)):
+        return "invalid"  # a link, someone else's file, or an open ~/.wilga
     value = value[:-1] if value.endswith("\n") else value
     return value if value in ("local", "remote") else "invalid"
 
@@ -555,6 +611,10 @@ def player() -> list[str] | None:
     return None
 
 
+def is_wav(audio: bytes) -> bool:
+    return len(audio) >= 44 and audio[:4] == b"RIFF" and audio[8:12] == b"WAVE"
+
+
 def seconds_of(audio: bytes) -> float:
     """Length of a 16-bit mono WAV in seconds, from its format chunk."""
     rate = struct.unpack("<I", audio[24:28])[0] if len(audio) >= 44 else 0
@@ -615,7 +675,8 @@ class Receiver:
         self.last_say: dict[str, float] = {}
         self.recent: dict[str, float] = {}
         self.last_project = ""
-        self.stopping = False
+        self.halted = -1.0  # clips accepted up to this moment are stopped (set by a signal)
+        self.speaking = False
         self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.counts: dict[str, int] = {}
 
@@ -634,7 +695,7 @@ class Receiver:
             self.accepted = [at for at in self.accepted if now - at < BURST[1]]
             if digest in self.recent and kind != "test":
                 return "duplicate"
-            if len(self.accepted) >= BURST[0]:
+            if kind != "test" and len(self.accepted) >= BURST[0]:  # /wilga:test always gets in
                 return "busy"
             waiting = [i for i in self.pending if i["kind"] == "say" and i["source"] == source]
             if (
@@ -653,7 +714,8 @@ class Receiver:
                 self.count("dropped_full")
             item["at"] = now
             self.pending.append(item)
-            self.accepted.append(now)
+            if kind != "test":
+                self.accepted.append(now)
             self.recent[digest] = now
             if kind == "say":
                 self.last_say[source] = now
@@ -661,26 +723,25 @@ class Receiver:
         return "queued"
 
     def flush(self) -> None:
-        """Mute or /wilga:stop: drop what waits and stop what plays."""
-        with self.lock:
-            for item in self.pending:
-                if "done" in item:
-                    item["result"] = ("failed", "stopped")
-                    item["done"].set()
-            self.pending.clear()
-            self.stopping = True
+        """Mute or /wilga:stop: stop what plays and what waits. Safe in a signal handler: it
+        takes no lock and changes no list; the worker skips every clip accepted before now."""
+        self.halted = time.monotonic()
+
+    def stopped(self, item: dict) -> bool:
+        return item["at"] <= self.halted
 
     def next(self) -> dict:
         with self.lock:
             while not self.pending:
                 self.lock.wait()
             self.pending.sort(key=lambda i: (PRIORITY[i["kind"]], i["at"]))
-            self.stopping = False
             return self.pending.pop(0)
 
     def speak(self, item: dict) -> tuple[str, str]:
         """Synthesize and play one clip: (status, reason)."""
         kind = item["kind"]
+        if self.stopped(item):
+            return "failed", "stopped"
         if time.monotonic() - item["at"] > TTL[kind]:
             return "failed", "stale"
         if muted():
@@ -692,15 +753,22 @@ class Receiver:
         speaker = os.environ.get("WILGA_VOICE") or item["voice"]
         try:
             audio = fetch(text, speaker)
+        except urllib.error.HTTPError as error:  # an OSError too: keep its code
+            error.close()
+            return "unavailable", HTTP_REASON.get(error.code, "server")
         except (OSError, ValueError):
             return "unavailable", "server"
+        if not is_wav(audio):
+            return "failed", "audio"
+        if self.stopped(item):
+            return "failed", "stopped"
         if time.monotonic() - item["at"] > TTL[kind]:
             return "failed", "stale"
         if seconds_of(audio) > MAX_CLIP:
             return "failed", "long"
         self.last_project = item["project"]
         try:
-            code = play(audio, stop=lambda: self.stopping)
+            code = play(audio, stop=lambda: self.stopped(item))
         except (OSError, subprocess.SubprocessError):
             return "failed", "player"
         if code is None:
@@ -710,7 +778,13 @@ class Receiver:
     def work(self) -> None:
         while True:
             item = self.next()
-            status, reason = self.speak(item)
+            self.speaking = True
+            try:
+                status, reason = self.speak(item)
+            except Exception:  # one bad clip never stops the queue
+                status, reason = "failed", "error"
+            finally:
+                self.speaking = False
             self.count(status if status != "failed" else f"failed_{reason}")
             if "done" in item:
                 item["result"] = (status, reason)
@@ -837,6 +911,10 @@ def listen() -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        receiver.flush()  # no player outlives the receiver
+        deadline = time.monotonic() + 2
+        while receiver.speaking and time.monotonic() < deadline:
+            time.sleep(0.02)
         server.close()
         with contextlib.suppress(OSError):
             path.unlink()
@@ -868,7 +946,8 @@ def signal_receiver() -> bool:
 def stop_playback() -> str:
     if role() == "remote":
         return (
-            "Stop works on the computer with the speakers: run `wilga-say --stop` there. "
+            "Stop works on the computer with the speakers: /wilga:stop in a conversation there, "
+            f"or `{CONTROL_HINT} --stop`. "
             "/wilga:off silences this conversation, /wilga:mute every session on this machine."
         )
     if signal_receiver():
@@ -880,6 +959,14 @@ def stop_playback() -> str:
 
 
 SAID = {
+    "off": (
+        "Not spoken: the voice is off in this conversation, or the wilga plugin's hooks do not "
+        "run here. Carry on silently and do not retry."
+    ),
+    "unisolated": (
+        "Not spoken: this client has no per-conversation voice switch, so wilga_say stays "
+        "silent. Carry on silently and do not retry."
+    ),
     "queued": "Queued. Carry on.",
     "muted": "Muted, not spoken. Carry on.",
     "duplicate": "Already said. Carry on.",
@@ -887,19 +974,32 @@ SAID = {
 }
 
 
-def say_tool(text: str) -> tuple[str, bool]:
-    """What `wilga_say` answers the agent, and whether it is an error."""
+def say_tool(text: str, meta: object = None, every_chat: bool = False) -> tuple[str, bool]:
+    """What `wilga_say` answers the agent, and whether it is an error.
+
+    In Claude Code a call speaks only with the grant the PreToolUse hook left for its
+    tool_use_id: no hook, no grant, no sound. Another client speaks only when it was registered
+    with `--every-chat`, which the user chooses knowing every chat of that client may speak."""
     text = clip(plain(text), KINDS["say"])
     if not text:
         return f"Call {TOOL} with one short sentence.", True
+    use = meta.get("claudecode/toolUseId") if isinstance(meta, dict) else None
+    if use is not None or session_id() or os.environ.get("CLAUDE_PROJECT_DIR"):
+        session = take("grant", use, GRANT_TTL)
+        if not session:
+            return SAID["off"], False
+    elif every_chat:
+        session = None
+    else:
+        return SAID["unisolated"], False
     if muted():
         return SAID["muted"], False
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-    status = send(frame("say", text, cwd, source_of(session_id())))["status"]
+    status = send(frame("say", text, cwd, source_of(session)))["status"]
     return SAID.get(status, "Not spoken. Carry on without it."), False
 
 
-def handle(method: str, params: dict) -> dict | None:
+def handle(method: str, params: dict, every_chat: bool = False) -> dict | None:
     """The result of one JSON-RPC request; None for an unknown method."""
     if method == "initialize":
         return {
@@ -922,21 +1022,21 @@ def handle(method: str, params: dict) -> dict | None:
             reply, failed = f"Call {TOOL} with one short sentence.", True
         else:
             try:
-                reply, failed = say_tool(text)
+                reply, failed = say_tool(text, params.get("_meta"), every_chat)
             except Exception:  # never take the server down
                 reply, failed = "Not spoken. Carry on without it.", False
         return {"content": [{"type": "text", "text": reply}], "isError": failed}
     return None
 
 
-def serve(lines, out) -> None:
+def serve(lines, out, every_chat: bool = False) -> None:
     for line in lines:
         try:
             request = json.loads(line)
             number, method = request["id"], request["method"]
         except (ValueError, KeyError, TypeError):
             continue  # a notification, a response or noise
-        result = handle(method, request.get("params") or {})
+        result = handle(method, request.get("params") or {}, every_chat)
         response = {"jsonrpc": "2.0", "id": number}
         if result is None:
             response["error"] = {"code": -32601, "message": "Method not found"}
@@ -953,14 +1053,20 @@ def check() -> str:
     """Speak a test sentence and wait for it; "OK: …", or the reason the voice is silent."""
     if sys.version_info < (3, 9):  # noqa: UP036 (it runs on 3.8; older stop at parsing)
         return f"Silent: wilga-say needs Python 3.9 or newer, this is {sys.version.split()[0]}."
+    session = session_id()
+    if session:  # /wilga:test: one wilga_say call with a test phrase may follow, even if off
+        with contextlib.suppress(OSError):
+            leave("test", session, str(os.getpid()))
     if os.environ.get("WILGA_MUTE") == "1":
         return "Silent: WILGA_MUTE=1 is set. Remove it to hear the voice."
     if muted():
-        return "Silent: the voice is muted. Run /wilga:mute (or wilga-say --mute) to turn it on."
+        return f"Silent: the voice is muted. Run /wilga:mute (or {CONTROL_HINT} --mute) to unmute."
     current = role()
     if current == "invalid":
-        return f"Silent: {HOME / 'role'} must say local or remote. Run the setup again."
-    session = session_id()
+        return (
+            f"Silent: {HOME / 'role'} must be your own file saying local or remote, in a private "
+            "~/.wilga. Run /wilga:setup again."
+        )
     note = ""
     if session:
         on = level(session)
@@ -983,8 +1089,8 @@ def check() -> str:
         )
     if not direct_allowed():
         return (
-            f"Silent: this machine seems to be reached over SSH, so it does not play sound. "
-            f"Set it up as remote, or write local to {HOME / 'role'} if its speakers are yours."
+            "Silent: this machine seems to be reached over SSH, so it does not play sound. "
+            "Set it up with /wilga:setup remote, or /wilga:setup local if its speakers are yours."
             + note
         )
     result = check_direct()
@@ -996,12 +1102,41 @@ def check() -> str:
     return result + note
 
 
+REFUSED = {  # the receiver's reason for an HTTP error, and what to do; never the key itself
+    "auth": (
+        "refused the receiver's key (401). Start the receiver with WILGA_API_KEY set to the "
+        "server's API_KEY (wilga start --existing)."
+    ),
+    "host": "refused the address (403). Use 127.0.0.1 or [::1] in WILGA_URL.",
+    "loading": "is busy or still loading its models (503). Try again in a moment.",
+    "voice": "has no such voice or no such page (404). Check WILGA_URL and the server's LANGUAGES.",
+    "request": "refused the request (400). Check WILGA_SPEED and WILGA_VOICE.",
+}
+HTTP_REASON = {
+    401: "auth",
+    403: "host",
+    503: "loading",
+    404: "voice",
+    400: "request",
+    422: "request",
+}
+
+
 def relayed(answer: dict, where: str) -> str:
     status, reason = answer.get("status"), answer.get("reason", "")
     if status == "played":
         return f"OK: the test sentence played on {where}."
     if status == "muted" or reason == "muted":
-        return "Silent: the voice is muted on the computer with the speakers (wilga-say --mute)."
+        return (
+            "Silent: the voice is muted on the computer with the speakers "
+            f"(/wilga:mute there, or {CONTROL_HINT} --mute)."
+        )
+    if reason in REFUSED:
+        return f"Silent: the wilga-tts-server of {where} {REFUSED[reason]}"
+    if reason == "audio":
+        return (
+            f"Silent: the server of {where} sent something that is not WAV audio. Check WILGA_URL."
+        )
     if reason == "server" or status == "unavailable":
         return (
             f"Silent: {where} did not answer, or its wilga-tts-server is not running. "
@@ -1039,6 +1174,8 @@ def check_direct() -> str:
             "`uvx wilga-tts-server`, or set WILGA_URL to where it runs."
         )
     program = Path(command[0]).name
+    if not is_wav(audio):
+        return f"Silent: {shown(url)} sent something that is not WAV audio. Check WILGA_URL."
     try:
         code = play(audio, wait=False)
     except BlockingIOError:
@@ -1132,7 +1269,8 @@ def deliver(kind: str, text: str, cwd: str, session: str | None) -> None:
     receiver answers and this machine may play."""
     sent = send(frame(kind, text, cwd, source_of(session)))
     if sent["status"] == "unavailable" and session is None and direct_allowed():
-        play(fetch(text, voice(cwd)))
+        if is_wav(audio := fetch(text, voice(cwd))):
+            play(audio)
 
 
 def main(argv: list[str]) -> None:
@@ -1149,8 +1287,8 @@ def main(argv: list[str]) -> None:
         return
     if argv == ["--listen"]:
         sys.exit(listen())
-    if argv == ["--mcp"]:
-        serve(sys.stdin, sys.stdout)
+    if argv in (["--mcp"], ["--mcp", "--every-chat"]):  # --every-chat: Codex, AGY (no gate)
+        serve(sys.stdin, sys.stdout, every_chat=argv[1:] == ["--every-chat"])
         return
     if argv == ["--check"]:
         try:

@@ -171,13 +171,38 @@ def test_a_compacted_conversation_gets_its_instruction_again(home):
 # The gate on the MCP tool.
 
 
+def pre(text="x", use="toolu_01Abc", session=SESSION):
+    """The PreToolUse payload Claude Code sends for a wilga_say call (seen in claude 2.1.353)."""
+    return {
+        "session_id": session,
+        "hook_event_name": "PreToolUse",
+        "tool_name": say.FULL_TOOL,
+        "tool_input": {"text": text},
+        "tool_use_id": use,
+    }
+
+
+def gate(home, **payload):
+    """The gate's decision: "allow" (no output: Claude Code's own check goes on) or "deny"."""
+    out = hook(home, "PreToolUse", pre(**payload), matcher=say.FULL_TOOL).strip()
+    return "allow" if out == "" else json.loads(out)["hookSpecificOutput"]["permissionDecision"]
+
+
 def test_the_tool_is_denied_while_the_voice_is_off(home):
-    pre = {"hook_event_name": "PreToolUse", "tool_name": say.FULL_TOOL, "tool_input": {"text": "x"}}
-    decision = json.loads(hook(home, "PreToolUse", pre, matcher=say.FULL_TOOL))
+    decision = json.loads(hook(home, "PreToolUse", pre(), matcher=say.FULL_TOOL))
     assert decision["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert "/wilga:on" in decision["hookSpecificOutput"]["permissionDecisionReason"]
+    assert not (home / "grant").exists()
     command(home, "on")
-    assert hook(home, "PreToolUse", pre, matcher=say.FULL_TOOL).strip() == ""  # Claude asks
+    assert gate(home) == "allow"  # Claude asks for the tool as usual
+    assert (home / "grant" / "toolu_01Abc").read_text() == SESSION
+    assert oct((home / "grant").stat().st_mode & 0o777) == "0o700"
+
+
+def test_the_gate_denies_a_call_without_a_tool_use_id(home):
+    command(home, "on")
+    assert gate(home, use=None) == "deny"
+    assert gate(home, use="../escape") == "deny"
 
 
 def test_the_gate_fails_closed():
@@ -263,12 +288,23 @@ def mcp(home, *requests, **env):
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
-def call(text):
-    return {
-        "id": 3,
-        "method": "tools/call",
-        "params": {"name": "wilga_say", "arguments": {"text": text}},
-    }
+def call(text, use=None):
+    params = {"name": "wilga_say", "arguments": {"text": text}}
+    if use:  # Claude Code names the call in _meta (seen in claude 2.1.353)
+        params["_meta"] = {"claudecode/toolUseId": use, "progressToken": 2}
+    return {"id": 3, "method": "tools/call", "params": params}
+
+
+def allowed(home, text, use="toolu_01Abc"):
+    """A wilga_say call the gate let through in a conversation with the voice on."""
+    if not level_on(home):
+        command(home, "on")
+    assert gate(home, text=text, use=use) == "allow"
+    return call(text, use)
+
+
+def level_on(home):
+    return (home / "on" / SESSION).exists()
 
 
 def test_mcp_lists_one_tool(home):
@@ -284,10 +320,9 @@ def test_mcp_lists_one_tool(home):
 
 
 def test_wilga_say_queues_text_and_returns_at_once(home, receiver):
+    request = allowed(home, "Mam przyczynę: **rabat** w `cart.py`.")
     started = time.monotonic()
-    (answer,) = mcp(
-        home, call("Mam przyczynę: **rabat** w `cart.py`."), CLAUDE_PROJECT_DIR="/x/shop"
-    )
+    (answer,) = mcp(home, request, CLAUDE_PROJECT_DIR="/x/shop")
     assert time.monotonic() - started < 3
     assert answer["result"] == {
         "content": [{"type": "text", "text": "Queued. Carry on."}],
@@ -303,7 +338,7 @@ def test_wilga_say_queues_text_and_returns_at_once(home, receiver):
 
 
 def test_wilga_say_cuts_long_text(home, receiver):
-    mcp(home, call("słowo " * 100))
+    mcp(home, allowed(home, "słowo " * 100))
     (frame,) = receiver.wait(1)
     assert len(frame["text"]) <= say.KINDS["say"] and frame["text"].endswith("…")
 
@@ -317,14 +352,123 @@ def test_wilga_say_cuts_long_text(home, receiver):
 )
 def test_wilga_say_passes_on_why_it_did_not_speak(home, receiver, status, reply):
     receiver.status = status
-    (answer,) = mcp(home, call("Coś."))
+    (answer,) = mcp(home, allowed(home, "Coś."))
     assert answer["result"]["content"][0]["text"] == reply
 
 
 def test_wilga_say_without_a_receiver_carries_on(home):
-    (answer,) = mcp(home, call("Coś."))
+    (answer,) = mcp(home, allowed(home, "Coś."))
     assert answer["result"]["content"][0]["text"] == "Not spoken. Carry on without it."
     assert answer["result"]["isError"] is False
+
+
+# Fail closed: no hook, no grant, no conversation of its own: no sound.
+
+
+def test_without_the_hook_wilga_say_says_nothing_even_with_the_voice_on(home, receiver):
+    """Hooks off (disableAllHooks, a policy): the gate never ran, so no grant and no sound."""
+    command(home, "on")
+    for request in (call("Bez hooka.", use="toolu_01Nohook"), call("Bez meta.")):
+        (answer,) = mcp(home, request)
+        assert answer["result"]["content"][0]["text"] == say.SAID["off"]
+        assert answer["result"]["isError"] is False
+    assert receiver.wait(1, seconds=0.5) == []
+
+
+def test_a_grant_speaks_once(home, receiver):
+    request = allowed(home, "Raz.")
+    first, second = mcp(home, request, request)
+    assert first["result"]["content"][0]["text"] == "Queued. Carry on."
+    assert second["result"]["content"][0]["text"] == say.SAID["off"]
+    assert len(receiver.wait(2, seconds=0.5)) == 1
+
+
+def test_a_stale_grant_says_nothing(home, receiver):
+    request = allowed(home, "Za późno.")
+    grant = home / "grant" / "toolu_01Abc"
+    old = time.time() - say.GRANT_TTL - 5
+    os.utime(grant, (old, old))
+    (answer,) = mcp(home, request)
+    assert answer["result"]["content"][0]["text"] == say.SAID["off"]
+    assert receiver.wait(1, seconds=0.5) == []
+
+
+def test_after_clear_the_grant_follows_the_new_conversation(home, receiver):
+    """After /clear the MCP server still has the old session id; the hook knows the new one."""
+    new = "9f1e2d3c-0000-4000-8000-000000000001"
+    hook(home, "SessionStart", {"source": "clear", "session_id": new})
+    subprocess.run(
+        [sys.executable, str(SCRIPT), "--on"],
+        env=environment(home, CLAUDE_CODE_SESSION_ID=new),
+        check=True,
+        capture_output=True,
+    )
+    assert gate(home, session=SESSION) == "deny"  # the old conversation is off
+    assert gate(home, text="Nowa rozmowa.", use="toolu_01New", session=new) == "allow"
+    (answer,) = mcp(home, call("Nowa rozmowa.", use="toolu_01New"))  # env: the old session
+    assert answer["result"]["content"][0]["text"] == "Queued. Carry on."
+    assert receiver.wait(1)[0]["source"] == say.source_of(new)
+
+
+def test_a_client_without_conversations_is_silent_unless_registered_for_every_chat(home, receiver):
+    """Codex and AGY have no per-conversation switch: silent by default."""
+    plain_env = {"PATH": os.environ["PATH"], "HOME": str(home.parent), "WILGA_HOME": str(home)}
+    lines = json.dumps({"jsonrpc": "2.0", **call("Codex.")}) + "\n"
+    for flags, expected in (([], say.SAID["unisolated"]), (["--every-chat"], "Queued. Carry on.")):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--mcp", *flags],
+            input=lines,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=plain_env,
+        )
+        assert json.loads(result.stdout)["result"]["content"][0]["text"] == expected
+    (frame,) = receiver.wait(1)
+    assert frame["text"] == "Codex."
+
+
+def test_every_chat_does_not_open_claude_code(home, receiver):
+    """Registered with --every-chat, a Claude Code call still needs the hook's grant."""
+    command(home, "on")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--mcp", "--every-chat"],
+        input=json.dumps({"jsonrpc": "2.0", **call("Nie.", use="toolu_01X")}) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=environment(home, CLAUDE_CODE_SESSION_ID=SESSION),
+    )
+    assert json.loads(result.stdout)["result"]["content"][0]["text"] == say.SAID["off"]
+    assert receiver.wait(1, seconds=0.5) == []
+
+
+# /wilga:test before /wilga:on: one deliberate test call, so Claude Code can ask for consent.
+
+
+def test_wilga_test_lets_one_test_phrase_through_in_a_silent_conversation(home, receiver):
+    receiver.status = "played"
+    assert gate(home, text="Test narzędzia głosu.") == "deny"  # no /wilga:test yet
+    command(home, "test")
+    assert not level_on(home)
+    assert gate(home, text="Coś innego.") == "deny"  # only the test phrase
+    assert gate(home, text="Test narzędzia głosu.", use="toolu_01Test") == "allow"
+    assert gate(home, text="Test narzędzia głosu.", use="toolu_01Again") == "deny"  # only once
+    receiver.status = "queued"
+    (answer,) = mcp(home, call("Test narzędzia głosu.", use="toolu_01Test"))
+    assert answer["result"]["content"][0]["text"] == "Queued. Carry on."
+    assert receiver.wait(2)[-1]["text"] == "Test narzędzia głosu."
+    assert not level_on(home)  # the conversation stays silent
+
+
+def test_the_test_ticket_expires_and_belongs_to_its_conversation(home):
+    command(home, "test")
+    other = "9f1e2d3c-0000-4000-8000-000000000002"
+    assert gate(home, text="Voice tool test.", session=other) == "deny"
+    ticket = home / "test" / SESSION
+    old = time.time() - say.TICKET_TTL - 5
+    os.utime(ticket, (old, old))
+    assert gate(home, text="Voice tool test.") == "deny"
 
 
 def test_wilga_say_refuses_a_bad_call(home):
@@ -337,9 +481,10 @@ def test_the_plugin_runs_from_its_own_folder(home, receiver):
     """Installed, the plugin is copied alone into Claude Code's cache: no repository next to it."""
     cache = home.parent / "cache" / "wilga" / "0.5.0-beta.1"
     shutil.copytree(PLUGIN, cache)
+    request = allowed(home, "Z cache.")
     result = subprocess.run(
         [sys.executable, str(cache / "scripts" / "wilga-say"), "--mcp"],
-        input=json.dumps({"jsonrpc": "2.0", **call("Z cache.")}) + "\n",
+        input=json.dumps({"jsonrpc": "2.0", **request}) + "\n",
         capture_output=True,
         text=True,
         timeout=10,
@@ -364,7 +509,8 @@ def test_commands_run_one_fixed_line_and_only_the_user_starts_them():
 def test_the_test_command_offers_consent_for_the_tool_only_and_how_to_undo_it():
     text = (PLUGIN / "commands" / "test.md").read_text()
     assert say.FULL_TOOL in text and "/permissions" in text
-    assert "only if they say the voice is on in this conversation" in text
+    assert all(phrase in text for phrase in say.TEST_PHRASES)
+    assert "/wilga:on" in text
 
 
 def test_check_reports_the_conversation(home, receiver):
@@ -391,7 +537,7 @@ def test_status_without_a_receiver(home):
 def test_nothing_spoken_is_written_to_disk(home, receiver):
     command(home, "on")
     hook(home, "Stop", stop("🔊 Sekretne zdanie testowe."))
-    mcp(home, call("Drugie sekretne zdanie."))
+    mcp(home, allowed(home, "Drugie sekretne zdanie."))
     receiver.wait(2)
     for path in home.parent.rglob("*"):
         if path.is_file():
@@ -407,9 +553,10 @@ def test_mcp_and_hooks_run_on_python_3_9(home, receiver):
         ["uv", "python", "find", "3.9"], capture_output=True, text=True
     ).stdout.strip()
     env = environment(home, CLAUDE_CODE_SESSION_ID=SESSION)
+    request = allowed(home, "Trzy dziewięć.")
     result = subprocess.run(
         [python, str(SCRIPT), "--mcp"],
-        input=json.dumps({"jsonrpc": "2.0", **call("Trzy dziewięć.")}) + "\n",
+        input=json.dumps({"jsonrpc": "2.0", **request}) + "\n",
         capture_output=True,
         text=True,
         timeout=10,
