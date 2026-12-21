@@ -1,0 +1,196 @@
+# Live Voice for VS Code
+
+**Preview · v0.5.0-beta.1**. The public steps below require the beta tag. The
+first acceptance test is Claude Code in a local VS Code panel on a Mac. Repeat
+it in Remote SSH. Linux command-line probes do not establish panel or macOS
+compatibility. Use the [stable narrator](narrator.md) for v0.4.1.
+
+Ask a question in writing. The agent can speak a short answer and mention a
+discovery while it works. Long details stay in chat. The agent chooses when
+to call the tool. Timing of follow-up questions depends on the client. Wilga
+doesn't listen to a microphone or read the terminal. Tool arguments can appear
+in the agent's history. Keep secrets and sensitive details out of speech.
+
+**Non-commercial use only.** The [Wilga model](https://huggingface.co/lion-ai/wilga)
+uses [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). This project
+also treats the audio as non-commercial. See [credits](../NOTICE.md).
+
+## Choose where things run
+
+| Computer | Install once | Start when you want sound |
+|---|---|---|
+| Mac running Claude locally | Plugin and `/wilga:setup local` | `wilga start` |
+| Mac with local and remote chats | Plugin and `/wilga:setup both` | `wilga start`, then `wilga ssh vps` in another tab |
+| Mac used only for playback | [Three scripts](#mac-without-claude) | Same two commands, no Claude needed |
+| Linux VPS running the agent | Plugin and `/wilga:setup remote` | Open VS Code as usual. No model or player here |
+
+Local and both install the same listener. Both reminds you to prepare each
+remote account separately. In VS Code use **Developer: Show Running Extensions**
+to check which machine runs the agent. Check the [extension host](https://code.visualstudio.com/docs/remote/ssh)
+before installing. A Remote SSH terminal normally runs on the VPS. Run listener
+and tunnel commands in **Terminal on the Mac**.
+
+Use a trusted account on each end, the Mac's `afplay`, and Python 3.9+ visible as
+`python3` to the Claude extension. For a new server use [uv](https://docs.astral.sh/uv/getting-started/installation/)
+on Apple Silicon macOS 14+ or use an existing loopback Wilga 0.4.1 server
+(including Docker). The VPS needs no uv, Docker, or TTS installation.
+
+## Install the plugin on the agent host
+
+1. If stable is enabled, disable `wilga@wilga-tts-server` first and close older
+   sessions that still have its hooks. Keep the stable marketplace for rollback.
+   In the [Claude Code panel](https://code.claude.com/docs/en/vs-code-guide)
+   open `/plugins`. Add the marketplace
+   `Kamil-Krawiec/wilga-tts-server#v0.5.0-beta.1`, check the source, then install
+   `wilga@wilga-live-beta` at user scope. If you have the Claude CLI in the
+   **same user profile**, the [one-command installation](https://code.claude.com/docs/en/plugins/install)
+   also adds the marketplace to user settings.
+
+   ```sh
+   claude plugin install wilga --marketplace Kamil-Krawiec/wilga-tts-server#v0.5.0-beta.1
+   ```
+
+2. Open a new conversation and use the setup command from the table. Review
+   the plan before accepting. A manual alternative is to run the following in
+   the plugin's installed directory shown by Claude. Substitute the literal
+   mode `remote` on a VPS or `both` for a Mac also receiving remote speech.
+
+   ```sh
+   python3 -I scripts/wilga-setup local
+   python3 -I scripts/wilga-setup local --apply
+   ```
+
+3. Setup creates a private `~/.wilga` directory, a role file and a copy of
+   `wilga-say` under `bin/`. On the VPS it creates `sock/` and prints the
+   remote HOME to use on the Mac. On the Mac it also installs the launcher
+   and helpers, linking `~/.local/bin/wilga`. If that directory isn't on PATH,
+   use `"$HOME/.local/bin/wilga"` in place of `wilga` below. No shell profile,
+   SSH config or login item is changed.
+
+## Mac without Claude
+
+In a Mac terminal, fetch the three scripts from the same release into a new
+temporary folder. Check the source and inspect the files before running them.
+Stop if any download fails. No repository checkout or archive is required.
+
+```sh
+stage=$(mktemp -d) && cd "$stage" && (
+  set -e
+  base=https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/v0.5.0-beta.1/plugin/scripts
+  for script in wilga-setup wilga-ssh wilga-say; do
+    curl -fsS --proto '=https' "$base/$script" -o "$script"
+  done
+)
+```
+
+Use uv to provide Python when needed. Run this outside a project environment.
+If using an existing server and Python 3.9+, replace `uv run --no-project --python 3.12 python`
+with `python3` to skip uv.
+
+```sh
+uv run --no-project --python 3.12 python -I wilga-setup both
+# After reviewing the paths and changes
+uv run --no-project --python 3.12 python -I wilga-setup both --apply
+```
+
+You can now remove the three temporary copies. The launcher uses the
+interpreter that ran setup. Repeat setup if you replace that interpreter.
+
+## Start listening on the Mac
+
+Run **one** of these in a visible terminal and leave it open.
+
+- `wilga start` starts the receiver and a private `uvx` server pinned to
+  `wilga-tts-server==0.4.1`. The first run downloads dependencies and model
+  weights. Setup holds the loopback socket and passes it to the server with
+  a fresh key shared with the receiver. No key goes into Claude or SSH.
+- `wilga start --existing` reuses a **trusted** running server. Check who owns
+  the port before connecting. A successful health check cannot authenticate
+  the server. Stop the receiver before replacing that server. For Docker,
+  provide `WILGA_API_KEY` only to the listener from your secret manager.
+  Never paste keys in the chat or command line. The default is
+  `http://127.0.0.1:8000`. Set `WILGA_URL` to the same numeric loopback
+  address and a different port if needed.
+
+Ctrl+C stops the receiver and any server started by this command. A separately
+managed server keeps running. Nothing starts at login.
+
+## Connect Remote SSH
+
+Leave VS Code open as usual. In a **second Mac terminal**, run
+`wilga ssh vps` with your own trusted SSH host alias in place of `vps`.
+Use a plain alias without additional forwards or custom commands. Verify the
+host key as usual. Enter the absolute remote HOME from setup, such as
+`/home/ada`. Type `yes` to save just that path in `~/.wilga/home-vps`.
+One tunnel serves every project on that account. Repeat for another VPS.
+
+The wrapper uses [system OpenSSH](https://man.openbsd.org/ssh) with
+`-N -T` and a reverse Unix socket forward. It runs no remote shell command.
+The receiver has no TCP listener. SSH authenticates the host and account.
+Private directories and socket ownership restrict access to the account.
+Other processes with that UID and administrators remain trusted. Never use
+a shared login. The remote SSH server must allow stream-local forwarding.
+`GatewayPorts` applies to TCP. There is no TCP fallback.
+
+Keep the tunnel open. After sleep or a network failure, stop the old tunnel
+and repeat `wilga ssh vps`. Each connection uses a fresh socket name, so a
+stale file cannot reserve the next one. Without a working tunnel, new remote
+speech is dropped. A clip already accepted on the Mac can still finish.
+
+## Test in the panel
+
+1. In a fresh Claude conversation run `/wilga:test`. Confirm that you hear
+   it on the Mac. Verify the MCP tool under the plugin's `live` server.
+   If Claude offers to remember approval, select only
+   `mcp__plugin_wilga_live__wilga_say` and check its scope. You can decline
+   or undo it in `/permissions`. Installing a plugin does not grant tool approval.
+2. Run `/wilga:on` in one conversation. Try “Why did the test fail and what
+   should I try next?” Keep another conversation silent. Try `/wilga:quiet`
+   for fewer interruptions and `/wilga:off` to stop that conversation.
+   **New and resumed conversations start silent.** Enable only the coordinator
+   if several agents work together.
+3. Repeat in two Remote SSH projects. Verify that speech takes turns. Disconnect
+   the tunnel, check for silence on the VPS, then reconnect and repeat the test.
+   Use `/wilga:status` for diagnostics. On the listening machine, `/wilga:stop`
+   interrupts playback and `/wilga:mute` toggles silence across sessions.
+   Without Claude use `python3 -I "$HOME/.wilga/bin/wilga-say" --mute`
+   with the setup interpreter on the Mac.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| No commands | Verify which extension host and profile loaded the beta. Restart the panel in a fresh conversation. Check plugin policy and Python on PATH. |
+| No MCP tool | Check the plugin server and approvals. Managed policies or strict MCP settings may prevent it loading. Do not bypass them. |
+| Port busy or server down | Check the current process and `/healthz`. Use `--existing` only for your own server. For a new server, check uvx and model downloads. |
+| Silent after reconnect | Check the listener and SSH terminals. Remove the saved HOME for that alias if it changed. Verify both private directories are owned by the account and mode 0700. Socket paths must fit in 100 bytes. |
+| Some updates skipped | Short, duplicate or stale events may be filtered. The receiver accepts bounded messages and queues at most four pending clips. Check mute and the Mac audio output. |
+
+## Experimental MCP clients
+
+Try this only in an isolated profile. Codex and Antigravity do not inherit
+Claude's session controls. Registration can expose the tool to all conversations
+of that profile. **Panel support and per-chat isolation are unverified.** Run
+setup for the appropriate host first. Choose one command in the agent host's
+terminal, then inspect the client's MCP list and explicitly test one short
+utterance with normal approval. Stop if the tool is missing or other chats speak.
+
+```sh
+codex mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp
+agy mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp
+```
+
+## Rollback and update
+
+Stop voice tunnels and the listener with Ctrl+C. Remove any experimental
+registration you added with `codex mcp remove wilga` or `agy mcp remove wilga`.
+Revoke saved tool approval in Claude's `/permissions`. In `/plugins`, uninstall
+`wilga@wilga-live-beta` and remove its marketplace. Re-enable stable if previously
+enabled. Open a new conversation to discard cached hooks.
+
+On each host inspect `~/.wilga`. Remove only the installed files listed above,
+saved host paths and inactive beta socket/session files. On the Mac remove
+`~/.local/bin/wilga` only if it points to `~/.wilga/bin/wilga`. Leave shared
+model caches and the stable narrator's mute setting alone. For a new beta,
+install the new tag explicitly, rerun setup on each host to refresh its copies,
+then repeat the sound test.

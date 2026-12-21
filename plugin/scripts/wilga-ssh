@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""One foreground OpenSSH stream-local reverse forward per remote account."""
+
+import os
+import re
+import secrets
+import stat
+import sys
+from pathlib import Path
+
+
+def command(host):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", host):
+        sys.exit("Use a single SSH host alias, for example: wilga ssh vps")
+    base = Path.home() / ".wilga"
+    local = base / "play.sock"
+    for path, kind in [(base, stat.S_ISDIR), (base / "role", stat.S_ISREG), (local, stat.S_ISSOCK)]:
+        info = path.lstat()
+        if not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            sys.exit("Expected private, user-owned Wilga state and receiver socket.")
+    if (base / "role").read_text().strip() != "local":
+        sys.exit("Run wilga ssh on the listening computer.")
+    saved = base / ("home-" + host)
+    try:
+        info = saved.lstat()
+    except FileNotFoundError:
+        info = None
+        home = input("Remote HOME printed by setup remote (e.g. /home/ada): ")
+    else:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            sys.exit("Unsafe saved HOME file.")
+        home = saved.read_text()
+    if not re.fullmatch(r"(/[A-Za-z0-9_.-]+)+", home) or {".", ".."} & set(home.split("/")):
+        sys.exit("Expected an absolute remote HOME without special characters.")
+    remote = f"{home}/.wilga/sock/live-{secrets.token_hex(4)}.sock"
+    if any(len(os.fsencode(p)) > 100 or ":" in p for p in (remote, str(local))):
+        sys.exit("Socket paths must fit in 100 bytes and contain no colon.")
+    if info is None and input(f"Save {home} for {host} in {saved}? [yes/no] ") == "yes":
+        with saved.open("x") as file:
+            file.write(home)
+    return [
+        "/usr/bin/ssh",
+        "-N",
+        "-T",
+        "-a",
+        "-x",
+        "-S",
+        "none",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
+        "-R",
+        f"{remote}:{local}",
+        "--",
+        host,
+    ]
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    if len(sys.argv) != 2:
+        sys.exit("Usage: wilga ssh HOST")
+    try:
+        args = command(sys.argv[1])
+        print("Voice tunnel in the foreground. Test on the VPS. Ctrl+C disconnects.", flush=True)
+        for key in ("API_KEY", "WILGA_API_KEY"):
+            os.environ.pop(key, None)
+        os.execv(args[0], args)
+    except (OSError, EOFError, UnicodeError):
+        sys.exit("Check wilga start, the saved HOME and /usr/bin/ssh.")

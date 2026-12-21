@@ -16,6 +16,25 @@ Polish and English voices for your AI agents and your apps, running on your own 
 <!-- DEMO VIDEO PLACEHOLDER (owner): replace the quote below with the demo video. -->
 > **Demo video: coming soon.** Until then, [listen to the voices](https://kamil-krawiec.github.io/wilga-tts-server/samples/) or to a [two-voice podcast](https://kamil-krawiec.github.io/wilga-tts-server/podcast/) made by this server.
 
+## Live Voice beta for VS Code
+
+Type a question in Claude Code and hear a short reply. Enable updates for just one
+conversation with `/wilga:on`. For Remote SSH, keep the voices and playback on your
+Mac and use one voice tunnel for all projects on the same VPS account.
+
+**Preview** · [Manual setup, permissions and rollback](docs/live-voice.md).
+The beta tag is required for public installation. Mac playback and extension panels
+still need hands-on verification.
+
+To have your agent help, paste this once in the panel where you work.
+
+> Help me install Wilga Live Voice v0.5.0-beta.1 from Kamil-Krawiec/wilga-tts-server.
+> Check where this extension runs and ask where I want sound. Read docs/live-voice.md
+> at that tag. Show me the machines, downloads, paths, permissions and undo steps.
+> Wait for my approval, then install and test on this host. Give me the separate Mac
+> steps if needed. Keep models off the VPS. Never change SSH or grant permissions for
+> me. If the tag is missing, stop.
+
 ## What it does
 
 | Feature | What you get |
