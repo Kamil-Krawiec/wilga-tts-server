@@ -4,6 +4,20 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Live Voice beta (v0.5.0-beta.1) in the Claude Code plugin, see `docs/live-voice.md`. `/wilga:on` turns the voice on for one conversation (`/wilga:quiet` for fewer interruptions, `/wilga:off` to stop it); Claude Code can then answer aloud in 1 to 3 short sentences and mention a discovery in one, through the plugin's MCP tool `wilga_say`. A `PreToolUse` hook refuses the tool in conversations that are off. `/wilga:status` and `/wilga:stop` join `/wilga:mute` and `/wilga:test`; `/wilga:test` explains how to remember the approval for this one tool and how to undo it in `/permissions`.
+- `wilga-say --listen`: one receiver per computer on a private Unix socket (`~/.wilga/play.sock`, mode 0600, peer UID checked, no TCP). It holds the only copy of the server key, plays one clip at a time from one bounded queue (frames up to 2048 bytes, at most four waiting, priorities, newest update wins, duplicates and bursts dropped, stale clips skipped) and writes only counts to `~/.wilga/status.json`.
+- `wilga-setup` (`/wilga:setup local|both|remote`, a plan first, `--apply` after consent) and `wilga start` (the receiver plus a private `uvx wilga-tts-server==0.4.1` or, with `--existing`, a running loopback server). `wilga ssh HOST` forwards a fresh `~/.wilga/sock/live-<8hex>.sock` on the remote account to the receiver with system OpenSSH, without editing `~/.ssh/config`; the remote machine needs no model, server or player.
+- `plugin/NOTICE.md`.
+
+### Changed
+
+- Behaviour change in the beta plugin: Claude Code stays silent until `/wilga:on`, and new, resumed and cleared conversations start silent. It speaks only through the receiver (`wilga start`), not by playing audio itself. At the end of a turn it says only the `🔊` line and no longer falls back to a summary of the reply. Codex and manual `wilga-say` keep the v0.4.1 behaviour.
+- Plugin commands are allowed to run only their own exact `wilga-say` command instead of any `python3` command.
+- `/wilga:mute` and `/wilga:stop` also cut a clip that is already playing.
+- The beta is installed from the `wilga-live-beta` marketplace at the `v0.5.0-beta.1` tag; the stable plugin stays `wilga@wilga-tts-server`.
+
 ## [0.4.1] - 2026-12-18
 
 ### Added
