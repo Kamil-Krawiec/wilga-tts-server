@@ -38,5 +38,7 @@ another host or change how the user opens VS Code.
 
 After approval, check the connection on this host with
 `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-say" --check`. Ask the user
-to confirm audibility and run /wilga:test for MCP consent. If unavailable,
-report the failed step. Do not enable voice automatically.
+to confirm audibility. Explain that /wilga:test is a user-initiated diagnostic
+that can play a fixed test sentence before /wilga:on. The terminal check alone
+does not verify MCP consent. If the panel only tests playback, suggest repeating
+/wilga:test after the user enables voice. Do not enable voice automatically.

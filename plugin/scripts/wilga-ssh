@@ -16,9 +16,10 @@ def command(host):
     local = base / "play.sock"
     for path, kind in [(base, stat.S_ISDIR), (base / "role", stat.S_ISREG), (local, stat.S_ISSOCK)]:
         info = path.lstat()
-        if not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        forbidden = 0o022 if path == base / "role" else 0o077
+        if not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & forbidden:
             sys.exit("Expected private, user-owned Wilga state and receiver socket.")
-    if (base / "role").read_text().strip() != "local":
+    if (base / "role").read_text().removesuffix("\n") != "local":
         sys.exit("Run wilga ssh on the listening computer.")
     saved = base / ("home-" + host)
     try:
@@ -30,6 +31,7 @@ def command(host):
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             sys.exit("Unsafe saved HOME file.")
         home = saved.read_text()
+    home = home.strip().rstrip("/")
     if not re.fullmatch(r"(/[A-Za-z0-9_.-]+)+", home) or {".", ".."} & set(home.split("/")):
         sys.exit("Expected an absolute remote HOME without special characters.")
     remote = f"{home}/.wilga/sock/live-{secrets.token_hex(4)}.sock"

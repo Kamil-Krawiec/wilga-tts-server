@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, feat/live-voice]
   pull_request:
 
 permissions:
@@ -13,16 +13,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify the event commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
       - run: uv python install 3.12 3.9 # 3.9: the oldest Python wilga-say supports
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: uv sync
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
+      - run: uv sync --locked
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - name: Check plugin and marketplace manifests
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          from pathlib import Path
+
+          market = json.loads(Path(".claude-plugin/marketplace.json").read_text())
+          entry, = market["plugins"]
+          assert entry["source"] == "./plugin"
+          plugin = json.loads(Path("plugin/.claude-plugin/plugin.json").read_text())
+          assert plugin["name"] == entry["name"] == "wilga"
+          assert plugin["version"] == entry["version"]
+          json.loads(Path("plugin/.mcp.json").read_text())["mcpServers"]["live"]
+          json.loads(Path("plugin/hooks/hooks.json").read_text())["hooks"]
+          PYTHON
       - name: Unit tests (stubbed Wilga)
-        run: uv run pytest -m "not integration"
+        run: uv run --no-sync pytest -m "not integration"
       - name: Cache Wilga models
         uses: actions/cache@v4
         with:
@@ -30,7 +47,7 @@ jobs:
           key: hf-wilga-${{ hashFiles('uv.lock') }}
           restore-keys: hf-wilga-
       - name: Integration tests (real Wilga)
-        run: uv run pytest -m integration
+        run: uv run --no-sync pytest -m integration
 
   image:
     # Build the image on each architecture and smoke-test it. Nothing is pushed.
@@ -41,6 +58,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Verify the event commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -53,9 +72,9 @@ jobs:
         with:
           enable-cache: true
       - run: uv python install 3.12
-      - run: uv sync
+      - run: uv sync --locked
       - name: Smoke test of the image
-        run: uv run pytest -m image
+        run: uv run --no-sync pytest -m image
         env:
           WILGA_IMAGE: wilga-tts-server:smoke
       - name: Compose file is valid

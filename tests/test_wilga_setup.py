@@ -1,6 +1,7 @@
 """Exercise the plugin as installed, with an isolated home and no shell profile."""
 
 import os
+import runpy
 import socket
 import subprocess
 import sys
@@ -74,7 +75,8 @@ def test_refuse_unsafe_state(run, tmp_path, unsafe):
     assert not (base / "role").exists()
 
 
-def test_one_start_owns_both_children_and_keeps_api_key_private(run, tmp_path):
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
+def test_one_start_owns_both_children_and_keeps_api_key_private(run, tmp_path, host):
     with socket.socket() as reserve:
         reserve.bind(("127.0.0.1", 0))
         port = reserve.getsockname()[1]
@@ -106,12 +108,19 @@ conn.request('GET', '/voices', headers={'Authorization': 'Bearer ' + os.environ[
 assert conn.getresponse().status == 200
 print('authenticated')
 """)
+    wrapper = tmp_path / "inherited.py"
+    wrapper.write_text(f"""
+import os, sys
+os.dup2(0, 3)
+os.execv(sys.executable, [sys.executable, {str(SCRIPT)!r}, "start"])
+""")
     result = run(
         "start",
+        script=wrapper if host == "localhost" else SCRIPT,
         PATH=str(tmp_path),
         HOST="0.0.0.0",
         API_KEY="ambient",
-        WILGA_URL=f"http://127.0.0.1:{port}",
+        WILGA_URL=f"http://{host}:{port}",
     )
     assert result.returncode == 0, result.stderr
     assert "authenticated" in result.stdout
@@ -148,3 +157,63 @@ def test_reject_symlinked_install_directory(run, tmp_path):
     (tmp_path / ".local/bin").symlink_to(tmp_path)
     assert run("both", "--apply").returncode != 0
     assert not (tmp_path / "wilga").exists()
+
+
+@pytest.mark.parametrize("action", ["stop", "mute", "test", "status"])
+def test_launcher_routes_only_fixed_commands(run, tmp_path, action):
+    assert run("local", "--apply").returncode == 0
+    (tmp_path / ".wilga/bin/wilga-say").write_text("import sys; print(sys.argv[1:])")
+    result = run(action)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(["--check" if action == "test" else "--" + action])
+
+
+def test_private_group_only(tmp_path, monkeypatch):
+    import grp
+    import pwd
+    from types import SimpleNamespace
+
+    directory = tmp_path / "bin"
+    directory.mkdir()
+    directory.chmod(0o775)
+    user = pwd.getpwuid(os.getuid())
+    group = SimpleNamespace(gr_mem=[user.pw_name], gr_name=user.pw_name)
+    monkeypatch.setattr(grp, "getgrgid", lambda _: group)
+    monkeypatch.setattr(pwd, "getpwall", lambda: [user])
+    safe = runpy.run_path(str(SCRIPT))["safe_launcher_dir"]
+    with monkeypatch.context() as acl:
+        acl.setattr(os, "listxattr", lambda _: ["system.posix_acl_access"], raising=False)
+        assert not safe(directory)
+    assert safe(directory)
+    group.gr_mem.append("other")
+    assert not safe(directory)
+    group.gr_mem.clear()
+    other = SimpleNamespace(pw_uid=user.pw_uid + 1, pw_gid=user.pw_gid)
+    monkeypatch.setattr(pwd, "getpwall", lambda: [user, other])
+    assert not safe(directory)
+    directory.chmod(0o777)
+    assert not safe(directory)
+
+
+def test_ipv6_existing_server_uses_numeric_loopback(monkeypatch):
+    setup = runpy.run_path(str(SCRIPT))
+    server = setup["server"]
+    seen = []
+    monkeypatch.setitem(
+        server.__wrapped__.__globals__,
+        "healthy",
+        lambda host, port: seen.append((host, port)) or True,
+    )
+    env = {"WILGA_URL": "http://[::1]:8080/"}
+    with server(True, env):
+        assert env["WILGA_URL"] == "http://[::1]:8080"
+    assert seen == [("::1", 8080)]
+
+
+def test_reject_writable_role(run, tmp_path):
+    assert run("local", "--apply").returncode == 0
+    role = tmp_path / ".wilga/role"
+    role.chmod(0o664)
+    result = run("local", "--apply")
+    assert result.returncode != 0
+    assert "Unsafe role" in result.stderr

@@ -109,8 +109,8 @@ Run **one** of these in a visible terminal and leave it open.
   the server. Stop the receiver before replacing that server. For Docker,
   provide `WILGA_API_KEY` only to the listener from your secret manager.
   Never paste keys in the chat or command line. The default is
-  `http://127.0.0.1:8000`. Set `WILGA_URL` to the same numeric loopback
-  address and a different port if needed.
+  `http://127.0.0.1:8000`. Set `WILGA_URL` to an HTTP loopback URL with a port.
+  The launcher maps `localhost` to `127.0.0.1`. For IPv6 use `http://[::1]:8000`.
 
 Ctrl+C stops the receiver and any server started by this command. A separately
 managed server keeps running. Nothing starts at login.
@@ -139,9 +139,12 @@ speech is dropped. A clip already accepted on the Mac can still finish.
 
 ## Test in the panel
 
-1. In a fresh Claude conversation run `/wilga:test`. Confirm that you hear
-   it on the Mac. Verify the MCP tool under the plugin's `live` server.
-   If Claude offers to remember approval, select only
+1. Run `/wilga:test` before turning on voice. This explicit diagnostic can
+   play a fixed test sentence while the conversation is silent. It leaves
+   normal speech off. Confirm the sound on your Mac. If the panel only
+   tests playback, repeat `/wilga:test` after `/wilga:on` to check MCP.
+   When Claude asks for tool approval, check the plugin's `live` server.
+   If you choose to remember approval, select only
    `mcp__plugin_wilga_live__wilga_say` and check its scope. You can decline
    or undo it in `/permissions`. Installing a plugin does not grant tool approval.
 2. Run `/wilga:on` in one conversation. Try “Why did the test fail and what
@@ -153,8 +156,9 @@ speech is dropped. A clip already accepted on the Mac can still finish.
    the tunnel, check for silence on the VPS, then reconnect and repeat the test.
    Use `/wilga:status` for diagnostics. On the listening machine, `/wilga:stop`
    interrupts playback and `/wilga:mute` toggles silence across sessions.
-   Without Claude use `python3 -I "$HOME/.wilga/bin/wilga-say" --mute`
-   with the setup interpreter on the Mac.
+   From a Mac terminal use `wilga status`, `wilga test`, `wilga stop` or
+   `wilga mute`. The terminal test checks playback only. MCP permissions
+   belong to the agent panel.
 
 ## Troubleshooting
 
