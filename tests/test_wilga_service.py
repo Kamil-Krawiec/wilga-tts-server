@@ -461,6 +461,28 @@ def test_wilga_start_takes_over_and_runs_until_ctrl_c(mac):
     assert not mac.processes()
 
 
+def test_wilga_start_runs_again_at_once(mac):
+    """The connections of the last run keep the port in TIME_WAIT for about a minute."""
+    env = {"WILGA_URL": f"http://127.0.0.1:{free_port()}"}
+    for number in (1, 2, 3):
+        process = foreground(mac, **env)
+        assert process.poll() is None, process.communicate()[0]
+        assert mac.wilga("test").stdout.startswith("OK:")
+        process.send_signal(signal.SIGINT)
+        process.wait(timeout=10)
+        assert len(mac.starts()) == number and not mac.processes()
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "0.0.0.0"])
+def test_wilga_start_never_shares_the_port_of_another_program(mac, address):
+    """macOS lets SO_REUSEADDR bind 127.0.0.1 next to a server on every address."""
+    with socket.create_server((address, 0)) as other:
+        port = other.getsockname()[1]
+        out = foreground(mac, WILGA_URL=f"http://127.0.0.1:{port}").communicate(timeout=10)[0]
+        assert f"Another program uses port {port}" in out and "WILGA_URL" in out
+    assert not mac.starts() and not mac.processes()
+
+
 def test_an_existing_server_is_used_and_never_stopped(mac):
     listener = socket.create_server(("127.0.0.1", 0))
     port = listener.getsockname()[1]

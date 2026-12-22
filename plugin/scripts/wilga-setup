@@ -3,6 +3,7 @@
 
 import argparse
 import contextlib
+import errno
 import fcntl
 import grp
 import http.client
@@ -206,6 +207,13 @@ def server(existing, env):
         yield child
 
 
+def taken(family, host, port):
+    """Whether a program listens there now. Connections that just ended do not count."""
+    with socket.socket(family) as probe:
+        probe.settimeout(1)
+        return probe.connect_ex((host, port)) != errno.ECONNREFUSED
+
+
 def find_uvx():
     """uvx on PATH or where installers put it: an app started from the Dock has a short PATH."""
     places = [Path.home() / ".local/bin", Path.home() / ".cargo/bin"]
@@ -222,6 +230,14 @@ def launch(host, port, env, wanted=lambda: True, out=None, patience=0):
     # Keep the listening socket bound even if uvx exits. The 0.4.1 server accepts fd 3.
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with server_lock(patience) as lock, socket.socket(family) as listener:
+        # SO_REUSEADDR: the ended connections of the last run hold the port for a minute. It also
+        # lets macOS bind next to a server on every address, so look for a living one first.
+        if port and taken(family, host, port):
+            sys.exit(
+                f"Another program uses port {port}. Stop it, or choose another port: "
+                f"WILGA_URL=http://127.0.0.1:{8001 if port == 8000 else 8000} wilga start"
+            )
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((host, port))
         listener.listen()
         port = listener.getsockname()[1]
