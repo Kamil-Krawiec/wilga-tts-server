@@ -99,9 +99,9 @@ def install(mode, apply):
         print(f"Create {BASE / 'sock'}. No server or model here. Remote HOME: {Path.home()}")
     else:
         print(f"Link {LINK} to {BIN / 'wilga'}. No changes to PATH, SSH or login items.")
-        print("/wilga:on and /wilga:quiet will start Wilga in the background. It downloads the")
-        print("voices once and takes about 0.5 GB of memory. It stops after a while without")
-        print("speech, or at once with wilga shutdown. Nothing starts at login.")
+        print("/wilga:test, /wilga:on and /wilga:quiet will start Wilga in the background. It")
+        print("downloads the voices once and takes about 0.5 GB of memory. It stops after a while")
+        print("without speech, or at once with wilga shutdown. Nothing starts at login.")
     print(f"To undo: {'/wilga:setup' if remote else 'wilga'} uninstall. It shows a plan first too.")
     if not apply:
         print("Review the plan, then repeat with --apply to install.")
@@ -138,7 +138,7 @@ def install(mode, apply):
     if not remote:
         if not LINK.is_symlink():
             LINK.symlink_to(BIN / "wilga")
-        print("Run /wilga:on in a conversation to start Wilga in the background.")
+        print("Run /wilga:test in a conversation to start Wilga in the background.")
         print(f"Or start it in a terminal: {shlex.quote(str(LINK))} start")
     write(ROLE, target.encode())
 
@@ -247,9 +247,10 @@ def launch(host, port, env, wanted=lambda: True, out=None, patience=0):
             stdout=out,
             env=dict(os.environ, API_KEY=env["WILGA_API_KEY"], HOST=host, PORT=str(port)),
         )
+        limit = 300 if models_folder() else 1800  # the first download can take long
         try:
             os.write(lock, str(child.pid).encode())
-            deadline = time.monotonic() + 300
+            deadline = time.monotonic() + limit
             while child.poll() is None and time.monotonic() < deadline and wanted():
                 if healthy(host, port):
                     yield child
@@ -600,7 +601,7 @@ def shutdown():
     running = any(held(BASE / name) is not None for name in ("receiver.lock", "server.lock"))
     stop_wilga()
     print("Wilga is shut down and its memory is free." if running else "Wilga was not running.")
-    print("It stays off until /wilga:on, /wilga:quiet or wilga start.")
+    print("It stays off until /wilga:test, /wilga:on, /wilga:quiet or wilga start.")
 
 
 def main():
@@ -634,7 +635,7 @@ def main():
             start(args.existing)
         except KeyboardInterrupt:
             OFF.touch()
-            print("\nWilga stays off until /wilga:on, /wilga:quiet or wilga start.")
+            print("\nWilga stays off until /wilga:test, /wilga:on, /wilga:quiet or wilga start.")
     elif "run" in args:
         args.run()
     elif args.action == "uninstall":

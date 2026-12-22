@@ -1,4 +1,4 @@
-"""Wilga in the background: /wilga:on starts it, silence stops it, the next sentence wakes it.
+"""Wilga in the background: /wilga:test or /wilga:on starts it, silence stops it, speech wakes it.
 
 Real processes in a HOME of their own: the hooks as Claude Code runs them, the launcher, the
 receiver and `wilga serve`. A stand-in for uvx is the server and a fake player is the speaker.
@@ -110,6 +110,16 @@ class Computer:
         }
         return self.sh(HOOKS["Stop"][0]["hooks"][0]["command"], payload, session=session, **env)
 
+    def tool(self, text):
+        """The agent calls wilga_say, through the PreToolUse hook; returns the tool's answer."""
+        (gate,) = [hook["command"] for hook in HOOKS["PreToolUse"][0]["hooks"]]
+        call = {"text": text}
+        self.sh(gate, {"session_id": SESSION, "tool_use_id": "toolu_01A", "tool_input": call})
+        request = {"name": "wilga_say", "arguments": call}
+        request["_meta"] = {"claudecode/toolUseId": "toolu_01A"}
+        line = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": request}
+        return self.sh(f"python3 {PLUGIN}/scripts/wilga-say --mcp", line)
+
     def lines(self, name):
         path = self.home / name
         return path.read_text().splitlines() if path.exists() else []
@@ -123,11 +133,15 @@ class Computer:
         except (OSError, ValueError):
             return None
 
+    def installed(self, pattern, new):
+        """Change a value in the installed copy only, which is the receiver's."""
+        path = self.base / "bin/wilga-say"
+        text, found = re.subn(pattern, new, path.read_text(), flags=re.M)
+        assert found == 1
+        path.write_text(text)
+
     def idle_after(self, seconds):
-        """A shorter IDLE, in the installed copy only."""
-        installed = self.base / "bin/wilga-say"
-        text = re.sub(r"^IDLE = .*$", f"IDLE = {seconds}", installed.read_text(), flags=re.M)
-        installed.write_text(text)
+        self.installed("^IDLE = .*$", f"IDLE = {seconds}")
 
     def processes(self):
         """Every process that runs from this HOME."""
@@ -201,8 +215,7 @@ def test_the_command_does_not_wait_for_a_slow_start_or_download(mac):
 
 
 def test_what_waits_for_the_start_does_not_go_stale(mac):
-    installed = mac.base / "bin/wilga-say"
-    installed.write_text(re.sub(r'"stop": 60', '"stop": 1', installed.read_text()))
+    mac.installed('"stop": 60', '"stop": 1')
     (mac.home / "hold").touch()
     mac.command("on")
     mac.answers("Czekam.")
@@ -236,7 +249,7 @@ def test_silence_stops_everything_and_the_next_sentence_starts_it_again(mac):
     mac.command("on")
     until(lambda: mac.starts() and not mac.processes())
     assert not (mac.base / "play.sock").exists()
-    assert "the next sentence starts it" in mac.command("status")
+    assert "so does the next sentence" in mac.command("status")
     mac.answers("Znowu jestem.")
     until(lambda: mac.lines("played"))
     assert mac.lines("spoken") == ["Znowu jestem."] and len(mac.starts()) == 2
@@ -246,22 +259,69 @@ def test_an_update_wakes_wilga_too(mac):
     mac.idle_after(1)
     mac.command("on")
     until(lambda: mac.starts() and not mac.processes())
-    (gate,) = [hook["command"] for hook in HOOKS["PreToolUse"][0]["hooks"]]
-    call = {"text": "Mam przyczynę."}
-    mac.sh(gate, {"session_id": SESSION, "tool_use_id": "toolu_01A", "tool_input": call})
-    request = {"name": "wilga_say", "arguments": call}
-    request["_meta"] = {"claudecode/toolUseId": "toolu_01A"}
-    line = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": request}
     started = time.monotonic()
-    out = mac.sh(f"python3 {PLUGIN}/scripts/wilga-say --mcp", line)
-    assert time.monotonic() - started < 4 and "Queued" in out
+    assert "Queued" in mac.tool("Mam przyczynę.")
+    assert time.monotonic() - started < 4
     until(lambda: mac.lines("spoken") == ["Mam przyczynę."])
 
 
-def test_only_a_conversation_with_the_voice_on_wakes_wilga(mac):
+def test_the_test_starts_wilga_and_leaves_the_conversation_silent(mac):
+    out = mac.command("test")
+    assert out.startswith("OK: the test sentence played on the receiver.\n")
+    assert "Voice in this conversation: off. /wilga:on turns it on." in out
+    assert mac.lines("spoken") == ["Wilga działa."]
     mac.answers("Nie.")
-    test = mac.command("test")
-    assert test.startswith("Silent: Wilga is not running.") and "/wilga:on" in test
+    assert "Not spoken" in mac.tool("Też nie.")
+    assert "Queued" in mac.tool("Test narzędzia głosu.")  # the one test call
+    assert "Not spoken" in mac.tool("Test narzędzia głosu.")
+    until(lambda: len(mac.lines("spoken")) == 2)
+    time.sleep(0.5)
+    assert mac.lines("spoken") == ["Wilga działa.", "Test narzędzia głosu."]
+    assert len(mac.starts()) == 1 and not list((mac.base / "on").glob("*"))
+
+
+def test_the_test_says_that_a_long_start_goes_on_and_nothing_is_lost(mac):
+    """A download may outlast the wait and the ticket, so the ticket counts from the answer."""
+    mac.installed('"test": 30}', '"test": 1}')
+    mac.installed("^TEST_WAIT = .*$", "TEST_WAIT = 2")
+    (mac.home / "hold").touch()
+    shutil.rmtree(mac.home / ".cache")
+    asked = time.time()
+    out = mac.command("test")
+    assert out.startswith("Silent for now: Wilga is still starting.")
+    assert (mac.base / "test" / SESSION).stat().st_mtime > asked + 1.5
+    assert "Queued" in mac.tool("Test narzędzia głosu.")
+    assert mac.wilga("test").stdout.startswith("Silent for now:")  # the same wait on both sides
+    assert mac.lines("spoken") == []
+    (mac.home / "hold").unlink()
+    until(lambda: len(mac.lines("spoken")) == 3)
+    *tests, call = mac.lines("spoken")
+    assert tests == ["Wilga działa."] * 2 and call.endswith("Test narzędzia głosu.")
+
+
+def test_the_test_explains_a_failed_start_and_tries_again(mac):
+    (mac.home / "fail").touch()
+    assert mac.command("test").startswith("Silent: Wilga could not start its server. Wilga did")
+    assert len(mac.starts()) <= 2  # the start itself and the sentence, no loop
+    (mac.home / "fail").unlink()
+    assert mac.command("test").startswith("OK:")
+
+
+def test_the_test_explains_a_receiver_that_cannot_start(mac):
+    mac.installed("^def player.*$", "def player():\n    return None\n\n\ndef unused():")
+    started = time.monotonic()
+    out = mac.command("test")
+    assert out.startswith("Silent: Wilga did not start. Wilga: no audio player found")
+    assert time.monotonic() - started < 5
+    (mac.base / "bin/wilga").unlink()
+    assert mac.command("test").startswith("Silent: Wilga is not installed completely.")
+
+
+def test_only_the_users_test_or_a_conversation_with_the_voice_on_wakes_wilga(mac):
+    mac.answers("Nie.")
+    assert mac.wilga("test").stdout.startswith("Silent: Wilga is not running.")
+    check = mac.sh(f"python3 {PLUGIN}/scripts/wilga-say --check")  # an agent can run this one
+    assert check.startswith("Silent: Wilga is not running.") and "/wilga:test" in check
     codex = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
     codex["params"] = {"name": "wilga_say", "arguments": {"text": "Codex."}}
     line = f"unset CLAUDE_CODE_SESSION_ID; python3 {PLUGIN}/scripts/wilga-say --mcp --every-chat"
@@ -273,25 +333,29 @@ def test_only_a_conversation_with_the_voice_on_wakes_wilga(mac):
 def test_a_muted_voice_starts_nothing(mac):
     mac.command("mute")
     assert "muted" in mac.command("on")
+    assert mac.command("test").startswith("Silent: the voice is muted.")
     mac.answers("Nie.")
     time.sleep(0.5)
     assert not mac.processes()
 
 
-def test_shutdown_lasts_until_the_user_turns_a_voice_on(mac):
+@pytest.mark.parametrize("name", ["quiet", "test"])
+def test_shutdown_lasts_until_the_user_starts_wilga_again(mac, name):
     mac.command("on")
     until(lambda: mac.state() == "ready")
     out = mac.command("shutdown")
     assert out.startswith("Wilga is shut down and its memory is free.\n")
     assert not mac.processes()
     mac.answers("Nie.")
-    assert mac.command("test").startswith("Silent: Wilga is shut down.")
+    assert mac.wilga("test").stdout.startswith("Silent: Wilga is shut down.")
     assert "Wilga is shut down." in mac.command("status")
     time.sleep(0.5)
     assert not mac.processes() and mac.lines("spoken") == []
     assert mac.command("shutdown").startswith("Wilga was not running.")
-    mac.command("quiet")
+    mac.command(name)
     until(lambda: mac.state() == "ready")
+    mac.command("shutdown")
+    assert mac.command("test").startswith("OK:")  # and again, at once
 
 
 def test_shutdown_during_a_slow_start(mac):
@@ -455,6 +519,8 @@ def test_nothing_starts_on_a_remote_machine(mac):
     out = mac.command("on")
     assert "this machine plays no sound" in out and "wilga ssh <host>" in out
     mac.answers("Nie.")
+    test = mac.command("test")
+    assert "no voice connection reaches this machine" in test and "wilga ssh <host>" in test
     assert "computer with the speakers" in mac.command("shutdown")
     time.sleep(0.5)
     assert not mac.processes()

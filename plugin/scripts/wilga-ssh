@@ -72,7 +72,9 @@ if __name__ == "__main__":
     try:
         base = Path.home() / ".wilga"
         if not (base / "play.sock").exists():
-            sys.exit("Wilga is not running here. Run wilga start, or /wilga:on in a conversation.")
+            sys.exit(
+                "Wilga is not running here. Run /wilga:test in a conversation, or wilga start."
+            )
         args = command(sys.argv[1])
         # ssh keeps this process id: the background receiver stays while the tunnel is open.
         (base / f"tunnel-{os.getpid()}").touch()

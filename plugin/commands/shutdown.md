@@ -1,5 +1,5 @@
 ---
-description: Stop Wilga in the background and free its memory, until you turn a voice on again
+description: Stop Wilga in the background and free its memory, until you start it again
 disable-model-invocation: true
 allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-setup" shutdown)
 ---
