@@ -144,7 +144,7 @@ speech is dropped. A clip already accepted on the Mac can still finish.
    once with a fixed test phrase. Only that one call gets through while the
    conversation is silent, so Claude can ask for tool approval now. Normal
    speech stays off. Confirm the sound on your Mac. If the tool call is
-   refused in your panel, repeat `/wilga:test` after `/wilga:on`.
+   not spoken, see [When the test call is not spoken](#when-the-test-call-is-not-spoken).
    When Claude asks for tool approval, check the plugin's `live` server.
    If you choose to remember approval, select only
    `mcp__plugin_wilga_live__wilga_say` and check its scope. Approval does not
@@ -164,6 +164,34 @@ speech is dropped. A clip already accepted on the Mac can still finish.
    `wilga mute`. The terminal test checks playback only. MCP permissions
    belong to the agent panel.
 
+### When the test call is not spoken
+
+The tool's answer and `/wilga:status` tell the cases apart. Repeating the
+test helps only in the first two.
+
+- **Refused with "Voice is off in this conversation".** The one test call
+  expires two minutes after `/wilga:test`, and only the exact test phrase
+  gets through. Run `/wilga:test` again and let the call follow at once.
+  After `/wilga:on`, any short sentence may be spoken.
+- **You declined the approval prompt.** Run `/wilga:test` again and choose
+  again. If you saved a rule that denies the tool, remove it in
+  `/permissions` first. Declining keeps everything else working.
+- **`/wilga:status` shows no "This conversation" line, or `/wilga:on` says
+  "The voice is turned on per conversation in Claude Code only".** The panel does not give the
+  plugin a conversation id. Live Voice stays silent there by design;
+  repeating the test or `/wilga:on` does not change that.
+- **"Not spoken: the voice is off in this conversation, or the wilga
+  plugin's hooks do not run here" while `/wilga:status` shows "This
+  conversation: on".** The plugin's `PreToolUse` hook did not run, for
+  example with `disableAllHooks` or a policy that blocks plugin hooks, or
+  the panel does not identify the tool call. Check `/hooks` for the wilga
+  hooks. Repeating the test does not help.
+
+In the last two cases, compare with the Claude CLI on the same host and
+account: run `claude` in a terminal there and repeat `/wilga:test` and
+`/wilga:on`. If the CLI speaks and the panel does not, report the panel and
+its version. Do not turn off policies or approvals to make it speak.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -172,7 +200,7 @@ speech is dropped. A clip already accepted on the Mac can still finish.
 | No MCP tool | Check the plugin server and approvals. Managed policies or strict MCP settings may prevent it loading. Do not bypass them. |
 | Port busy or server down | Check the current process and `/healthz`. Use `--existing` only for your own server. For a new server, check uvx and model downloads. |
 | Silent after reconnect | Check the listener and SSH terminals. Remove the saved HOME for that alias if it changed. Verify both private directories are owned by the account and mode 0700. Socket paths must fit in 100 bytes. |
-| Tool says "not spoken" with voice on | The plugin's hooks must run. With `disableAllHooks` or a policy that blocks plugin hooks, the tool stays silent by design. Check `/hooks`. Do not bypass the policy. |
+| Tool says "not spoken" with voice on | The plugin's hooks must run and the panel must identify the conversation and the tool call. Otherwise the tool stays silent by design and repeating the test does not help. See [When the test call is not spoken](#when-the-test-call-is-not-spoken). Do not bypass the policy. |
 | Some updates skipped | Short, duplicate or stale events may be filtered. The receiver accepts bounded messages and queues at most four pending clips. Check mute and the Mac audio output. |
 
 ## Experimental MCP clients
