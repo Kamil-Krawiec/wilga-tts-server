@@ -60,7 +60,7 @@ You can ask your agent to change this. These variables go where the agent runs, 
 | `WILGA_LANGUAGE` | `auto` (default), `pl` or `en` |
 | `WILGA_VOICE` | One [voice](../README.md#voices), or one for each language: `tomasz,james` |
 
-`WILGA_LANGUAGE` decides first. Without it, a single voice also sets the language: `emma` alone means English only. A very short or mixed sentence can get the wrong voice; a fixed language prevents that.
+Only `WILGA_LANGUAGE` fixes the language. A voice is used for its own language, and the other language keeps its default voice: with `emma` alone, Polish is still read in Polish. Before you have written anything, a single voice also decides the language of the test sentence. A very short or mixed sentence can get the wrong voice; a fixed language prevents that.
 
 ## How it differs from the speaker button
 

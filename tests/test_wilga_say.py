@@ -476,6 +476,19 @@ def test_codex_and_manual_speech_keep_one_language(monkeypatch):
     assert [frame["voice"] for frame in frames] == [say.VOICES[zlib_pick("shop-api")], "emma"]
 
 
+@pytest.mark.parametrize("language", [None, "auto"])
+def test_codex_and_manual_speech_use_the_one_voice_for_every_text(monkeypatch, language):
+    """As in v0.4.1, also with WILGA_LANGUAGE=auto, which v0.4.1 did not know."""
+    frames = []
+    monkeypatch.setattr(say, "send", lambda item, *_: frames.append(item) or {"status": "queued"})
+    monkeypatch.setenv("WILGA_VOICE", "emma")
+    if language:
+        monkeypatch.setenv("WILGA_LANGUAGE", language)
+    say.deliver("stop", "The test is fixed.", "/x/shop-api", None)
+    say.deliver("stop", "Test już przechodzi.", "/x/shop-api", None)
+    assert [frame["voice"] for frame in frames] == ["emma", "emma"]
+
+
 def zlib_pick(folder):
     return zlib.crc32(folder.encode()) % len(say.VOICES)
 

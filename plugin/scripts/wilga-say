@@ -250,7 +250,7 @@ def context(cwd: str) -> str:
     """The v0.4 instruction for the 🔊 line, for agents without /wilga:on (Codex's AGENTS.md)."""
     if not wanted("stop"):
         return ""
-    return SUMMARY.format(language=LANGUAGES[fixed_language() or "pl"])
+    return SUMMARY.format(language=LANGUAGES[default_language()])
 
 
 def instruction(level: str) -> str:
@@ -301,19 +301,22 @@ def chosen_voices() -> dict[str, str]:
 
 
 def fixed_language() -> str | None:
-    """The language WILGA_LANGUAGE sets, or None for auto. Without it, WILGA_VOICE with one
-    voice means that voice's language, as before WILGA_LANGUAGE existed."""
+    """The language WILGA_LANGUAGE sets, or None for auto."""
     setting = os.environ.get("WILGA_LANGUAGE", "").strip().lower()
-    if setting in LANGUAGES:
-        return setting
+    return setting if setting in LANGUAGES else None
+
+
+def default_language() -> str:
+    """The language when no conversation tells it, as for Codex and by hand: the fixed one, else
+    that of a single voice in WILGA_VOICE, as in v0.4, else Polish."""
     voices = chosen_voices()
-    return next(iter(voices)) if len(voices) == 1 and setting != "auto" else None
+    return fixed_language() or (next(iter(voices)) if len(voices) == 1 else "pl")
 
 
 def spoken_language(text: str, session: str | None) -> str:
     """The language to say `text` in: the fixed one, the one it is written in or, when that is
-    unclear, the one of the user's last message; Polish when nothing tells."""
-    return fixed_language() or detect(text) or last_language(session) or "pl"
+    unclear, the one of the user's last message."""
+    return fixed_language() or detect(text) or last_language(session) or default_language()
 
 
 def language_rule() -> str:
@@ -385,7 +388,7 @@ def project(cwd: str) -> str:
 def voice(cwd: str, spoken: str | None = None) -> str:
     """The voice for a language: from WILGA_VOICE, else emma for English and for Polish one that
     stays the same for a project folder name."""
-    spoken = spoken or fixed_language() or "pl"
+    spoken = spoken or default_language()
     polish = VOICES[zlib.crc32(project(cwd).encode()) % len(VOICES)]
     return chosen_voices().get(spoken) or (ENGLISH[0] if spoken == "en" else polish)
 
@@ -1865,7 +1868,7 @@ def detach() -> bool:
 def deliver(kind: str, text: str, cwd: str, session: str | None) -> None:
     """Send to the receiver; outside Claude Code's per-conversation voice, play here when no
     receiver answers, as in v0.4 also over SSH, unless this machine is set up as remote."""
-    spoken = None  # Codex and manual use: as in v0.4, the fixed language or Polish
+    spoken = None  # Codex and manual use: one language, as in v0.4
     if session:
         spoken = spoken_language("" if kind == "permission" else text, session)
     sent = say_aloud(frame(kind, text, cwd, source_of(session), spoken), bool(level(session)))

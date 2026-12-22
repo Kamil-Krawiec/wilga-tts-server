@@ -118,7 +118,7 @@ def test_on_turns_the_voice_on_for_this_conversation_only(home):
 
 
 def test_quiet_speaks_only_what_needs_the_user(home):
-    out = command(home, "quiet", WILGA_VOICE="emma")
+    out = command(home, "quiet", WILGA_LANGUAGE="en")
     assert "(QUIET: only what needs you)" in out and "in English" in out
     assert "only when something blocks you and you need the user" in out
     assert (home / "on" / SESSION).read_text() == "quiet"
@@ -423,8 +423,9 @@ def test_nothing_is_noted_before_the_setup(home):
         ({"WILGA_LANGUAGE": "pl"}, POLISH_VOICE, POLISH_VOICE, "Speak in Polish,"),
         ({"WILGA_LANGUAGE": "en"}, "emma", "emma", "Speak in English,"),
         ({"WILGA_VOICE": "tomasz,james"}, "tomasz", "james", say.FOLLOW),
-        ({"WILGA_VOICE": "james"}, "james", "james", "Speak in English,"),  # as in v0.4
-        ({"WILGA_VOICE": "tomasz"}, "tomasz", "tomasz", "Speak in Polish,"),
+        ({"WILGA_VOICE": "emma"}, POLISH_VOICE, "emma", say.FOLLOW),  # one voice, its language
+        ({"WILGA_VOICE": "james"}, POLISH_VOICE, "james", say.FOLLOW),
+        ({"WILGA_VOICE": "tomasz"}, "tomasz", "emma", say.FOLLOW),
         ({"WILGA_VOICE": "james", "WILGA_LANGUAGE": "auto"}, POLISH_VOICE, "james", say.FOLLOW),
         ({"WILGA_VOICE": "james", "WILGA_LANGUAGE": "pl"}, POLISH_VOICE, POLISH_VOICE, "Polish,"),
         ({"WILGA_VOICE": "tomasz,james", "WILGA_LANGUAGE": "EN"}, "james", "james", "English,"),
@@ -436,6 +437,26 @@ def test_language_and_voice_settings(home, receiver, env, polish, english, rule)
     receiver.wait(1)
     hook(home, "Stop", stop("🔊 The test passes now."), **env)
     assert [frame["voice"] for frame in receiver.wait(2)] == [polish, english]
+
+
+def test_one_voice_keeps_a_polish_conversation_polish(home, receiver):
+    """WILGA_VOICE=emma chooses the English voice; only WILGA_LANGUAGE fixes the language."""
+    env = {"WILGA_VOICE": "emma"}
+    receiver.status = "played"
+    command(home, "test", **env)  # nothing typed yet: the language of the voice
+    assert receiver[0]["text"] == "I am working."
+    prompt(home, "Dlaczego test nie przechodzi?", **env)
+    command(home, "on", **env)
+    ask_permission(home, **env)
+    receiver.wait(2)
+    hook(home, "Stop", stop("🔊 Release 0.5.0."), **env)
+    receiver.wait(3)
+    assert "Language: Polish (auto)" in command(home, "test", **env)
+    assert [(frame["text"], frame["voice"]) for frame in receiver[1:]] == [
+        ("Potrzebuję Twojej zgody w projekcie shop-api.", POLISH_VOICE),
+        ("Release 0.5.0.", POLISH_VOICE),
+        ("Wilga działa.", say.voice(os.getcwd())),
+    ]
 
 
 def test_a_fixed_language_also_sets_the_permission_request(home, receiver):
