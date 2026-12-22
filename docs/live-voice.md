@@ -24,8 +24,8 @@ You need an Apple Silicon Mac with macOS 14 or newer, Python 3.9 or newer (`pyth
     **No `claude` command?** This is normal with Claude Desktop. Open a local session in its Code tab and ask Claude to run both commands with `"$CLAUDE_CODE_EXECPATH"` in place of `claude`. In VS Code you can also use `/plugins`.
 
 2. Open a **new** conversation and run `/wilga:setup local`. Read the plan, then approve it.
-3. Run `/wilga:on`. The first start downloads the server and the voices, which can take a few minutes.
-4. Run `/wilga:test`. You hear a test sentence. Then Claude asks to use the voice tool. If you allow it for good, allow only `mcp__plugin_wilga_live__wilga_say`. You can undo this in `/permissions`.
+3. Run `/wilga:test`. It starts Wilga in the background and plays a test sentence. The first start downloads the server and the voices, which can take a few minutes. Then Claude asks to use the voice tool. If you allow it for good, allow only `mcp__plugin_wilga_live__wilga_say`. You can undo this in `/permissions`.
+4. Run `/wilga:on`. The test alone does not turn the voice on.
 
 Now ask something, for example "Why does this test fail and what should I try next?"
 
@@ -39,17 +39,17 @@ Now ask something, for example "Why does this test fail and what should I try ne
 | `/wilga:stop` | `wilga stop` | Cuts what you hear now and what waits |
 | `/wilga:mute` | `wilga mute` | Silences every conversation on this machine; run it again to undo |
 | `/wilga:status` | `wilga status` | Shows what runs and what is wrong |
-| `/wilga:test` | `wilga test` | Plays a test sentence or says why it is silent |
+| `/wilga:test` | `wilga test` | Plays a test sentence or says why it is silent. In a conversation it also starts Wilga and tries the voice tool |
 | `/wilga:shutdown` | `wilga shutdown` | Stops Wilga and frees its memory |
 
 If the terminal does not find `wilga`, use `~/.local/bin/wilga`.
 
 ## What runs in the background
 
-`/wilga:on` and `/wilga:quiet` start Wilga in the background. All conversations share it. Nothing starts at login.
+`/wilga:test`, `/wilga:on` and `/wilga:quiet` start Wilga in the background on the Mac. All conversations share it. Nothing starts at login.
 
 - **It stops by itself** after 15 minutes without speech. The next sentence in a conversation with the voice on starts it again and comes a few seconds late.
-- **After `/wilga:shutdown`** it stays off until you run `/wilga:on`, `/wilga:quiet` or `wilga start`.
+- **After `/wilga:shutdown`** it stays off until you run one of these commands or `wilga start`.
 
 ## Language and voice
 
@@ -102,14 +102,14 @@ Wilga runs on the Mac. The VPS needs only Python 3.9 or newer: no models, no ser
 
 1. Set up the Mac as [above](#install-on-a-mac), or [without Claude](#mac-without-claude).
 2. In the VS Code window connected to the VPS, install the plugin the same way and run `/wilga:setup remote`. It prints the remote HOME, such as `/home/ada`.
-3. Start Wilga on the Mac: `/wilga:on` in a local conversation, or `wilga start` in a terminal.
+3. Start Wilga on the Mac: `/wilga:test` in a local conversation, or `wilga start` in a terminal. Commands on the VPS cannot start it.
 4. In a **Mac terminal**, run this with your SSH alias (not `user@host`) in place of `vps`, and leave it open. The first time it asks for the remote HOME; type `yes` to save it.
 
     ```sh
     wilga ssh vps
     ```
 
-5. In the remote conversation, run `/wilga:on` and `/wilga:test`.
+5. In the remote conversation, run `/wilga:test`, then `/wilga:on`.
 
 One connection serves all projects on that account. It uses the system `ssh`, changes no SSH settings and opens no network port. The SSH server must allow Unix socket forwarding (`AllowStreamLocalForwarding`). If the remote HOME changes, delete `~/.wilga/home-vps` on the Mac.
 

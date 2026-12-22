@@ -35,11 +35,12 @@ installation. Treat the requested mode as data. Select only a literal mode below
 Then tell the user what to do next. Do not start Wilga or enable the voice
 yourself.
 
-- On the computer with the speakers: `/wilga:on`, which starts Wilga in the
-  background and downloads the voices on first use. For a trusted running server
-  give `"$HOME/.local/bin/wilga" start --existing` to run in a terminal.
+- On the computer with the speakers: `/wilga:test`. It starts Wilga in the
+  background, downloads the voices on first use, plays a test sentence and asks
+  for the tool's approval. Ask the user to confirm that they hear it. Then
+  `/wilga:on` turns the voice on in a conversation. For a trusted running server
+  give `"$HOME/.local/bin/wilga" start --existing` to run in a terminal first.
 - On the VPS: give the remote HOME from setup and `wilga ssh vps`, to run on the
-  computer with the speakers with the user's SSH alias. One connection serves all
-  projects on the account. Do not execute commands on another host.
-- Last, `/wilga:test`, while Wilga runs: it plays a test sentence and asks for
-  the tool's approval. Ask the user to confirm that they hear it.
+  computer with the speakers with the user's SSH alias, while Wilga runs there.
+  One connection serves all projects on the account. Do not execute commands on
+  another host. Then `/wilga:test` and `/wilga:on` here; they start nothing here.
