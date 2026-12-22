@@ -959,6 +959,17 @@ def test_wilga_say_refuses_a_bad_call(home):
     assert answer["result"]["isError"] is True
 
 
+@pytest.mark.parametrize(
+    "params", [{"name": "wilga_say", "arguments": ["x"]}, {"arguments": "x"}, ["x"], "x", 1]
+)
+@pytest.mark.parametrize("method", ["tools/call", "initialize"])
+def test_a_malformed_request_gets_an_error_and_the_server_goes_on(home, method, params):
+    bad = {"id": 3, "method": method, "params": params}
+    wrong, pong = mcp(home, bad, {"id": 4, "method": "ping"})
+    assert (wrong["id"], wrong["error"]["code"]) == (3, -32602) and "result" not in wrong
+    assert pong == {"jsonrpc": "2.0", "id": 4, "result": {}}
+
+
 def test_the_plugin_runs_from_its_own_folder(home, receiver):
     """Installed, the plugin is copied alone into Claude Code's cache: no repository next to it."""
     cache = home.parent / "cache" / "wilga" / "0.5.0-beta.1"

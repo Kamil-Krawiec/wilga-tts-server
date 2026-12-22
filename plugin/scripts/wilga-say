@@ -1589,9 +1589,11 @@ def serve(lines, out) -> None:
             number, method = request["id"], request["method"]
         except (ValueError, KeyError, TypeError):
             continue  # a notification, a response or noise
-        result = handle(method, request.get("params") or {})
+        params = request.get("params") or {}
         response = {"jsonrpc": "2.0", "id": number}
-        if result is None:
+        if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
+            response["error"] = {"code": -32602, "message": "Invalid params"}
+        elif (result := handle(method, params)) is None:
             response["error"] = {"code": -32601, "message": "Method not found"}
         else:
             response["result"] = result
