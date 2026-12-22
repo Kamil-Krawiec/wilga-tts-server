@@ -271,6 +271,11 @@ def test_stop_without_a_speaker_line_is_silent_when_the_voice_is_on(home, receiv
         "1. ```\n   🔊 Z kodu.\n   ```",
         "Przykład:\n\n    🔊 Z kodu.",  # an indented block
         "```\r\n🔊 Z kodu.\r\n```\r\n",
+        "```markdown\n> ```\n🔊 Z kodu.\n```",  # an example of a quote does not close it
+        "> ```\n> > ```\n> 🔊 Z kodu.\n> ```",
+        "```\n- ```\n🔊 Z kodu.\n```",  # nor one of a list
+        "```\n    ```\n🔊 Z kodu.\n```",  # nor an indented one
+        "> - ```\n>   🔊 Z kodu.\n>   ```",
     ],
 )
 def test_a_speaker_line_in_a_code_block_is_not_spoken(block):
@@ -286,6 +291,12 @@ def test_a_speaker_line_in_a_code_block_is_not_spoken(block):
         "~~~sh\nls\n~~~~",
         "> ```\n> 🔊 Z kodu.",  # the quote ends, and its open block with it
         "Użyj ```x``` albo:\n```x```",  # code in a line opens no block
+        "Tak zaczyna się blok:\n\n    ```",  # an indented block is no fence
+        "\t~~~",
+        "> ```\n> kod\n> ```",
+        "- krok:\n  ```\n  kod\n  ```",
+        "1. ```\n   kod\n   ```",
+        "- a\n  - b\n\n    ```\n    kod\n    ```",
     ],
 )
 def test_the_real_line_after_a_code_block_is_spoken(before):

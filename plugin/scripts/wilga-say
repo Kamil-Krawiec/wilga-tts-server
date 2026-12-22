@@ -156,8 +156,7 @@ DESCRIPTION = (
     "computer. Not for the final answer, which is read aloud separately."
 )
 SPEAKER = re.compile(r"[\s>*_]*🔊\ufe0f?[\s:*_]*(.+)$")
-QUOTE = re.compile(r"(?: {0,3}> ?)*")  # Markdown block quote marks at the start of a line
-FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
+FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?=[^`]*$)|~{3,})")
 
 
 # Parsing what the agent sends.
@@ -193,19 +192,23 @@ def event(argv: list[str], stdin: str) -> tuple[str, str, str] | None:
 def outside_code(message: str) -> list[str]:
     """The lines of a Markdown message that are not in a code block, fenced (a block nobody
     closed runs to the end) or indented."""
-    lines, fence, quoted = [], "", False
+    lines, fence, depth, indent = [], "", 0, 0  # the open block: its mark, quotes and indent
     for line in message.splitlines():
-        quote = QUOTE.match(line).group()
-        rest = line[len(quote) :]
-        if fence and quoted and not quote:  # the quote ended, and its code block with it
+        # Block quote marks; in a code block only its own ones, the rest is code.
+        quote = re.match(r"(?: {0,3}> ?){0,%s}" % (depth if fence else ""), line)
+        rest = line[quote.end() :].expandtabs(4)
+        if fence and quote.group().count(">") < depth:  # the quote ended, and its block with it
             fence = ""
-        mark = FENCE.match(rest)
         if fence:
-            if mark and mark[1].startswith(fence) and not mark[2].strip():
+            end = rest.strip()
+            closes = end.startswith(fence) and not end.strip(fence[0])
+            if closes and len(rest) - len(rest.lstrip()) < indent + 4:
                 fence = ""
-        elif mark:
-            fence, quoted = mark[1], bool(quote)
-        elif not rest.startswith(("    ", "\t")):
+        elif rest.startswith("    "):
+            continue
+        elif mark := FENCE.match(rest):
+            fence, depth, indent = mark[1], quote.group().count(">"), mark.start(1)
+        else:
             lines.append(line)
     return lines
 
