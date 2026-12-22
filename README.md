@@ -18,11 +18,14 @@ Polish and English voices for your AI agents and your apps, running on your own 
 
 ## Live Voice (beta)
 
-Claude Code talks to you while you work in VS Code or Claude Desktop: short answers, discoveries and permission requests, in Polish or English, as you write. A conversation is silent until you type `/wilga:on`. The voice runs on your Mac, also when the agent works on a VPS.
+Your coding agent talks to you while you work: short answers, discoveries and permission requests, in Polish or English, as you write. The voice runs on your own machine, also when the agent works on a VPS. Paste this to Claude Code (Desktop, VS Code or terminal), Codex or Antigravity:
 
-**[Install and use Live Voice](docs/live-voice.md)**, or paste this to your agent:
+```text
+Set up Wilga Live Voice, so that you can talk to me. Download this guide with curl, read all of it and follow it:
+https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/v0.5.0-beta.1/plugin/INSTALL.md
+```
 
-> Help me install Wilga Live Voice. Follow https://github.com/Kamil-Krawiec/wilga-tts-server/blob/v0.5.0-beta.1/docs/live-voice.md and stop if that tag is missing. Ask where you run and where I want the sound. Show me the plan and wait for my approval. Never change SSH settings or grant permissions for me.
+It shows a plan and waits for your yes. Then type `/wilga:on` in a new Claude Code conversation. **[How to use Live Voice](docs/live-voice.md)**
 
 ## What it does
 
