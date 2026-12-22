@@ -820,6 +820,10 @@ def test_status_shows_counts_and_no_text(receiver):
     _, log, env = receiver
     say.send(item(text="Tajne zdanie."))
     lines(log, 1)
+    # The player has logged the clip; the receiver counts it once the player ends.
+    status, deadline = Path(env["WILGA_HOME"]) / "status.json", time.monotonic() + 5
+    while "played" not in status.read_text() and time.monotonic() < deadline:
+        time.sleep(0.05)
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--status"], env=env, capture_output=True, text=True
     )
