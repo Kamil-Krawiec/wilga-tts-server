@@ -14,6 +14,7 @@ uv run pytest                    # tests (all layers)
 uv run pytest -m "not integration"  # unit and stubbed tests only
 uv run pytest -m integration     # real Wilga (downloads models on first run)
 docker build -t wilga-tts-server:smoke . && WILGA_IMAGE=wilga-tts-server:smoke uv run pytest -m image  # image smoke test
+uv run --no-project --python 3.14 --with pytest pytest tests/test_wilga_*.py  # plugin tests on another Python (CI: 3.13, 3.14, 3.15)
 uv run ruff check .              # lint
 uv run ruff format .             # format (CI uses --check)
 uv run python -m wilga_tts_server  # run the HTTP server on HOST:PORT (default 127.0.0.1:8000; no key needed there without API_KEY)
