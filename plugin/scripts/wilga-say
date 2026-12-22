@@ -913,8 +913,9 @@ def frame(kind: str, text: str, cwd: str, source: str, spoken: str | None = None
     }
 
 
-def send(item: dict, wait: float | None = None) -> dict:
-    """The receiver's answer to one frame: {"status": …}; "unavailable" when none answers."""
+def send(item: dict, wait: float | None = None, consent=lambda: True) -> dict:
+    """The receiver's answer to one frame: {"status": …}; "unavailable" when none answers, "off"
+    when there is no `consent()` any more after all the waiting, just before the text goes."""
     data = json.dumps(item, ensure_ascii=False).encode() + b"\n"
     remote = role() == "remote"
     deadline = time.monotonic() + SEND_TIMEOUT
@@ -946,6 +947,8 @@ def send(item: dict, wait: float | None = None) -> dict:
                     break
         else:
             return {"status": "unavailable"}  # no forward, or no receiver behind any
+        if not consent():
+            return {"status": "off"}
         try:  # from here on only this one: another could say it twice
             sock.sendall(data)
             line = read_line(sock, 512, time.monotonic() + (wait or SEND_TIMEOUT))
@@ -967,7 +970,10 @@ def say_aloud(
         silent = answer["status"] == "unavailable" and "reason" not in answer
         return silent and bool(by_user or level(session))
 
-    answer = send(item, wait)
+    def consent() -> bool:  # the user asks for a test; without a session there is no switch
+        return not session or item["kind"] == "test" or bool(level(session))
+
+    answer = send(item, wait, consent)
     if not unheard() or not (started := wake(by_user)):
         return answer
     deadline = time.monotonic() + (LAUNCH_WAIT if by_user else START_WAIT)
@@ -975,7 +981,7 @@ def say_aloud(
         if started.poll() is not None and receiver_pid() is None:
             break  # it ended: its log says why
         time.sleep(0.1)
-        answer = send(item, wait)
+        answer = send(item, wait, consent)
     return answer
 
 
@@ -1548,7 +1554,8 @@ def say_tool(text: str, meta: object = None) -> tuple[str, bool]:
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     spoken = spoken_language(text, session)
     item = frame("say", text, cwd, source_of(session), spoken)
-    status = say_aloud(item, session)["status"]
+    # A call from /wilga:test needs no voice on, and does not start Wilga.
+    status = say_aloud(item, None if test else session)["status"]
     return SAID.get(status, "Not spoken. Carry on without it."), False
 
 

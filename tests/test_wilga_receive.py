@@ -353,7 +353,8 @@ def serve_unix(path, frames=None, answer=lambda: {"status": "queued"}):
                 return
             with conn:
                 conn.sendall(b" ")
-                data = conn.recv(4096)
+                if not (data := conn.recv(4096)):
+                    continue
                 if frames is not None:
                     frames.append(json.loads(data))
                 conn.sendall(json.dumps(answer()).encode() + b"\n")
@@ -861,6 +862,7 @@ def test_a_remote_session_reaches_the_receiver_through_a_forward(receiver, home,
     threading.Thread(target=relay, daemon=True).start()
     say.HOME = remote
     try:
+        say.turn("normal", "session")
         say.deliver("stop", line, "/srv/shop", "session")
     finally:
         say.HOME = home

@@ -8,6 +8,7 @@ plays the receiver, so nothing plays and no server is needed.
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -839,7 +840,7 @@ def test_a_sentence_that_waits_for_wilga_is_dropped_when_the_voice_goes_off(home
     say.turn("normal", SESSION)
     sent = []
 
-    def send(item, wait=None):
+    def send(item, *_):
         sent.append(item)
         if len(sent) == 2:
             say.turn(None, SESSION)
@@ -849,11 +850,69 @@ def test_a_sentence_that_waits_for_wilga_is_dropped_when_the_voice_goes_off(home
     monkeypatch.setattr(say, "send", send)
     monkeypatch.setattr(say, "wake", lambda by_user: starting)
     try:
-        assert say.say_aloud({}, SESSION) == {"status": "unavailable"}
+        assert say.say_aloud({"kind": "say"}, SESSION) == {"status": "unavailable"}
         assert len(sent) == 2
     finally:
         starting.kill()
         starting.wait()
+
+
+def end_voice(home, ending):
+    if ending == "off":
+        command(home, "off")
+    elif ending == "end":
+        hook(home, "SessionEnd", {"reason": "other"})
+    elif ending == "resume":  # after a crash
+        hook(home, "SessionStart", {"source": "resume"})
+
+
+@pytest.mark.parametrize("path", ["tool", "stop hook"])
+@pytest.mark.parametrize("ending", ["off", "end", "resume", None])
+@pytest.mark.parametrize("pause", ["before a retry", "before the receiver speaks"])
+def test_no_text_leaves_after_the_voice_went_off_in_a_pause(home, monkeypatch, path, ending, pause):
+    """Whatever the sender waits for, it looks again just before the text goes."""
+    frames, servers, starting = [], [], subprocess.Popen(["sleep", "30"])
+    monkeypatch.setattr(say, "HOME", home)
+    monkeypatch.setattr(say, "wake", lambda by_user: starting)
+    request = allowed(home, "Opóźnione.")["params"]
+
+    def receiver():
+        servers.append(serve_unix(home / "play.sock", frames))
+
+    if pause == "before a retry":
+        sleep = time.sleep
+
+        def nap(seconds):
+            monkeypatch.setattr(say.time, "sleep", sleep)
+            end_voice(home, ending)
+            receiver()
+
+        monkeypatch.setattr(say.time, "sleep", nap)
+    else:
+        receiver()
+        wait = select.select
+
+        def greeted(*args):
+            ready = wait(*args)
+            monkeypatch.setattr(say.select, "select", wait)
+            end_voice(home, ending)
+            return ready
+
+        monkeypatch.setattr(say.select, "select", greeted)
+    try:
+        if path == "tool":
+            reply, _ = say.say_tool("Opóźnione.", request["_meta"])
+            assert reply == say.SAID["off" if ending else "queued"]
+        else:
+            say.deliver("stop", "Opóźnione.", "/home/me/shop-api", SESSION)
+        assert servers  # the pause did happen
+        time.sleep(0.2)
+        assert [frame["text"] for frame in frames] == ([] if ending else ["Opóźnione."])
+    finally:
+        starting.kill()
+        starting.wait()
+        for server in servers:
+            server.close()
 
 
 # /wilga:test before /wilga:on: one deliberate test call, so Claude Code can ask for consent.
