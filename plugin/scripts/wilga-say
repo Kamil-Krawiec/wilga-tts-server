@@ -596,8 +596,6 @@ def last_log_line(name: str = "service.log") -> str:
         with os.fdopen(opened, errors="replace") as log:
             lines = log.read().split("\n")
         text = next((line for line in reversed(lines) if line.strip()), "")
-        if "invalid choice" in text:  # copies from before the background receiver
-            return "Run /wilga:setup local again to update it."
         return plain(text)[:300]
     return ""
 

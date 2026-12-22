@@ -530,11 +530,6 @@ def test_uvx_is_found_outside_path(mac):
     until(lambda: mac.state() == "ready")
 
 
-def test_old_copies_ask_for_the_setup(mac):
-    (mac.base / "bin/wilga").write_text("#!/bin/sh\necho \"error: invalid choice: '$1'\" >&2\n")
-    assert "Run /wilga:setup local again to update it." in mac.command("on")
-
-
 def test_the_key_and_the_chats_secrets_stay_private(mac):
     mac.command("on", WILGA_VOICE="james")
     until(lambda: mac.state() == "ready")

@@ -210,17 +210,9 @@ Delete the temporary folders you made. If you changed `~/.ssh/config`, say where
 
 Do steps 1 to 3 again with the new guide, **first on the computer with the speakers, then on the VPS**: an old VPS works with a new computer, but a new VPS stays silent with an old one. Setup replaces its own files. Then, on the computer with the speakers:
 
-1. An earlier version left a voice connection running on its own. Close it; this looks at each process before it ends it:
-
-    ```sh
-    ls ~/.wilga | sed -n 's/^tunnel-\([0-9][0-9]*\)$/\1/p' | while read -r pid; do
-      ps -ww -o command= -p "$pid" | grep -q '^/usr/bin/ssh -N .*\.wilga/play\.sock' && kill "$pid"
-    done
-    ```
-
-2. Run `~/.wilga/bin/wilga shutdown`, then step 4, so that the test starts the new version.
-3. With a VPS, do step 5 once both are updated. The user connects VS Code again.
-4. Do step 6. Conversations opened before the update keep the old tool: the user opens a **new** one.
+1. Run `~/.wilga/bin/wilga shutdown`, then step 4, so that the test starts the new version.
+2. With a VPS, do step 5 once both are updated. The user connects VS Code again.
+3. Do step 6. Conversations opened before the update keep the old tool: the user opens a **new** one.
 
 ## Uninstall
 
