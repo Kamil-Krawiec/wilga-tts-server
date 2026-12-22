@@ -466,6 +466,25 @@ def stop_wilga():
     stop_server()
 
 
+def stop_for_good():
+    """Stop Wilga and leave OFF, so that no conversation starts it again; only the user does.
+
+    OFF comes first, for what is said meanwhile, and goes again when Wilga did not stop."""
+    try:
+        os.close(os.open(OFF, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))  # follows no link
+        new = True
+    except FileExistsError:
+        new = False
+        if not mine(OFF):
+            sys.exit(f"{OFF} is not a file of yours (a link?). Remove it, then repeat.")
+    try:
+        stop_wilga()
+    except BaseException:
+        if new:
+            OFF.unlink(missing_ok=True)
+        raise
+
+
 UNKNOWN = "Cannot tell which process to stop. Wait a moment and repeat."
 
 
@@ -534,10 +553,8 @@ def uninstall(apply, models):
     if os.path.lexists(BASE) and not mine(BASE, stat.S_ISDIR):
         sys.exit(f"{BASE} is not a folder of yours (a link?). Nothing was changed.")
     remote = mine(ROLE) and ROLE.read_text(errors="replace").strip() == "remote"
-    if apply:
-        if mine(BASE, stat.S_ISDIR):
-            OFF.touch()  # a conversation must not start it again meanwhile
-        stop_wilga()
+    if apply and mine(BASE, stat.S_ISDIR):
+        stop_for_good()
     files, folders, other = wilga_files()
     state, clips, mute = state_files()
     link = LINK.is_symlink() and os.readlink(LINK) == str(BIN / "wilga")
@@ -649,9 +666,8 @@ def shutdown():
         print("Nothing of Wilga runs in the background here. On the computer with the speakers")
         print("use /wilga:shutdown in a conversation, or wilga shutdown in a terminal.")
         return
-    OFF.touch()
     running = any(held(BASE / name) is not None for name in ("receiver.lock", "server.lock"))
-    stop_wilga()
+    stop_for_good()
     print("Wilga is shut down and its memory is free." if running else "Wilga was not running.")
     print(f"It stays off until {STARTERS}.")
 
@@ -686,7 +702,7 @@ def main():
         try:
             start(args.existing)
         except KeyboardInterrupt:
-            OFF.touch()
+            stop_for_good()
             print(f"\nWilga stays off until {STARTERS}.")
     elif "run" in args:
         args.run()

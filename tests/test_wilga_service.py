@@ -592,6 +592,14 @@ def test_speech_during_a_wilga_start_does_not_get_in_its_way(mac):
     process.wait(timeout=10)
 
 
+def test_ctrl_c_does_not_write_through_a_link(mac):
+    process = foreground(mac, WILGA_URL=f"http://127.0.0.1:{free_port()}")
+    (mac.base / "off").symlink_to(mac.home / "outside")
+    process.send_signal(signal.SIGINT)
+    assert "off is not a file of yours" in process.communicate(timeout=10)[0]
+    assert not (mac.home / "outside").exists() and not mac.processes()
+
+
 def test_a_second_wilga_start_leaves_the_first_alone(mac):
     env = {"WILGA_URL": f"http://127.0.0.1:{free_port()}"}
     first = foreground(mac, **env)

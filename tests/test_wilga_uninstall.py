@@ -394,6 +394,32 @@ def test_an_existing_server_keeps_running(home):
         server.wait()
 
 
+@pytest.mark.parametrize("args", [["uninstall", "--apply"], ["shutdown"]])
+@pytest.mark.parametrize("exists", [True, False])
+def test_a_linked_off_is_not_followed(home, args, exists):
+    base, target = used(home), home / "outside"
+    if exists:
+        target.write_text("mine")
+        os.utime(target, (1, 1))
+    (base / "off").symlink_to(target)
+    result = wilga(home, *args)
+    assert result.returncode != 0 and f"{base / 'off'} is not a file of yours" in result.stderr
+    assert target.exists() == exists and (not exists or target.stat().st_mtime == 1)
+    assert (base / "role").exists()
+
+
+@pytest.mark.parametrize("args", [["uninstall", "--apply"], ["shutdown"]])
+@pytest.mark.parametrize("before", [True, False])
+def test_a_failed_stop_does_not_keep_wilga_off(home, args, before):
+    base = used(home)
+    if before:  # shut down earlier: that stays
+        (base / "off").touch()
+    with open(base / "receiver.lock") as lock:  # held by a process nobody can name
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert "Cannot tell which process to stop." in wilga(home, *args).stderr
+    assert (base / "off").exists() == before
+
+
 @pytest.mark.parametrize("name", ["receiver.lock", "server.lock"])
 @pytest.mark.parametrize("is_held", [True, False])
 def test_a_stranger_with_a_recorded_number_is_never_stopped(home, name, is_held):
