@@ -5,6 +5,7 @@ server and a fake player, and a thread plays sshd's part for a remote forward. N
 no Wilga, no TCP listener.
 """
 
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
@@ -292,6 +293,34 @@ def test_parse_refuses_anything_but_a_frame(frame):
 
 def test_parse_takes_a_frame():
     assert say.parse(json.dumps(item(), ensure_ascii=False).encode()) == item()
+
+
+# The lock names the receiver. A check of it must not look like a receiver, nor stop one.
+
+
+@pytest.fixture
+def stranger(home):
+    """Another program whose process id a crashed receiver left in the lock file."""
+    process = subprocess.Popen(["sleep", "60"])
+    (home / "receiver.lock").write_text(str(process.pid))
+    yield process
+    process.kill()
+    process.wait()
+
+
+def test_two_checks_at_once_find_no_receiver(home, stranger):
+    with open(home / "receiver.lock") as other:
+        fcntl.flock(other, fcntl.LOCK_SH)  # what a check holds
+        assert say.receiver_pid() is None
+
+
+def test_no_signal_goes_to_a_stranger(home, stranger):
+    """Also when a new receiver has the lock but has not written its own number yet."""
+    with open(home / "receiver.lock") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        assert say.signal_receiver() is False
+        time.sleep(0.2)
+        assert stranger.poll() is None
 
 
 # The client side: which socket, and when it may play itself.
@@ -717,6 +746,23 @@ def test_muting_cuts_the_clip(receiver, home):
     time.sleep(1)
     assert not log.exists()
     assert say.send(item(text="Inne.", source="b"))["status"] == "muted"
+
+
+def test_a_slow_check_does_not_stop_a_receiver_from_starting(home, receiver):
+    process, _, env = receiver
+    process.send_signal(signal.SIGINT)
+    process.wait(timeout=5)
+    with open(home / "receiver.lock") as check:
+        fcntl.flock(check, fcntl.LOCK_SH)
+        threading.Timer(1, fcntl.flock, (check, fcntl.LOCK_UN)).start()
+        again = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "--listen"], env=env, stdout=subprocess.PIPE, text=True
+        )
+        try:
+            assert again.stdout.readline().startswith("Wilga: listening on")
+        finally:
+            again.send_signal(signal.SIGINT)
+            again.wait(timeout=5)
 
 
 def test_a_second_receiver_exits(receiver):

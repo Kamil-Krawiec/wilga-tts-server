@@ -179,7 +179,9 @@ def server_lock(patience=0, wanted=lambda: True):
             except BlockingIOError:
                 if orphaned("server.lock"):
                     stop_server()
-                elif time.monotonic() >= deadline or not wanted():
+                elif not wanted() or (
+                    time.monotonic() >= deadline and held(BASE / "server.lock") is not None
+                ):  # not when only a check holds the lock, for a moment
                     sys.exit("Another Wilga server still runs. Stop it with wilga shutdown.")
                 time.sleep(0.1)
         os.ftruncate(lock, 0)
@@ -428,7 +430,8 @@ def held(path):
         return None
     with path.open() as file:
         try:
-            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # Shared, so that two checks at once do not take each other for that process.
+            fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             text = file.read().strip()
             return int(text) if text.isdigit() else 0

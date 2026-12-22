@@ -563,14 +563,21 @@ def last_log_line() -> str:
     return ""
 
 
+def command_of(pid: int | str) -> str | None:
+    """The command line of a process, empty when it is gone; None when ps does not run."""
+    ps = ["ps", "-ww", "-o", "command=", "-p", str(pid)]
+    try:
+        return subprocess.run(ps, capture_output=True, text=True, errors="replace").stdout
+    except OSError:
+        return None
+
+
 def tunnel_open() -> bool:
     """Whether a `wilga ssh` started on this computer still runs."""
     found = False
     for path in HOME.glob("tunnel-*"):
-        ps = ["ps", "-ww", "-o", "command=", "-p", path.name[7:]]
-        try:
-            command = subprocess.run(ps, capture_output=True, text=True).stdout
-        except OSError:
+        command = command_of(path.name[7:])
+        if command is None:
             return True  # cannot tell: stay, the server is stopped anyway
         if f":{HOME / 'play.sock'}" in command:
             found = True
@@ -1302,8 +1309,9 @@ def listen(service: bool = False, child: bool = False) -> int:
             break
         except BlockingIOError:
             # Without its socket the other one is ending, and a sentence may wait for this one.
-            # A status check holds the lock too, only for a moment.
-            patience = 15 if service and not own_socket(path) else 0.3
+            # A check holds the lock too, for a moment; then receiver_pid() finds no receiver.
+            ending = service and not own_socket(path)
+            patience = 15 if ending or receiver_pid() is None else 0.3
             if time.monotonic() - began > patience:
                 print("Wilga: another receiver is already running.", flush=True)
                 return 2
@@ -1378,7 +1386,8 @@ def receiver_pid() -> int | None:
     try:
         with open(HOME / "receiver.lock") as lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                # Shared, so that two checks at once do not take each other for the receiver.
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
                 return int(lock.read().strip() or 0) or None
             return None  # the lock was free: nobody runs
@@ -1386,10 +1395,13 @@ def receiver_pid() -> int | None:
         return None
 
 
-def signal_receiver() -> bool:
-    if pid := receiver_pid():
+def signal_receiver(number: int = signal.SIGUSR1) -> bool:
+    """Signal the receiver, never another program: a receiver that has just taken the lock may
+    not have replaced the number of a crashed one yet."""
+    pid = receiver_pid()
+    if pid and "wilga-say --listen" in (command_of(pid) or ""):
         with contextlib.suppress(OSError):
-            os.kill(pid, signal.SIGUSR1)
+            os.kill(pid, number)
             return True
     return False
 

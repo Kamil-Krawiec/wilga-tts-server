@@ -4,6 +4,7 @@ Real processes in a HOME of their own: the hooks as Claude Code runs them, the l
 receiver and `wilga serve`. A stand-in for uvx is the server and a fake player is the speaker.
 """
 
+import fcntl
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -588,6 +590,17 @@ def test_speech_during_a_wilga_start_does_not_get_in_its_way(mac):
     assert mac.command("test").startswith("OK:")
     servers = [line for line in mac.processes().values() if "--sd-activate" in line]
     assert len(servers) == 1
+    process.send_signal(signal.SIGINT)
+    process.wait(timeout=10)
+
+
+def test_a_slow_check_does_not_stop_wilga_start(mac):
+    (mac.base / "server.lock").touch(mode=0o600)
+    with open(mac.base / "server.lock") as check:
+        fcntl.flock(check, fcntl.LOCK_SH)
+        threading.Timer(1, fcntl.flock, (check, fcntl.LOCK_UN)).start()
+        process = foreground(mac, WILGA_URL=f"http://127.0.0.1:{free_port()}")
+    assert process.poll() is None, process.communicate()[0]
     process.send_signal(signal.SIGINT)
     process.wait(timeout=10)
 

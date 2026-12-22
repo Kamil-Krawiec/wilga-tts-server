@@ -421,6 +421,16 @@ def test_a_failed_stop_does_not_keep_wilga_off(home, args, before):
 
 
 @pytest.mark.parametrize("name", ["receiver.lock", "server.lock"])
+def test_a_check_is_not_a_running_process(home, name):
+    base = used(home)
+    with open(base / name) as other:
+        fcntl.flock(other, fcntl.LOCK_SH)  # what a check holds
+        assert "Stop " not in wilga(home, "uninstall").stdout
+        result = wilga(home, "uninstall", "--apply")
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("name", ["receiver.lock", "server.lock"])
 @pytest.mark.parametrize("is_held", [True, False])
 def test_a_stranger_with_a_recorded_number_is_never_stopped(home, name, is_held):
     """A number left in a lock file may belong to another process by now."""
