@@ -632,6 +632,13 @@ def uninstall(apply, models):
             print(f"Close the voice connection (process {number}).")
     verb = "Removed" if apply else "Remove"
     failed = []
+    if weights and models and uvx:
+        # Hugging Face's own tool: it knows which files another model shares.
+        print(f"{verb} the Wilga models in {weights.parent}", flush=True)
+        command = [uvx, "--python", "3.12", "--from", SERVER]
+        command += ["hf", "cache", "rm", "model/lion-ai/wilga", "--yes"]
+        if apply and subprocess.run(command, stdin=subprocess.DEVNULL).returncode:
+            failed.append(f"{weights}: the models were not removed")
     for path in removable:
         if apply:
             try:
@@ -646,13 +653,6 @@ def uninstall(apply, models):
         for folder in [*folders, state]:
             with contextlib.suppress(OSError):  # not empty: something in it is not Wilga's
                 folder.rmdir()
-    if weights and models and uvx:
-        # Hugging Face's own tool: it knows which files another model shares.
-        print(f"{verb} the Wilga models in {weights.parent}", flush=True)
-        command = [uvx, "--python", "3.12", "--from", SERVER]
-        command += ["hf", "cache", "rm", "model/lion-ai/wilga", "--yes"]
-        if apply and subprocess.run(command, stdin=subprocess.DEVNULL).returncode:
-            failed.append(f"{weights}: the models were not removed")
     if not removable and not (weights and models):
         print("Nothing of Wilga to remove here.")
 

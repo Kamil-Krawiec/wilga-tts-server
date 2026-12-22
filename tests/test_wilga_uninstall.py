@@ -17,6 +17,7 @@ SESSION = "0d3c5a52-1f43-4c1f-9b8e-2f1c7a3e9b10"
 # Stands in for uvx, which runs Hugging Face's tool. The processes are in test_wilga_service.py.
 UVX = f"""#!{sys.executable}
 import os, sys
+assert os.path.exists(os.environ['HOME'] + '/.wilga/bin/wilga') or 'HF_EXIT' in os.environ
 open(os.environ['HOME'] + '/hf.log', 'w').write(' '.join(sys.argv[1:]))
 sys.exit(int(os.environ.get('HF_EXIT', '0')))
 """
@@ -285,6 +286,7 @@ def test_models_stay_unless_asked(home):
 
 
 def test_models_go_through_hugging_faces_own_tool(home):
+    used(home)
     folder = weights(home)
     assert "Remove the Wilga models" in wilga(home, "uninstall", "--models").stdout
     assert not (home / "hf.log").exists()  # only a plan
