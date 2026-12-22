@@ -651,7 +651,7 @@ def serve():
 
     env = {}
     try:
-        if not models_folder():
+        if not models_folder() and find_uvx():
             tell(downloading=True)
         with launch("127.0.0.1", 0, env, wanted, sys.stderr, patience=10) as child:
             tell(url=env["WILGA_URL"], key=env["WILGA_API_KEY"])

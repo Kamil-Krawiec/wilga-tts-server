@@ -394,11 +394,21 @@ def test_a_failed_start_is_explained_and_tried_again(mac):
     assert mac.answers("Trzecie.") == ""
 
 
-def test_without_uv_the_user_learns_what_to_install(mac):
+def test_a_failed_first_start_is_not_called_a_download(mac):
+    shutil.rmtree(mac.home / ".cache")
+    (mac.home / "fail").touch()
+    assert "Note: Wilga could not start its server. Wilga did not start." in mac.command("on")
+
+
+@pytest.mark.parametrize("models", [True, False])
+def test_without_uv_the_user_learns_what_to_install(mac, models):
+    if not models:
+        shutil.rmtree(mac.home / ".cache")
     if any(Path(folder, "uvx").exists() for folder in ("/opt/homebrew/bin", "/usr/local/bin")):
         pytest.skip("uvx is installed for the whole computer")
     (mac.home / "tools/uvx").unlink()
     assert "Note: Wilga could not start its server. Install uv" in mac.command("on")
+    assert list(json.loads(mac.wilga("serve").stdout)) == ["error"]  # never "downloading"
 
 
 def test_uvx_is_found_outside_path(mac):

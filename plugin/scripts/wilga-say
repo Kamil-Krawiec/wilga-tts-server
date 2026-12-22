@@ -514,7 +514,7 @@ def start_for_user() -> str:
             time.sleep(0.3)  # until it says that it starts
     deadline = time.monotonic() + START_WAIT
     while fresh and time.monotonic() < deadline:
-        if service_state().get("state") in ("ready", "failed", "downloading"):
+        if service_state().get("state") in ("ready", "failed"):
             break
         time.sleep(0.1)
     if problem := service_problem():
