@@ -26,9 +26,8 @@ One computer has the speakers. Wilga makes and plays the voice there, in the bac
 
 ```sh
 uname -sm; python3 --version
-command -v uv uvx || ls ~/.local/bin/uvx ~/.cargo/bin/uvx /opt/homebrew/bin/uvx /usr/local/bin/uvx
-command -v afplay paplay aplay ffplay; command -v ps
-ls ~/.wilga 2>/dev/null
+for name in uvx afplay paplay aplay ffplay ps curl git; do command -v $name; done
+ls ~/.local/bin/uvx ~/.cargo/bin/uvx /opt/homebrew/bin/uvx /usr/local/bin/uvx; ls ~/.wilga
 ```
 
 | Needed | If it is missing |
@@ -37,7 +36,7 @@ ls ~/.wilga 2>/dev/null
 | `python3` 3.9 or newer | Offer to install it. |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | Offer to install it, as part of the plan. |
 | One player: `afplay` (part of macOS), `paplay`, `aplay` or `ffplay` | On Linux offer `pulseaudio-utils`, `alsa-utils` or `ffmpeg`. |
-| `ps` | On Linux offer `procps`. |
+| `ps`, `curl`, and `git` for Claude Code | Offer to install it. On Linux `ps` is in `procps`. |
 | About 300 MB of disk, and 0.5 GB of memory while it speaks | |
 
 **Claude Code only:** find the command. Claude Desktop and the VS Code extension bring their own `claude`, which is often not on PATH.
@@ -54,13 +53,13 @@ Note the `name` of every marketplace whose `url` or `repo` is `Kamil-Krawiec/wil
 ```sh
 ssh -o BatchMode=yes ALIAS sh -s <<'END'
 uname -sm; python3 --version; echo "HOME=$HOME"; ls -d ~/.wilga
-command -v claude codex agy git curl
+for name in claude codex agy git curl; do command -v $name; done
 ls -t ~/.local/bin/claude ~/.local/bin/codex ~/.local/bin/agy
 ls -t ~/.*-server*/extensions/anthropic.claude-code-*/resources/native-binary/claude | head -1
 END
 ```
 
-"No such file" lines are normal. On the VPS, `CLAUDE` is the first of these that exists: `claude` on PATH, `~/.local/bin/claude`, or the file inside the VS Code extension (the last line). They share the same settings. It also needs `python3` 3.9 or newer.
+"No such file" lines are normal, here and above. On the VPS, `CLAUDE` is the first of these that exists: `claude` on PATH, `~/.local/bin/claude`, or the file inside the VS Code extension (the last line). They share the same settings. The VPS also needs `python3` 3.9 or newer.
 
 If `ssh` fails because it needs a password or a new host key, do not work around it. Set up this computer first, then use [Only the VPS](#only-the-vps).
 
@@ -84,7 +83,7 @@ python3 -I DIR/wilga-setup remote    # on the VPS
 Tell the user in a few lines, for each machine: what you install and where, what step 3 replaces, the downloads (about 270 MB, only on the computer with the speakers), and that it runs in the background only while needed. Add:
 
 - The Wilga voices are for **non-commercial use only** (CC BY-NC 4.0).
-- Claude Code stays silent in every conversation until the user types `/wilga:on` in it.
+- Claude Code stays silent in every conversation until the user types `/wilga:on` in it. During the installation it warns that a hook reads every prompt: the hook notes only whether you write in Polish or English, never the text.
 - **Codex and Antigravity have no such switch: every conversation there may speak.** Ask for a separate yes to this.
 - To undo everything, they can ask you to uninstall it.
 
@@ -106,6 +105,14 @@ CLAUDE plugin install wilga --marketplace "https://github.com/Kamil-Krawiec/wilg
 ```sh
 codex mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp --every-chat
 agy mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp --every-chat
+```
+
+Without an instruction these agents do not use the tool. Add this to the end of `~/.codex/AGENTS.md` for Codex or `~/.gemini/GEMINI.md` for Antigravity. Show it in the plan too, and keep the rest of the file.
+
+```markdown
+## Wilga voice
+
+The user hears you through the `wilga_say` tool, and the voice is on in every conversation. Call it with one short sentence when you find something that matters or need the user, and once with the result before your final reply. Write it for the ear, in Polish or English as the user writes: no code, paths, links or secrets.
 ```
 
 ## 4. Test the voice
@@ -151,7 +158,7 @@ If the connection fails with "remote port forwarding failed", the VPS does not a
 
 - **Claude Code:** open a **new** conversation, because this one does not have the plugin yet, and type `/wilga:on`. The first time you want to speak, Claude Code asks about the tool `wilga_say`; they can allow this one tool for good. `/wilga:off` makes the conversation silent again.
 - **On the VPS** it is the same, in a new conversation there. After sleep, a restart or a network failure the connection is gone: they can ask you to reconnect Wilga.
-- **Codex or Antigravity:** open a new conversation. To silence it, they can ask you to run `~/.wilga/bin/wilga mute`; the same command turns it back on.
+- **Codex or Antigravity:** open a new conversation. The first time you want to speak, the client may ask about the tool `wilga_say`. To silence it, they can ask you to run `~/.wilga/bin/wilga mute`; the same command turns it back on.
 - More is on the [user page](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/REF/docs/live-voice.md).
 
 Delete the temporary folders you made.
@@ -176,7 +183,7 @@ Run `~/.wilga/bin/wilga test`, then step 5. The address of the VPS and its `HOME
     It removes only Wilga's own files and lists what stays. The downloaded voices stay too; add `--models` only if the user wants them gone.
 3. Close the connections. For each file `~/.wilga/tunnel-NUMBER`, check with `ps -o command= -p NUMBER` that it is `ssh` with `.wilga/play.sock`, then `kill NUMBER`.
 4. Run the plans again with `--apply`, first on the VPS.
-5. Remove the plugin: `CLAUDE plugin marketplace remove NAME`, with the name from step 1, on each machine. In Codex or Antigravity: `codex mcp remove wilga` or `agy mcp remove wilga`.
+5. Remove the plugin: `CLAUDE plugin marketplace remove NAME`, with the name from step 1, on each machine. In Codex or Antigravity: `codex mcp remove wilga` or `agy mcp remove wilga`, and delete the "Wilga voice" section you find in the file from step 3.
 6. Pass on what is left for the user, such as the saved permission in `/permissions`. Do not delete anything else.
 
 ## Only the VPS
