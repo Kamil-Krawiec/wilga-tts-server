@@ -158,6 +158,19 @@ def test_new_resumed_and_cleared_conversations_start_silent(home):
         assert not (home / "on" / SESSION).exists()
 
 
+@pytest.mark.parametrize("reason", ["clear", "resume", "logout", "prompt_input_exit", "other"])
+def test_a_conversation_that_ends_leaves_nothing_and_touches_no_other(home, reason):
+    folders = ("on", "lang", "test")
+    for folder in folders:
+        (home / folder).mkdir(mode=0o700)
+        for session in (SESSION, "other"):
+            (home / folder / session).write_text("normal")
+    assert hook(home, "SessionEnd", {"hook_event_name": "SessionEnd", "reason": reason}) == ""
+    for folder in folders:
+        assert [path.name for path in (home / folder).iterdir()] == ["other"]
+    hook(home, "SessionEnd", {"hook_event_name": "SessionEnd", "reason": reason})  # nothing left
+
+
 def test_a_compacted_conversation_gets_its_instruction_again(home):
     start = {"hook_event_name": "SessionStart", "source": "compact"}
     assert hook(home, "SessionStart", start) == ""

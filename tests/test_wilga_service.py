@@ -269,6 +269,28 @@ def test_the_idle_time_counts_from_the_end_of_the_sound(mac):
     until(lambda: not mac.processes())
 
 
+@pytest.mark.parametrize("ending", ["off", "end"])
+def test_a_conversation_that_stops_leaves_the_other_one_speaking(mac, ending):
+    for session in (SESSION, OTHER):
+        mac.command("on", session=session)
+    until(lambda: mac.state() == "ready")
+    mac.answers("Mówi A.")
+    mac.answers("Mówi B.", session=OTHER)
+    until(lambda: sorted(mac.lines("spoken")) == ["Mówi A.", "Mówi B."])
+    if ending == "off":
+        mac.command("off")
+    else:
+        (hook,) = HOOKS["SessionEnd"][0]["hooks"]
+        mac.sh(hook["command"], {"session_id": SESSION, "reason": "prompt_input_exit"})
+    assert [path.name for path in (mac.base / "on").iterdir()] == [OTHER]
+    mac.answers("Nie.")
+    assert "Not spoken" in mac.tool("Też nie.")
+    mac.answers("Dalej mówi B.", session=OTHER)
+    until(lambda: "Dalej mówi B." in mac.lines("spoken"))
+    time.sleep(0.5)
+    assert len(mac.lines("spoken")) == 3 and len(mac.starts()) == 1
+
+
 def pausing_plugin(mac):
     """The plugin on a slow connection: its first sentence arrives 1.5 s after it connects."""
     copy = mac.home / "slow"

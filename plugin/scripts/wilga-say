@@ -680,6 +680,14 @@ def session_start(stdin: str) -> str:
     return ""
 
 
+def session_end(stdin: str) -> None:
+    """The SessionEnd hook: forget this conversation. After a crash session_start does it."""
+    session = session_id((payload_of([], stdin) or {}).get("session_id"))
+    for folder in ("on", "lang", "test") if session else ():
+        with contextlib.suppress(OSError):
+            (HOME / folder / session).unlink()
+
+
 def leave(folder: str, name: str, value: str) -> None:
     """Write a one-time note (a grant or a test ticket) in a private folder; drop stale ones."""
     path = HOME / folder
@@ -1861,6 +1869,7 @@ def main(argv: list[str]) -> None:
         ["--context"],
         ["--gate"],
         ["--prompt"],
+        ["--end"],
     )  # hooks that get their event on stdin
     stdin = "" if (argv and not hooked) or sys.stdin.isatty() else sys.stdin.read()
     if argv == ["--context"]:  # the SessionStart hook
@@ -1874,6 +1883,9 @@ def main(argv: list[str]) -> None:
         if text := hint(stdin):
             print(json.dumps({"systemMessage": text}))
         note_language(stdin)
+        return
+    if argv == ["--end"]:  # the SessionEnd hook
+        session_end(stdin)
         return
     payload = payload_of(argv, stdin) or {}
     session = None
