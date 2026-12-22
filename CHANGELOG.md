@@ -22,6 +22,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - `/wilga:mute` and `/wilga:stop` also cut a clip that is already playing.
 - The beta is installed from the `wilga-live-beta` marketplace at the `v0.5.0-beta.1` tag; the stable plugin stays `wilga@wilga-tts-server`.
 
+### Fixed
+
+- `wilga-say` no longer reads aloud a `🔊` line from a code block (fenced, also when nobody closed it, or indented). It speaks the last `🔊` line outside code.
+
 ## [0.4.1] - 2026-12-18
 
 ### Added

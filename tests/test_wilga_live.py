@@ -254,6 +254,50 @@ def test_stop_without_a_speaker_line_is_silent_when_the_voice_is_on(home, receiv
     assert receiver == []  # no first-sentence fallback: it would repeat the updates
 
 
+@pytest.mark.parametrize(
+    "block",
+    [
+        "```\n🔊 Z kodu.\n```",
+        "```md\n🔊 Z kodu.\n```\nKoniec.",
+        "~~~\n🔊 Z kodu.\n~~~",
+        "````\n```\n🔊 Z kodu.\n```\n🔊 Z kodu.\n````",  # a longer fence holds a shorter one
+        "```\n~~~\n🔊 Z kodu.\n```",  # the other mark does not close it
+        "```\n🔊 Z kodu.",  # never closed
+        "```\n``` sh\n🔊 Z kodu.",  # a closing fence has no language
+        "> ```\n> 🔊 Z kodu.\n> ```",
+        "- krok:\n  ```\n  🔊 Z kodu.\n  ```",
+        "1. ```\n   🔊 Z kodu.\n   ```",
+        "Przykład:\n\n    🔊 Z kodu.",  # an indented block
+        "```\r\n🔊 Z kodu.\r\n```\r\n",
+    ],
+)
+def test_a_speaker_line_in_a_code_block_is_not_spoken(block):
+    assert say.speaker_line(block) == ""
+    assert say.speaker_line(f"🔊 Prawdziwa.\n\n{block}") == "Prawdziwa."
+    assert "Z kodu" not in say.summary(block)  # Codex: nor as its fallback
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        "```\n🔊 Z kodu.\n```",
+        "~~~sh\nls\n~~~~",
+        "> ```\n> 🔊 Z kodu.",  # the quote ends, and its open block with it
+        "Użyj ```x``` albo:\n```x```",  # code in a line opens no block
+    ],
+)
+def test_the_real_line_after_a_code_block_is_spoken(before):
+    assert say.speaker_line(f"{before}\n\n🔊 Prawdziwa.") == "Prawdziwa."
+
+
+def test_the_stop_hook_skips_a_speaker_line_in_a_code_block(home, receiver):
+    command(home, "on")
+    hook(home, "Stop", stop("Tak wygląda linia:\n\n```\n🔊 Z kodu.\n```"))
+    hook(home, "Stop", stop("```\n🔊 Z kodu.\n```\n\n🔊 Prawdziwa."))
+    receiver.wait(2, seconds=1)
+    assert [frame["text"] for frame in receiver] == ["Prawdziwa."]
+
+
 def test_a_permission_request_is_spoken(home, receiver):
     command(home, "on")
     note = {"hook_event_name": "Notification", "notification_type": "permission_prompt"}
