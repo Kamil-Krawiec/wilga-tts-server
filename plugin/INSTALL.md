@@ -181,7 +181,7 @@ python3 ~/.wilga/bin/wilga-say --check
 END
 ```
 
-"remote port forwarding failed" means that the VPS does not allow Unix socket forwarding (`AllowStreamLocalForwarding`). Only its administrator should change that.
+"remote port forwarding failed for listen path …" (a socket path, no port number) means that the VPS does not allow Unix socket forwarding (`AllowStreamLocalForwarding`); only its administrator should change that. "… for listen port …" (a number) or "Could not request local forwarding" means that a port forwarded by the user's config is already taken: see the `localforward`, `remoteforward` or `dynamicforward` row above.
 
 **Without a yes, or when the check does not pass:** change nothing in the config. The user runs this in a terminal on the computer with the speakers and leaves it open, after `~/.wilga/bin/wilga test`; closing it ends the voice from the VPS.
 
