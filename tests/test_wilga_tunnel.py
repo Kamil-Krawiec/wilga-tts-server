@@ -230,6 +230,30 @@ def test_status_says_why_there_is_no_tunnel(vps, mac):  # noqa: F811
     assert "Voice connection to vps: none. ssh: connect to host" in mac.wilga("status").stdout
 
 
+def test_uninstall_closes_connections_and_names_the_ssh_lines(vps, mac):  # noqa: F811
+    (mac.home / ".ssh").mkdir(mode=0o700)
+    config = mac.home / ".ssh/config"
+    config.write_text(
+        f"Host vps\n  User ada\n  PermitLocalCommand yes\n  {LINE}\n"
+        "Host other\n  PermitLocalCommand yes\n  LocalCommand echo hello\n"
+    )
+    before = config.read_bytes()
+    ssh = vps.connect()
+    until(vps.sockets)
+    (follower,), (tunnel,) = vps.followers(), vps.tunnels()
+    plan = mac.wilga("uninstall").stdout
+    for pid in (follower, tunnel):
+        assert f"Close the voice connection (process {pid})." in plan
+    done = mac.wilga("uninstall", "--apply")
+    assert done.returncode == 0, done.stderr
+    for said in (plan, done.stdout):
+        assert f"    3: PermitLocalCommand yes\n    4: {LINE}\n" in said and "    6:" not in said
+    assert not vps.followers() and not vps.tunnels() and not mac.base.exists()
+    assert ssh.poll() is None and config.read_bytes() == before
+    left = vps.connect(command="echo works")  # the forgotten lines do no harm
+    assert left.communicate(timeout=10) == (b"works\n", b"")
+
+
 @pidfd
 def test_only_an_ssh_is_followed(mac):  # noqa: F811
     """The number LocalCommand passed can belong to another program by now."""

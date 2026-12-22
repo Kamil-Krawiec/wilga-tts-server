@@ -538,6 +538,37 @@ def stop_server():
     sys.exit(f"The server (process group {group}) did not stop.")
 
 
+def connections():
+    """The process ids of our voice connections: what follows an ssh, and the tunnels."""
+    ps = ["ps", "-wwax", "-o", "pid=", "-o", "uid=", "-o", "command="]
+    listing = subprocess.run(ps, capture_output=True, text=True, errors="replace").stdout
+    ours = rf" {re.escape(str(BIN))}/wilga-ssh --follow |:{re.escape(str(BASE))}/play\.sock -- "
+    row = rf"^ *(\d+) +{os.getuid()} (?=\S*python|/usr/bin/ssh ).*(?:{ours})"
+    return {int(pid) for pid in re.findall(row, listing, re.M | re.I)}
+
+
+def stop_connections():
+    deadline = time.monotonic() + 10
+    while (left := connections()) and time.monotonic() < deadline:
+        for pid in left:  # ps has just named it
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+        time.sleep(0.2)
+    if left:
+        sys.exit(f"The voice connection (process {min(left)}) did not stop.")
+
+
+def ssh_lines():
+    """The numbered lines that start voice connections in ~/.ssh/config; only the user edits it."""
+    with contextlib.suppress(OSError):
+        text = (Path.home() / ".ssh/config").read_text(errors="replace")
+        rows = [f"{number}: {line.strip()}" for number, line in enumerate(text.split("\n"), 1)]
+        ours = [number for number, row in enumerate(rows) if "wilga ssh --follow" in row]
+        permits = [n - 1 for n in ours if n and "permitlocalcommand" in rows[n - 1].lower()]
+        return [rows[number] for number in sorted(ours + permits)]
+    return []
+
+
 def by_hand(remote):
     """What only the user or another program can remove."""
     claude = "claude" if shutil.which("claude") else '"$CLAUDE_CODE_EXECPATH"'
@@ -552,6 +583,9 @@ def by_hand(remote):
     if remote:
         print("- On the computer with the speakers: wilga uninstall.")
         return
+    if lines := ssh_lines():
+        print("- These lines in ~/.ssh/config, a file Wilga never changes:")
+        print("    " + "\n    ".join(lines))
     print("- The server's Python environment in uv's cache (about 180 MB): uv cache prune.")
     print("  It clears unused entries of every project; uv downloads them again when needed.")
 
@@ -577,6 +611,7 @@ def uninstall(apply, models):
         if blind:
             sys.exit(f"{unknown[0]} Nothing was changed. Run chmod u+r on it, then repeat.")
         stop_for_good()
+        stop_connections()
     files, folders, other = wilga_files()
     state, clips, mute = state_files()
     link = LINK.is_symlink() and os.readlink(LINK) == str(BIN / "wilga")
@@ -593,6 +628,8 @@ def uninstall(apply, models):
             print(f"Stop the receiver (process {pid}).")
         if group is not None:
             print(f"Stop Wilga's own server (process group {group}).")
+        for number in sorted(connections()):
+            print(f"Close the voice connection (process {number}).")
     verb = "Removed" if apply else "Remove"
     failed = []
     for path in removable:
