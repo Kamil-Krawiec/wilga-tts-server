@@ -20,6 +20,7 @@ also treats the audio as non-commercial. See [credits](../NOTICE.md).
 | Computer | Install once | Start when you want sound |
 |---|---|---|
 | Mac running Claude locally | Plugin and `/wilga:setup local` | `wilga start` |
+| Mac with Claude Desktop | [Plugin from the Code tab](#claude-desktop-code-tab) and `/wilga:setup local` | `wilga start` |
 | Mac with local and remote chats | Plugin and `/wilga:setup both` | `wilga start`, then `wilga ssh vps` in another tab |
 | Mac used only for playback | [Three scripts](#mac-without-claude) | Same two commands, no Claude needed |
 | Linux VPS running the agent | Plugin and `/wilga:setup remote` | Open VS Code as usual. No model or player here |
@@ -66,6 +67,32 @@ on Apple Silicon macOS 14+ or use an existing loopback Wilga 0.4.1 server
    and helpers, linking `~/.local/bin/wilga`. If that directory isn't on PATH,
    use `"$HOME/.local/bin/wilga"` in place of `wilga` below. No shell profile,
    SSH config or login item is changed.
+
+## Claude Desktop (Code tab)
+
+The Code tab of the Claude desktop app can use the same plugin. Checked once, on
+macOS 26 (Apple M1 Pro) with the app's Claude Code 2.1.354: `/wilga:test` played
+both the test sentence and the `wilga_say` call. Longer use, `/wilga:on` in daily
+work and Remote SSH from the app are not verified yet.
+
+The app brings its own Claude Code, so you may have no `claude` command in your
+terminal.
+
+1. In a local Code session, ask Claude to run these two commands. The variable
+   points to the app's own Claude Code and is set only inside a session. Review
+   the source before you approve.
+
+   ```sh
+   "$CLAUDE_CODE_EXECPATH" plugin marketplace add "https://github.com/Kamil-Krawiec/wilga-tts-server.git#v0.5.0-beta.1"
+   "$CLAUDE_CODE_EXECPATH" plugin install wilga@wilga-live-beta
+   ```
+
+2. Open a **new** session, so that the plugin loads, and run `/wilga:setup local`.
+   Review the plan before accepting.
+3. In a terminal, run `"$HOME/.local/bin/wilga" start` and leave it open. The
+   app's own Terminal panel works too.
+4. Run `/wilga:test` and approve only `wilga_say`. Then run `/wilga:on` in the
+   conversations that should speak.
 
 ## Mac without Claude
 
