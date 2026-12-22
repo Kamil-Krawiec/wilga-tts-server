@@ -504,18 +504,18 @@ def start_for_user() -> str:
         )
     if current != "local":
         return "" if endpoints() else "Wilga is not set up here yet. Run /wilga:setup local."
+    asked = time.monotonic()  # the same clock in every process
     fresh = receiver_pid() is None
     if fresh and not wake(by_user=True):
         return not_started()
     if service_state().get("state") in ("failed", "asleep"):  # only the server is missing
-        with contextlib.suppress(OSError, TypeError):
-            os.kill(receiver_pid(), signal.SIGUSR2)
-            fresh = True
-            time.sleep(0.3)  # until it says that it starts
-    deadline = time.monotonic() + START_WAIT
-    while fresh and time.monotonic() < deadline:
-        if service_state().get("state") in ("ready", "failed"):
+        fresh = signal_receiver(signal.SIGUSR2) or fresh
+    while fresh and time.monotonic() < asked + START_WAIT:
+        now = service_state()
+        if now.get("state") == "ready":
             break
+        if now.get("state") == "failed" and now.get("tried", 0) >= asked:  # not the last time
+            break  # "downloading" goes on: without uvx or a network it fails at once
         time.sleep(0.1)
     if problem := service_problem():
         return problem
@@ -594,7 +594,7 @@ class Engine:
     def __init__(self, changed) -> None:
         self.changed = changed  # called when the state changes
         self.state, self.problem = "asleep", ""
-        self.ready_at = self.failed_at = -1.0
+        self.tried = self.ready_at = self.failed_at = -1.0
         self.process: subprocess.Popen | None = None
 
     def set(self, state: str, problem: str = "") -> None:
@@ -608,6 +608,7 @@ class Engine:
             return True
         if asked <= self.failed_at:
             return False
+        self.tried = time.monotonic()
         self.stop("starting")
         problem = ""
         try:
@@ -1046,6 +1047,7 @@ class Receiver:
         self.engine = Engine(self.report) if service else None
         self.closing = self.nudged = False
         self.lock = threading.Condition()
+        self.reporting = threading.Lock()
         self.pending: list[dict] = []
         self.accepted: list[float] = []
         self.last_say: dict[str, float] = {}
@@ -1216,6 +1218,10 @@ class Receiver:
 
     def report(self) -> None:
         """~/.wilga/status.json for `--status`: counts only, never text."""
+        with self.reporting:  # else an older state could replace a newer one
+            self.write_status()
+
+    def write_status(self) -> None:
         with self.lock:
             state = {
                 "pid": os.getpid(),
@@ -1227,6 +1233,7 @@ class Receiver:
             }
             if self.engine:
                 state |= {"state": self.engine.state, "problem": self.engine.problem}
+                state["tried"] = self.engine.tried
         temporary = HOME / f".status-{os.getpid()}{threading.get_ident()}"
         with contextlib.suppress(OSError):
             temporary.write_text(json.dumps(state))

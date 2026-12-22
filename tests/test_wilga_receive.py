@@ -295,6 +295,30 @@ def test_parse_takes_a_frame():
     assert say.parse(json.dumps(item(), ensure_ascii=False).encode()) == item()
 
 
+def test_an_older_status_never_replaces_a_newer_one(home, monkeypatch):
+    """A sender's thread and the worker report at the same time."""
+    receiver = say.Receiver("http://127.0.0.1:1", service=True)
+    writing, go_on, replace = threading.Event(), threading.Event(), os.replace
+
+    def slow(*paths):
+        if threading.current_thread() is older:
+            writing.set()
+            go_on.wait(2)
+        replace(*paths)
+
+    monkeypatch.setattr(os, "replace", slow)
+    older = threading.Thread(target=receiver.report)
+    older.start()  # it has read "asleep" and is about to write it
+    assert writing.wait(2)
+    newer = threading.Thread(target=receiver.engine.set, args=("ready",))
+    newer.start()
+    newer.join(0.3)
+    go_on.set()
+    older.join(2)
+    newer.join(2)
+    assert json.loads((home / "status.json").read_text())["state"] == "ready"
+
+
 # The lock names the receiver. A check of it must not look like a receiver, nor stop one.
 
 

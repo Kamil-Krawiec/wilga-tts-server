@@ -388,10 +388,20 @@ def test_a_failed_start_is_explained_and_tried_again(mac):
     until(lambda: len(mac.starts()) == 2 and mac.state() == "failed")
     assert "the server did not start" in mac.command("status")
     (mac.home / "fail").unlink()
-    assert "Wilga runs in the background" in mac.command("on")  # a new try, not the old reason
+    out = mac.command("on")  # a new try, not the old reason
+    assert "could not start" not in out and "in the background" in out
     mac.answers("Drugie.")
     until(lambda: mac.lines("spoken") == ["Drugie."])
     assert mac.answers("Trzecie.") == ""
+
+
+def test_a_slow_new_try_is_not_reported_as_the_old_failure(mac):
+    """The receiver may need a while to act on /wilga:on, such as on a busy computer."""
+    mac.installed("^ {12}self.nudged = True$", " " * 12 + "time.sleep(0.8); self.nudged = True")
+    (mac.home / "fail").touch()
+    assert "could not start" in mac.command("on")
+    (mac.home / "fail").unlink()
+    assert "Wilga runs in the background" in mac.command("on")
 
 
 def test_a_failed_first_start_is_not_called_a_download(mac):
