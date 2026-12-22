@@ -13,7 +13,6 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Remote SSH: `wilga ssh HOST` brings the voice of an agent on a VPS to your computer. Only text travels, over a private Unix socket; the VPS needs no model, server or player.
 - Installation by prompt: the agent follows `plugin/INSTALL.md`, shows a plan and waits for your yes, on your computer and, over SSH, on your VPS. The same guide updates and uninstalls; `/wilga:setup` follows it too.
 - `/wilga:status` and `/wilga:stop`. `/wilga:test` now also makes one test call of the voice tool, so you can approve it before you turn the voice on, and names more reasons for silence.
-- Codex and Antigravity (experimental): `wilga-say --mcp --every-chat`. Wilga starts in the background when they speak.
 
 ### Changed
 

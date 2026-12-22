@@ -10,7 +10,7 @@ Your coding agent talks to you while you work. You type a question and hear a sh
 
 ## Install on your machine
 
-Paste this to your agent on the computer with the speakers. It is the same for Claude Desktop (Code tab), Claude Code in VS Code or a terminal, Codex and Antigravity:
+Paste this to your agent on the computer with the speakers. It is the same for Claude Desktop (Code tab) and Claude Code in VS Code or a terminal:
 
 ```text
 Set up Wilga Live Voice, so that you can talk to me. Download this guide with curl, read all of it and follow it:
@@ -21,13 +21,11 @@ The agent checks your computer, shows you a plan and waits for your yes. Then it
 
 **Do you work on a VPS over SSH?** Paste the prompt only once, on your own computer, and give the agent the SSH alias of the VPS. It prepares both. The VPS gets only a small plugin that sends text to your computer: no voices and no server. If your agent cannot log in there by itself, paste the same prompt to the agent on the VPS too.
 
-**Codex and Antigravity (experimental)** have no `/wilga:on`: once you agree, **every** conversation there can speak.
-
 It works on macOS and Linux, not on native Windows. So far only Claude Desktop on one Mac (M1 Pro) has been tried with real speakers, before the latest changes; everything else was tested on Linux without sound. The prompt works once the `v0.5.0-beta.1` tag is released.
 
 ## Everyday commands
 
-Type them in a Claude Code conversation. In Codex or Antigravity, ask the agent to mute, test or shut down Wilga.
+Type them in a Claude Code conversation.
 
 | Command | What it does |
 |---|---|

@@ -18,7 +18,7 @@ Polish and English voices for your AI agents and your apps, running on your own 
 
 ## Live Voice (beta)
 
-Your coding agent talks to you while you work: short answers, discoveries and permission requests, in Polish or English, as you write. The voice runs on your own machine, also when the agent works on a VPS. Paste this to Claude Code (Desktop, VS Code or terminal), Codex or Antigravity:
+Your coding agent talks to you while you work: short answers, discoveries and permission requests, in Polish or English, as you write. The voice runs on your own machine, also when the agent works on a VPS. Paste this to Claude Code (Desktop, VS Code or terminal):
 
 ```text
 Set up Wilga Live Voice, so that you can talk to me. Download this guide with curl, read all of it and follow it:

@@ -39,7 +39,7 @@ ls ~/.local/bin/uvx ~/.cargo/bin/uvx /opt/homebrew/bin/uvx /usr/local/bin/uvx; l
 | `ps`, `curl`, and `git` for Claude Code | Offer to install it. On Linux `ps` is in `procps`. |
 | About 300 MB of disk, and 0.5 GB of memory while it speaks | |
 
-**Claude Code only:** find the command. Claude Desktop and the VS Code extension bring their own `claude`, which is often not on PATH.
+**Claude Code:** find the command. Claude Desktop and the VS Code extension bring their own `claude`, which is often not on PATH.
 
 ```sh
 echo "${CLAUDE_CODE_EXECPATH:-$(command -v claude)}"
@@ -53,8 +53,8 @@ Note the `name` of every marketplace whose `url` or `repo` is `Kamil-Krawiec/wil
 ```sh
 ssh -o BatchMode=yes ALIAS sh -s <<'END'
 uname -sm; python3 --version; echo "HOME=$HOME"; ls -d ~/.wilga
-for name in claude codex agy git curl; do command -v $name; done
-ls -t ~/.local/bin/claude ~/.local/bin/codex ~/.local/bin/agy
+for name in claude git curl; do command -v $name; done
+ls -t ~/.local/bin/claude
 ls -t ~/.*-server*/extensions/anthropic.claude-code-*/resources/native-binary/claude | head -1
 END
 ```
@@ -84,7 +84,6 @@ Tell the user in a few lines, for each machine: what you install and where, what
 
 - The Wilga voices are for **non-commercial use only** (CC BY-NC 4.0).
 - Claude Code stays silent in every conversation until the user types `/wilga:on` in it. During the installation it warns that a hook reads every prompt: the hook notes only whether you write in Polish or English, never the text.
-- **Codex and Antigravity have no such switch: every conversation there may speak.** Ask for a separate yes to this.
 - To undo everything, they can ask you to uninstall it.
 
 Wait for a yes.
@@ -98,21 +97,6 @@ Wait for a yes.
 ```sh
 CLAUDE plugin marketplace remove NAME
 CLAUDE plugin install wilga --marketplace "https://github.com/Kamil-Krawiec/wilga-tts-server.git#REF"
-```
-
-**Codex or Antigravity,** if you are one of them or the user asks for it, after the separate yes:
-
-```sh
-codex mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp --every-chat
-agy mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp --every-chat
-```
-
-Without an instruction these agents do not use the tool. Add this to the end of `~/.codex/AGENTS.md` for Codex or `~/.gemini/GEMINI.md` for Antigravity. Show it in the plan too, and keep the rest of the file.
-
-```markdown
-## Wilga voice
-
-The user hears you through the `wilga_say` tool, and the voice is on in every conversation. Call it with one short sentence when you find something that matters or need the user, and once with the result before your final reply. Write it for the ear, in Polish or English as the user writes: no code, paths, links or secrets.
 ```
 
 ## 4. Test the voice
@@ -158,7 +142,6 @@ If the connection fails with "remote port forwarding failed", the VPS does not a
 
 - **Claude Code:** open a **new** conversation, because this one does not have the plugin yet, and type `/wilga:on`. The first time you want to speak, Claude Code asks about the tool `wilga_say`; they can allow this one tool for good. `/wilga:off` makes the conversation silent again.
 - **On the VPS** it is the same, in a new conversation there. After sleep, a restart or a network failure the connection is gone: they can ask you to reconnect Wilga.
-- **Codex or Antigravity:** open a new conversation. The first time you want to speak, the client may ask about the tool `wilga_say`. To silence it, they can ask you to run `~/.wilga/bin/wilga mute`; the same command turns it back on.
 - More is on the [user page](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/REF/docs/live-voice.md).
 
 Delete the temporary folders you made.
@@ -183,7 +166,7 @@ Do the installation again with the new guide. Setup replaces its own files. Afte
     It removes only Wilga's own files and lists what stays. The downloaded voices stay too; add `--models` only if the user wants them gone.
 3. Close the connections. For each file `~/.wilga/tunnel-NUMBER`, check with `ps -o command= -p NUMBER` that it is `ssh` with `.wilga/play.sock`, then `kill NUMBER`.
 4. Run the plans again with `--apply`, first on the VPS.
-5. Remove the plugin: `CLAUDE plugin marketplace remove NAME`, with the name from step 1, on each machine. In Codex or Antigravity: `codex mcp remove wilga` or `agy mcp remove wilga`, and delete the "Wilga voice" section you find in the file from step 3.
+5. Remove the plugin: `CLAUDE plugin marketplace remove NAME`, with the name from step 1, on each machine.
 6. Pass on what is left for the user, such as the saved permission in `/permissions`. Open conversations keep a small `wilga-say --mcp` process until they are closed. Do not delete anything else.
 
 ## Only the VPS
