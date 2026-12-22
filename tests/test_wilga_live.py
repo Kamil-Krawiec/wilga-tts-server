@@ -612,11 +612,12 @@ def test_after_clear_the_grant_follows_the_new_conversation(home, receiver):
     assert receiver.wait(1)[0]["source"] == say.source_of(new)
 
 
-def test_a_client_without_conversations_is_silent_unless_registered_for_every_chat(home, receiver):
-    """Codex and AGY have no per-conversation switch: silent by default."""
+def test_a_client_without_conversations_is_silent(home, receiver):
+    """Such a client has no per-conversation switch. A registration with an argument this script
+    does not know stays silent too, and its arguments are not spoken as text."""
     plain_env = {"PATH": os.environ["PATH"], "HOME": str(home.parent), "WILGA_HOME": str(home)}
     lines = json.dumps({"jsonrpc": "2.0", **call("Codex.")}) + "\n"
-    for flags, expected in (([], say.SAID["unisolated"]), (["--every-chat"], "Queued. Carry on.")):
+    for flags in ([], ["--every-chat"]):  # the second: a registration from an earlier beta build
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--mcp", *flags],
             input=lines,
@@ -625,23 +626,7 @@ def test_a_client_without_conversations_is_silent_unless_registered_for_every_ch
             timeout=10,
             env=plain_env,
         )
-        assert json.loads(result.stdout)["result"]["content"][0]["text"] == expected
-    (frame,) = receiver.wait(1)
-    assert frame["text"] == "Codex."
-
-
-def test_every_chat_does_not_open_claude_code(home, receiver):
-    """Registered with --every-chat, a Claude Code call still needs the hook's grant."""
-    command(home, "on")
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--mcp", "--every-chat"],
-        input=json.dumps({"jsonrpc": "2.0", **call("Nie.", use="toolu_01X")}) + "\n",
-        capture_output=True,
-        text=True,
-        timeout=10,
-        env=environment(home, CLAUDE_CODE_SESSION_ID=SESSION),
-    )
-    assert json.loads(result.stdout)["result"]["content"][0]["text"] == say.SAID["off"]
+        assert json.loads(result.stdout)["result"]["content"][0]["text"] == say.SAID["unisolated"]
     assert receiver.wait(1, seconds=0.5) == []
 
 

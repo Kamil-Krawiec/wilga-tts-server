@@ -120,14 +120,6 @@ class Computer:
         line = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": request}
         return self.sh(f"python3 {PLUGIN}/scripts/wilga-say --mcp", line)
 
-    def codex(self, text, **env):
-        """An agent without conversations calls wilga_say, registered with --every-chat."""
-        request = {"name": "wilga_say", "arguments": {"text": text}}
-        line = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": request}
-        command = f"python3 {self.base}/bin/wilga-say --mcp --every-chat"
-        answer = json.loads(self.sh(f"unset CLAUDE_CODE_SESSION_ID; {command}", line, **env))
-        return answer["result"]["content"][0]["text"]
-
     def lines(self, name):
         path = self.home / name
         return path.read_text().splitlines() if path.exists() else []
@@ -344,7 +336,7 @@ def test_only_the_users_test_or_a_conversation_with_the_voice_on_wakes_wilga(mac
     codex = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
     codex["params"] = {"name": "wilga_say", "arguments": {"text": "Codex."}}
     line = f"unset CLAUDE_CODE_SESSION_ID; python3 {PLUGIN}/scripts/wilga-say --mcp"
-    assert "Not spoken" in mac.sh(line, codex)  # registered without --every-chat
+    assert "Not spoken" in mac.sh(line, codex)  # a client without conversations
     time.sleep(0.5)
     assert not mac.processes() and not mac.starts()
 
@@ -435,83 +427,6 @@ def test_the_key_and_the_chats_secrets_stay_private(mac):
             content = path.read_bytes()
             assert key.encode() not in content and b"Tajne" not in content, path
             assert path.stat().st_mode & 0o077 == 0 or path.parent != mac.base, path
-
-
-# Codex and Antigravity: the registration with --every-chat is the user's consent.
-
-
-def test_every_chat_starts_wilga_and_wakes_it_again(mac):
-    mac.idle_after(1)
-    assert mac.codex("Pierwsze.") == "Queued. Carry on."
-    until(lambda: mac.lines("spoken") == ["Pierwsze."])
-    until(lambda: not mac.processes())
-    assert mac.codex("Drugie.") == "Queued. Carry on."
-    until(lambda: mac.lines("spoken") == ["Pierwsze.", "Drugie."])
-
-
-def test_every_chat_shares_the_one_service(mac):
-    mac.command("on")
-    until(lambda: mac.state() == "ready")
-    mac.codex("Codex.")
-    mac.answers("Claude.")
-    until(lambda: len(mac.lines("spoken")) == 2)
-    assert len(mac.starts()) == 1
-
-
-def test_every_chat_waits_for_the_download(mac):
-    (mac.home / "hold").touch()
-    shutil.rmtree(mac.home / ".cache")
-    started = time.monotonic()
-    out = mac.codex("Po pobraniu.")
-    assert time.monotonic() - started < 5
-    assert out.startswith("Queued.") and "downloads the voices once" in out
-    (mac.home / "hold").unlink()
-    until(lambda: mac.lines("spoken") == ["Po pobraniu."])
-
-
-def test_every_chat_says_why_a_sentence_is_lost(mac):
-    (mac.home / "fail").touch()
-    out = mac.codex("Pierwsze.")
-    assert (
-        out.startswith("Not spoken: Wilga could not start its server.") and "Tell the user" in out
-    )
-    assert mac.codex("Drugie.").startswith("Not spoken: Wilga could not start its server.")
-    (mac.home / "fail").unlink()
-    out = mac.codex("Trzecie.")  # a new try, and still a word about what was lost
-    assert out.startswith("Queued.") and "An earlier sentence was not spoken: Wilga could" in out
-    until(lambda: mac.lines("spoken") == ["Trzecie."])
-    mac.command("shutdown")
-    mac.installed("^def player.*$", "def player():\n    return None\n\n\ndef unused():")
-    mac.wilga("test")
-    assert "no audio player found" in mac.codex("Czwarte.")
-
-
-def test_every_chat_stays_off_after_a_shutdown_until_the_user_starts_wilga(mac):
-    mac.codex("Raz.")
-    until(lambda: mac.lines("spoken") == ["Raz."])
-    assert mac.wilga("shutdown").returncode == 0
-    out = mac.codex("Nie.")
-    assert out.startswith("Not spoken: Wilga is shut down.") and "wilga test" in out
-    time.sleep(0.5)
-    assert not mac.processes()
-    assert mac.wilga("test").stdout.startswith("OK:")  # an open terminal is not needed
-    assert mac.codex("Dwa.") == "Queued. Carry on."
-    until(lambda: mac.lines("spoken")[-1].endswith("Dwa."))
-    assert len(mac.lines("spoken")) == 3
-
-
-def test_every_chat_starts_nothing_when_muted_or_on_a_remote_machine(mac):
-    mac.command("mute")
-    assert mac.codex("Nie.").startswith("Muted")
-    mac.command("mute")
-    (mac.base / "role").write_text("remote")
-    out = mac.codex("Nie.")
-    assert out.startswith("Not spoken: no voice connection reaches this machine.")
-    assert "computer with the speakers" in out
-    (mac.base / "role").unlink()
-    assert "not set up" in mac.codex("Nie.")
-    time.sleep(0.5)
-    assert not mac.processes() and not mac.starts()
 
 
 # A terminal, an existing server and a crash.

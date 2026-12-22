@@ -516,9 +516,6 @@ def by_hand(remote):
     if claude != "claude":
         print("  There is no claude command here. In Claude Desktop ask Claude to run them.")
     print(f"- The saved approval of the tool: delete {TOOL} in /permissions.")
-    print("- Codex or Antigravity, if you added Wilga there:")
-    print("    codex mcp remove wilga")
-    print("    agy mcp remove wilga")
     if remote:
         print("- On the computer with the speakers: wilga uninstall.")
         return

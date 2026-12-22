@@ -20,9 +20,8 @@ receiver answers.
 
 In Claude Code the receiver runs in the background when needed (`--listen --service`, started
 through ~/.wilga/bin/wilga): /wilga:test, /wilga:on and /wilga:quiet start it, so does the next
-sentence of a conversation with the voice on or of a client registered with `--mcp --every-chat`,
-and after IDLE seconds without speech it stops its server and itself. After /wilga:shutdown only
-the user starts it again.
+sentence of a conversation with the voice on, and after IDLE seconds without speech it stops its
+server and itself. After /wilga:shutdown only the user starts it again.
 
 Commands: --listen, --mcp, --check, --try, --status, --mute, --stop, --on, --quiet,
 --off. As a hook it never fails and never blocks the agent: it returns at once and stays silent
@@ -881,8 +880,7 @@ def send(item: dict, wait: float | None = None) -> dict:
 
 def say_aloud(item: dict, consent: bool, wait: float | None = None, by_user: bool = False) -> dict:
     """Send a sentence; start Wilga when it is asleep and there is `consent` (the conversation has
-    the voice on, or the client was registered with --every-chat) or the user asks for it now
-    (/wilga:test, `wilga test`)."""
+    the voice on) or the user asks for it now (/wilga:test, `wilga test`)."""
 
     def unheard() -> bool:  # with a reason a receiver did answer, only its server did not
         return answer["status"] == "unavailable" and "reason" not in answer
@@ -1424,66 +1422,31 @@ SAID = {
 }
 
 
-def say_tool(text: str, meta: object = None, every_chat: bool = False) -> tuple[str, bool]:
+def say_tool(text: str, meta: object = None) -> tuple[str, bool]:
     """What `wilga_say` answers the agent, and whether it is an error.
 
     In Claude Code a call speaks only with the grant the PreToolUse hook left for its
-    tool_use_id: no hook, no grant, no sound. Another client speaks only when it was registered
-    with `--every-chat`, which the user chooses knowing every chat of that client may speak."""
+    tool_use_id: no hook, no grant, no sound. Another client has no per-conversation switch, so
+    it stays silent."""
     text = clip(plain(text), KINDS["say"])
     if not text:
         return f"Call {TOOL} with one short sentence.", True
     use = meta.get("claudecode/toolUseId") if isinstance(meta, dict) else None
-    if use is not None or session_id() or os.environ.get("CLAUDE_PROJECT_DIR"):
-        session = take("grant", use, GRANT_TTL)
-        if not session:
-            return SAID["off"], False
-    elif every_chat:
-        session = None
-    else:
+    if use is None and not session_id() and not os.environ.get("CLAUDE_PROJECT_DIR"):
         return SAID["unisolated"], False
+    session = take("grant", use, GRANT_TTL)
+    if not session:
+        return SAID["off"], False
     if muted():
         return SAID["muted"], False
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     spoken = spoken_language(text, session)
     item = frame("say", text, cwd, source_of(session), spoken)
-    if session is None:  # only with --every-chat
-        return say_for_every_chat(item), False
     status = say_aloud(item, bool(level(session)))["status"]
     return SAID.get(status, "Not spoken. Carry on without it."), False
 
 
-def say_for_every_chat(item: dict) -> str:
-    """No hook tells the user of such a client why a sentence is lost, so the answer does."""
-    earlier = service_problem()  # a start that failed after its answer, such as a download
-    status = say_aloud(item, True)["status"]
-    problem = ""
-    note = f" An earlier sentence was not spoken: {earlier}" if earlier else ""
-    if status == "unavailable":
-        current = role()
-        if current == "remote":
-            problem = (
-                "no voice connection reaches this machine. On the computer with the speakers "
-                "start Wilga (wilga test) and connect with wilga ssh <host>."
-            )
-        elif current != "local":
-            problem = "Wilga is not set up on this computer."
-        else:
-            problem = asleep() if (HOME / "off").exists() else not_started()
-    elif status == "queued" and service_state().get("state") not in (None, "ready"):
-        time.sleep(0.3)  # after a failure: until it says that it tries again
-        deadline = time.monotonic() + START_WAIT
-        while service_state().get("state") == "starting" and time.monotonic() < deadline:
-            time.sleep(0.1)
-        problem = service_problem()
-        if service_state().get("state") == "downloading":
-            note += " Wilga downloads the voices once and speaks when they are ready."
-    if problem:
-        return f"Not spoken: {problem} Tell the user once, then carry on without it."
-    return SAID.get(status, "Not spoken. Carry on without it.") + note
-
-
-def handle(method: str, params: dict, every_chat: bool = False) -> dict | None:
+def handle(method: str, params: dict) -> dict | None:
     """The result of one JSON-RPC request; None for an unknown method."""
     if method == "initialize":
         return {
@@ -1507,21 +1470,21 @@ def handle(method: str, params: dict, every_chat: bool = False) -> dict | None:
             reply, failed = f"Call {TOOL} with one short sentence.", True
         else:
             try:
-                reply, failed = say_tool(text, params.get("_meta"), every_chat)
+                reply, failed = say_tool(text, params.get("_meta"))
             except Exception:  # never take the server down
                 reply, failed = "Not spoken. Carry on without it.", False
         return {"content": [{"type": "text", "text": reply}], "isError": failed}
     return None
 
 
-def serve(lines, out, every_chat: bool = False) -> None:
+def serve(lines, out) -> None:
     for line in lines:
         try:
             request = json.loads(line)
             number, method = request["id"], request["method"]
         except (ValueError, KeyError, TypeError):
             continue  # a notification, a response or noise
-        result = handle(method, request.get("params") or {}, every_chat)
+        result = handle(method, request.get("params") or {})
         response = {"jsonrpc": "2.0", "id": number}
         if result is None:
             response["error"] = {"code": -32601, "message": "Method not found"}
@@ -1840,8 +1803,8 @@ def main(argv: list[str]) -> None:
         return
     if argv in (["--listen"], ["--listen", "--service"], ["--listen", "--child"]):
         sys.exit(listen(service="--service" in argv, child="--child" in argv))
-    if argv in (["--mcp"], ["--mcp", "--every-chat"]):  # --every-chat: Codex, AGY (no gate)
-        serve(sys.stdin, sys.stdout, every_chat=argv[1:] == ["--every-chat"])
+    if argv[:1] == ["--mcp"]:  # whatever follows: a registration's arguments are never spoken
+        serve(sys.stdin, sys.stdout)
         return
     if argv in (["--check"], ["--try"], ["--test"]):  # --test: from /wilga:test only
         try:

@@ -283,7 +283,6 @@ def test_steps_for_both_marketplaces_with_and_without_claude(home):
         assert f'"$CLAUDE_CODE_EXECPATH" plugin uninstall wilga@{market}\n' in out
         assert f'"$CLAUDE_CODE_EXECPATH" plugin marketplace remove {market}\n' in out
     assert "mcp__plugin_wilga_live__wilga_say in /permissions" in out
-    assert "codex mcp remove wilga" in out and "agy mcp remove wilga" in out
     (home / "tools/claude").write_text("#!/bin/sh\ntouch ran\n")
     (home / "tools/claude").chmod(0o755)
     out = wilga(home, "uninstall").stdout
