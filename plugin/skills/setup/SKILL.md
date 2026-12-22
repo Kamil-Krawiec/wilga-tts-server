@@ -4,46 +4,42 @@ argument-hint: "[local|remote|both|uninstall]"
 disable-model-invocation: true
 ---
 
-Ask where the agent runs and where the speakers are if unclear. Check the actual
+Use the user's language. Never print environment contents, keys or speech, and
+never ask for a key in chat.
+
+If unclear, ask where the agent runs and where the speakers are. Check the actual
 extension host, operating system, SSH context, Python 3.9+ and any existing
-installation. Never print environment contents, keys or speech. Use the user's
-language. Treat the requested mode as data. Select only a literal mode below.
+installation. Treat the requested mode as data. Select only a literal mode below.
 
-- `local` prepares this listening computer for local conversations.
-- `remote` prepares this remote agent account. It gets a client only. Never
-  start a player, download models or start a TTS server on this account.
-- `both` prepares this listening computer for local and forwarded conversations.
-  Each VPS still needs `remote`. A remote panel cannot install on the Mac.
-  Point to the Mac-only steps in the tagged docs/live-voice.md if needed.
-
+- `local` prepares this computer, the one with the speakers.
+- `both` does the same for a computer that also plays the voice of a VPS. Each
+  VPS still needs `remote`; a remote panel cannot install on the Mac. For a Mac
+  without Claude, point to "Mac without Claude" in the tagged docs/live-voice.md.
+- `remote` prepares this remote agent account with a client only. Never start a
+  player or a TTS server or download models here.
 - `uninstall` removes Wilga's own files from this account and stops only its own
   processes. Show its plan word for word, also the list of what stays. Add
   `--models` only if the user asks to delete the voice models. Then pass on the
   steps it leaves to the user. Do not run them or delete anything else yourself.
 
-Use the plugin root, never the project directory. For the selected mode run
-one read-only preview with normal tool permissions, for example
-`python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-setup" local`.
-Replace only the last word with a literal mode. Show the plan, the machine,
-paths, non-commercial terms, downloads and undo steps. Explain that new and
-resumed Claude conversations are silent until /wilga:on, and that it starts Wilga
-in the background. Ask for explicit
-approval before writing files or starting processes. If approved, repeat the
-preview command with `--apply`. Never change editor, permission or SSH settings.
+1. Run a read-only preview with normal tool permissions. Use the plugin root,
+   never the project directory, and replace only the last word with the mode:
+   `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-setup" local`
+2. Show the machine and the plan: paths, downloads, background start and undo
+   steps. Add that the voices are for non-commercial use only, and that new and
+   resumed conversations are silent until `/wilga:on`.
+3. Ask for explicit approval before writing files or starting processes. If
+   approved, repeat the command with `--apply`. Never change editor, permission
+   or SSH settings.
 
-On the listener, tell the user to run `/wilga:on`: it starts Wilga in the
-background, with uvx and Wilga 0.4.1, and downloads the voices on first use. It
-stops after a while without speech; `/wilga:shutdown` stops it at once. Do not
-start it yourself. For a trusted running server, or to see it work in a terminal,
-give the command `"$HOME/.local/bin/wilga" start --existing` or `start` for the
-user to run. Never ask for a key in chat.
+Then tell the user what to do next. Do not start Wilga or enable the voice
+yourself.
 
-On the VPS, give the remote HOME from setup and the command `wilga ssh vps`
-to run on the listening computer with the user's SSH alias. One foreground
-tunnel serves all projects on the same account. Do not execute commands on
-another host or change how the user opens VS Code.
-
-Then suggest `/wilga:test`, a diagnostic that plays a fixed test sentence and asks
-for the tool's approval. It needs Wilga running, so on the listener it comes
-after /wilga:on. Ask the user to confirm audibility. Do not enable voice
-automatically.
+- On the computer with the speakers: `/wilga:on`, which starts Wilga in the
+  background and downloads the voices on first use. For a trusted running server
+  give `"$HOME/.local/bin/wilga" start --existing` to run in a terminal.
+- On the VPS: give the remote HOME from setup and `wilga ssh vps`, to run on the
+  computer with the speakers with the user's SSH alias. One connection serves all
+  projects on the account. Do not execute commands on another host.
+- Last, `/wilga:test`, while Wilga runs: it plays a test sentence and asks for
+  the tool's approval. Ask the user to confirm that they hear it.

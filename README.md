@@ -16,26 +16,13 @@ Polish and English voices for your AI agents and your apps, running on your own 
 <!-- DEMO VIDEO PLACEHOLDER (owner): replace the quote below with the demo video. -->
 > **Demo video: coming soon.** Until then, [listen to the voices](https://kamil-krawiec.github.io/wilga-tts-server/samples/) or to a [two-voice podcast](https://kamil-krawiec.github.io/wilga-tts-server/podcast/) made by this server.
 
-## Live Voice beta for VS Code
+## Live Voice (beta)
 
-After setup, `/wilga:on` turns on spoken replies and updates for one conversation, in
-the language you write in, and starts Wilga in the background. Run `/wilga:test` for a
-diagnostic sound and one test call of the voice tool, so Claude Code can ask for
-approval. For Remote SSH, keep the voices and playback on your
-Mac and use one voice tunnel for all projects on the same VPS account.
+Claude Code talks to you while you work in VS Code or Claude Desktop: short answers, discoveries and permission requests, in Polish or English, as you write. A conversation is silent until you type `/wilga:on`. The voice runs on your Mac, also when the agent works on a VPS.
 
-**Preview** · [Manual setup, permissions and rollback](docs/live-voice.md).
-The beta tag is required for public installation. Mac playback and extension panels
-still need hands-on verification.
+**[Install and use Live Voice](docs/live-voice.md)**, or paste this to your agent:
 
-To have your agent help, paste this once in the panel where you work.
-
-> Help me install Wilga Live Voice v0.5.0-beta.1 from Kamil-Krawiec/wilga-tts-server.
-> Check where this extension runs and ask where I want sound. Read docs/live-voice.md
-> at that tag. Show me the machines, downloads, paths, permissions and undo steps.
-> Wait for my approval, then install and test on this host. Give me the separate Mac
-> steps if needed. Keep models off the VPS. Never change SSH or grant permissions for
-> me. If the tag is missing, stop.
+> Help me install Wilga Live Voice. Follow https://github.com/Kamil-Krawiec/wilga-tts-server/blob/v0.5.0-beta.1/docs/live-voice.md and stop if that tag is missing. Ask where you run and where I want the sound. Show me the plan and wait for my approval. Never change SSH settings or grant permissions for me.
 
 ## What it does
 

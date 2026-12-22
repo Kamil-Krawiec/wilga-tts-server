@@ -6,30 +6,25 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
-- Live Voice beta (v0.5.0-beta.1) in the Claude Code plugin, see `docs/live-voice.md`. `/wilga:on` turns the voice on for one conversation (`/wilga:quiet` for fewer interruptions, `/wilga:off` to stop it); Claude Code can then answer aloud in 1 to 3 short sentences and mention a discovery in one, through the plugin's MCP tool `wilga_say`. A `PreToolUse` hook refuses the tool in conversations that are off. `/wilga:status` and `/wilga:stop` join `/wilga:mute` and `/wilga:test`; `/wilga:test` explains how to remember the approval for this one tool and how to undo it in `/permissions`.
-- `wilga-say --listen`: one receiver per computer on a private Unix socket (`~/.wilga/play.sock`, mode 0600, peer UID checked, no TCP). It holds the only copy of the server key, plays one clip at a time from one bounded queue (frames up to 2048 bytes, at most four waiting, priorities, newest update wins, duplicates and bursts dropped, stale clips skipped) and writes only counts to `~/.wilga/status.json`.
-- `wilga-setup` (`/wilga:setup local|both|remote`, a plan first, `--apply` after consent) and `wilga start` (the receiver plus a private `uvx wilga-tts-server==0.4.1` or, with `--existing`, a running loopback server). `wilga ssh HOST` forwards a fresh `~/.wilga/sock/live-<8hex>.sock` on the remote account to the receiver with system OpenSSH, without editing `~/.ssh/config`; the remote machine needs no model, server or player.
-- Wilga runs in the background when it is needed: `/wilga:on` and `/wilga:quiet` start one shared receiver and a private server, without an open terminal and without a login item. After 15 minutes without speech it stops and frees its memory (while `wilga ssh` is open, only the server stops), and the next sentence of a conversation with the voice on starts it again without being lost. A download or a failed start is explained in the conversation and in `/wilga:status`. `/wilga:shutdown` (`wilga shutdown`) stops it until the user turns a voice on again. `wilga start` in a terminal takes over from the background and runs until Ctrl+C, which now also keeps Wilga off. Nothing starts on a remote machine.
-- `wilga uninstall` (`/wilga:setup uninstall` on a VPS): a plan first, changes only with `--apply`. It stops only the receiver and the server of `wilga start`, removes only files it recognises as Wilga's, follows no links, lists what it keeps, and can be repeated after an interruption. Voice models go only with `--models`, through Hugging Face's own `hf cache rm`. It prints the steps left to you: the plugin and its marketplace, the saved approval, Codex or Antigravity and uv's cache.
-- `plugin/NOTICE.md`.
-- `docs/live-voice.md` describes the installation in the Code tab of Claude Desktop, without a `claude` command in the terminal.
-- `wilga_say` fails closed: in Claude Code it speaks only with a one-time grant that the `PreToolUse` hook leaves for that very call (its `tool_use_id`), so with hooks off nothing is said, and after `/clear` the grant follows the new conversation. A client without conversations of its own (Codex, Antigravity) stays silent unless registered with `wilga-say --mcp --every-chat`.
-- `/wilga:test` (`wilga-say --test`) can come before `/wilga:on`: besides the test sentence, it lets exactly one `wilga_say` call with a fixed test phrase through in that conversation, so Claude Code can ask for the tool's approval while the voice stays off. `wilga-say --check` (setup, `wilga test`) checks playback only.
-- Live Voice speaks the language you write in: Polish with the project's voice, English with `emma`, and it switches in the middle of a conversation. This covers `wilga_say`, the `🔊` line, permission requests and `/wilga:test`. A new `UserPromptSubmit` hook notes only `pl` or `en` for the conversation. `WILGA_LANGUAGE` (`auto`, `pl` or `en`) fixes the language, and `WILGA_VOICE` takes one voice for each language (`tomasz,james`); one voice alone still means its language only. Codex and manual `wilga-say` keep one language, as before.
-- A language the server did not load (`LANGUAGES=pl`) is named by `/wilga:test`, `/wilga:status` and the receiver's terminal.
-- The receiver names why the server refused (401 key, 403 address, 404 voice, 503 loading), ignores answers that are not WAV audio without stopping its queue, lets `/wilga:test` past the burst limit, and stops its player when it exits.
+- Live Voice beta (v0.5.0-beta.1) in the Claude Code plugin, for VS Code and Claude Desktop: short spoken answers, discoveries and permission requests in the conversations you choose. [How to install and use it](docs/live-voice.md).
+- Voice per conversation: `/wilga:on`, `/wilga:quiet` (only what needs you) and `/wilga:off`. The agent speaks through one MCP tool, `wilga_say`, which stays silent unless the voice is on in that conversation.
+- Polish or English, as you write, also when you switch in the middle of a conversation. `WILGA_LANGUAGE` (`auto`, `pl`, `en`) fixes the language; `WILGA_VOICE` also takes one voice for each language (`tomasz,james`).
+- Wilga starts in the background with `/wilga:on` or `/wilga:quiet`, without a terminal or a login item, and stops after 15 minutes without speech. `/wilga:shutdown` stops it at once. `wilga start` runs it in a terminal, and `wilga start --existing` uses your own server.
+- Remote SSH: `wilga ssh HOST` brings the voice of an agent on a VPS to your Mac. Only text travels, over a private Unix socket; the VPS needs no model, server or player.
+- `/wilga:setup` installs and `wilga uninstall` removes Wilga's own files. Both show a plan first.
+- `/wilga:status` and `/wilga:stop`. `/wilga:test` now also makes one test call of the voice tool, so you can approve it before you turn the voice on, and names more reasons for silence.
+- Codex and Antigravity (experimental): `wilga-say --mcp --every-chat`.
 
 ### Changed
 
-- Behaviour change in the beta plugin: Claude Code stays silent until `/wilga:on`, and new, resumed and cleared conversations start silent. It speaks only through the receiver, not by playing audio itself. At the end of a turn it says only the `🔊` line and no longer falls back to a summary of the reply. Codex and manual `wilga-say` keep the v0.4.1 behaviour.
-- Plugin commands are allowed to run only their own exact `wilga-say` command instead of any `python3` command.
-- `WILGA_VOICE` set for the receiver picks the voice only for text in that voice's language, so a Polish voice no longer reads English text.
-- `/wilga:mute` and `/wilga:stop` also cut a clip that is already playing.
+- Behaviour change in the beta plugin: Claude Code is silent until `/wilga:on`, also in new, resumed and cleared conversations. At the end of a turn it says only the `🔊` line, never a summary of the reply. Codex and manual `wilga-say` work as in v0.4.1.
+- `/wilga:mute` also cuts a clip that is already playing.
+- Plugin commands may run only their own exact script command instead of any `python3` command.
 - The beta is installed from the `wilga-live-beta` marketplace at the `v0.5.0-beta.1` tag; the stable plugin stays `wilga@wilga-tts-server`.
 
 ### Fixed
 
-- `wilga-say` no longer reads aloud a `🔊` line from a code block (fenced, also when nobody closed it, or indented). It speaks the last `🔊` line outside code.
+- `wilga-say` no longer reads aloud a `🔊` line from a code block. It speaks the last `🔊` line outside code.
 
 ## [0.4.1] - 2026-12-18
 
