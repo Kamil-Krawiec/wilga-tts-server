@@ -829,6 +829,15 @@ def test_wilga_test_lets_one_test_phrase_through_in_a_silent_conversation(home, 
     assert not level_on(home)  # the conversation stays silent
 
 
+def test_a_test_call_says_nothing_but_a_test_phrase(home, receiver):
+    receiver.status = "played"
+    command(home, "test")
+    assert gate(home, text="Test narzędzia głosu.") == "allow"
+    (answer,) = mcp(home, call("Inne zdanie.", use="toolu_01Abc"))
+    assert answer["result"]["content"][0]["text"] == say.SAID["off"]
+    assert [frame["kind"] for frame in receiver.wait(2, seconds=0.5)] == ["test"]
+
+
 @pytest.mark.parametrize("source", ["startup", "resume", "clear"])
 def test_a_resumed_conversation_has_no_test_ticket(home, receiver, source):
     receiver.status = "played"

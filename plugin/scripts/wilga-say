@@ -1541,7 +1541,8 @@ def say_tool(text: str, meta: object = None) -> tuple[str, bool]:
     if use is None and not session_id() and not os.environ.get("CLAUDE_PROJECT_DIR"):
         return SAID["unisolated"], False
     session, _, test = (take("grant", use, GRANT_TTL) or "").partition(" ")
-    if not test and not level(session):  # off since the hook allowed it
+    # Off since the hook allowed it; /wilga:test needs no voice on, but says only its phrase.
+    if not (text in TEST_PHRASES if test else level(session)):
         return SAID["off"], False
     if muted():
         return SAID["muted"], False
