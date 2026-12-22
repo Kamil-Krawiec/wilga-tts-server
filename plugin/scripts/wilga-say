@@ -703,8 +703,9 @@ def session_start(stdin: str) -> str:
     if payload.get("source") == "compact":
         current = level(session)
         return instruction(current, session) if current and not muted() else ""
-    with contextlib.suppress(OSError):
-        turn(None, session)
+    for folder in ("on", "test"):
+        with contextlib.suppress(OSError):
+            (HOME / folder / session).unlink()
     return ""
 
 

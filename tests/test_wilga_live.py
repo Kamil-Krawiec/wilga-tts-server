@@ -829,6 +829,14 @@ def test_wilga_test_lets_one_test_phrase_through_in_a_silent_conversation(home, 
     assert not level_on(home)  # the conversation stays silent
 
 
+@pytest.mark.parametrize("source", ["startup", "resume", "clear"])
+def test_a_resumed_conversation_has_no_test_ticket(home, receiver, source):
+    receiver.status = "played"
+    command(home, "test")
+    hook(home, "SessionStart", {"source": source})  # after a crash: there was no SessionEnd
+    assert gate(home, text="Voice tool test.") == "deny"
+
+
 def test_only_the_slash_command_leaves_a_ticket(home, receiver):
     """`--check` (the setup skill, `wilga test`) checks playback only; /wilga:test runs --test."""
     receiver.status = "played"
