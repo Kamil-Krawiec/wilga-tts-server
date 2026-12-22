@@ -199,7 +199,7 @@ def event(argv: list[str], stdin: str) -> tuple[str, str, str] | None:
 def outside_code(message: str) -> list[str]:
     """The lines of a Markdown message that are not in a code block, fenced (a block nobody
     closed runs to the end) or indented."""
-    lines, fence, depth, indent = [], "", 0, 0  # the open block: its mark, quotes and indent
+    lines, fence, depth, indent = [], "", 0, 0  # the open block: its mark, quotes and list indent
     for line in message.splitlines():
         # Block quote marks; in a code block only its own ones, the rest is code.
         quote = re.match(r"(?: {0,3}> ?){0,%s}" % (depth if fence else ""), line)
@@ -214,7 +214,8 @@ def outside_code(message: str) -> list[str]:
         elif rest.startswith("    "):
             continue
         elif mark := FENCE.match(rest):
-            fence, depth, indent = mark[1], quote.group().count(">"), mark.start(1)
+            fence, depth = mark[1], quote.group().count(">")
+            indent = mark.start(1) if rest[: mark.start(1)].strip() else 0  # after a list mark
         else:
             lines.append(line)
     return lines

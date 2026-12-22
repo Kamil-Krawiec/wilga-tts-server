@@ -316,6 +316,7 @@ def test_stop_without_a_speaker_line_is_silent_when_the_voice_is_on(home, receiv
         "```\n- ```\n🔊 Z kodu.\n```",  # nor one of a list
         "```\n    ```\n🔊 Z kodu.\n```",  # nor an indented one
         "> - ```\n>   🔊 Z kodu.\n>   ```",
+        "   ~~~markdown\n    ~~~\n🔊 Z kodu.\n   ~~~",  # nor one indented as code
     ],
 )
 def test_a_speaker_line_in_a_code_block_is_not_spoken(block):
