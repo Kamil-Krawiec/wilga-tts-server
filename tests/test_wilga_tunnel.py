@@ -240,9 +240,18 @@ def test_uninstall_closes_connections_and_names_the_ssh_lines(vps, mac):  # noqa
     before = config.read_bytes()
     ssh = vps.connect()
     until(vps.sockets)
-    (follower,), (tunnel,) = vps.followers(), vps.tunnels()
+    (follower,) = vps.followers()  # it closes its tunnel itself
+    by_hand = [str(mac.base / "bin/wilga"), "ssh", "vps"]  # and one in a terminal
+    script, option = mac.base / "bin/wilga-ssh", '"PermitLocalCommand=no",'
+    lines = vps.config.read_text().split("Host locked")[0].splitlines()
+    known = [line.replace(" ", "=", 1) for line in lines if not line.startswith(("Host ", "Local"))]
+    settings = "".join(f' "-o", "{line}",' for line in known if "Permit" not in line)
+    script.write_text(script.read_text().replace(option, option + settings))
+    terminal = subprocess.Popen(by_hand, env=mac.env(), stdout=subprocess.PIPE)
+    vps.open.append(terminal)
+    until(lambda: len(vps.sockets()) == 2)
     plan = mac.wilga("uninstall").stdout
-    for pid in (follower, tunnel):
+    for pid in (follower, terminal.pid):
         assert f"Close the voice connection (process {pid})." in plan
     done = mac.wilga("uninstall", "--apply")
     assert done.returncode == 0, done.stderr
@@ -252,6 +261,25 @@ def test_uninstall_closes_connections_and_names_the_ssh_lines(vps, mac):  # noqa
     assert ssh.poll() is None and config.read_bytes() == before
     left = vps.connect(command="echo works")  # the forgotten lines do no harm
     assert left.communicate(timeout=10) == (b"works\n", b"")
+
+
+def test_uninstall_leaves_programs_that_only_look_like_ours(vps, mac):  # noqa: F811
+    """What ps shows has no quotes: a command given to an ssh looks like arguments of its own."""
+    ours = f"{mac.base}/bin/wilga-ssh --follow 123 vps"
+    tunnel = f"-R /r/.wilga/sock/live-0000000a.sock:{mac.base}/play.sock -- vps"
+    python = [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)"]
+    ssh = ["/usr/bin/ssh", "-F", str(vps.config), "-o", "PermitLocalCommand=no", "vps"]
+    commands = [[*ssh, f"echo; : {text}; sleep 60"] for text in (ours, tunnel)]
+    commands.append([*python, *ours.split()])
+    others = [subprocess.Popen(command, stdout=subprocess.PIPE) for command in commands]
+    vps.open += others
+    for process in others:
+        assert process.stdout.readline() == b"\n"
+        (mac.base / f"tunnel-{process.pid}").touch()  # and has a number of an old tunnel
+    assert "Close the voice" not in mac.wilga("uninstall").stdout
+    assert mac.wilga("uninstall", "--apply").returncode == 0
+    time.sleep(0.5)
+    assert [process.poll() for process in others] == [None] * 3
 
 
 @pidfd

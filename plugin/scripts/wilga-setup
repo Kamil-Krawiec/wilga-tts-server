@@ -336,8 +336,8 @@ LOCKS = {  # what the process named in each lock file must look like
     "server.lock": ("pgid", "wilga-tts-server"),
 }
 NAMES = {  # ~/.wilga/<name>: what the name must look like
-    "": r"role|off|(receiver|server)\.lock|status\.json|\.status-\d+|service\.log|tunnel-\d+"
-    r"|(home|ssh)-[A-Za-z0-9][A-Za-z0-9._-]*",
+    "": r"role|off|(receiver|server)\.lock|status\.json|\.status-\d+|service\.log"
+    r"|(follow|tunnel)-\d+|(home|ssh)-[A-Za-z0-9][A-Za-z0-9._-]*",
     "bin": r"wilga|wilga-(say|setup|ssh)",
     "sock": r"live-[0-9a-f]{8}\.sock",
     "on": r"[A-Za-z0-9_-]{1,64}",
@@ -539,18 +539,22 @@ def stop_server():
 
 
 def connections():
-    """The process ids of our voice connections: what follows an ssh, and the tunnels."""
-    ps = ["ps", "-wwax", "-o", "pid=", "-o", "uid=", "-o", "command="]
-    listing = subprocess.run(ps, capture_output=True, text=True, errors="replace").stdout
-    ours = rf" {re.escape(str(BIN))}/wilga-ssh --follow |:{re.escape(str(BASE))}/play\.sock -- "
-    row = rf"^ *(\d+) +{os.getuid()} (?=\S*python|/usr/bin/ssh ).*(?:{ours})"
-    return {int(pid) for pid in re.findall(row, listing, re.M | re.I)}
+    """The process ids of our voice connections: what follows an ssh holds a lock on its file and
+    closes its own tunnel; the ssh of `wilga ssh` runs that very command, from start to end."""
+    ours = [path for path in BASE.glob("follow-*") if held(path) is not None]
+    command = r"/usr/bin/ssh -N -T -a -x -S none (-o \S+ )+-R \S+:%s/play\.sock -- \S+\s*"
+    for path in BASE.glob("tunnel-*"):
+        ps = ["ps", "-ww", "-o", "command=", "-p", path.name[7:]]
+        shown = subprocess.run(ps, capture_output=True, text=True, errors="replace").stdout
+        if re.fullmatch(command % re.escape(str(BASE)), shown):
+            ours.append(path)
+    return {int(path.name[7:]) for path in ours if path.name[7:].isdigit()}
 
 
 def stop_connections():
     deadline = time.monotonic() + 10
     while (left := connections()) and time.monotonic() < deadline:
-        for pid in left:  # ps has just named it
+        for pid in left:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGTERM)
         time.sleep(0.2)

@@ -114,7 +114,6 @@ def follow(pid, host):
     """Keep a tunnel while the ssh `pid` and the program that started it run: after a crash of
     VS Code its ssh can stay for minutes."""
     base = Path.home() / ".wilga"
-    os.closerange(3, 256)  # nothing of that ssh stays open here
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
     os.dup2(os.open(base / f"ssh-{os.path.basename(host)}", flags, 0o600), 2)  # for wilga status
     signal.signal(signal.SIGTERM, lambda *_: sys.exit())
@@ -170,7 +169,15 @@ if __name__ == "__main__":
         sys.exit("Usage: wilga ssh HOST")
     try:
         if following:
-            sys.exit(follow(int(sys.argv[2]), sys.argv[3]))
+            os.closerange(3, 256)  # nothing of that ssh stays open here
+            mark = Path.home() / f".wilga/follow-{os.getpid()}"
+            mark.unlink(missing_ok=True)
+            with mark.open("x") as lock:  # wilga uninstall ends only what holds it
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                try:
+                    sys.exit(follow(int(sys.argv[2]), sys.argv[3]))
+                finally:
+                    mark.unlink(missing_ok=True)
         base = Path.home() / ".wilga"
         if not running(base):
             sys.exit("Wilga is not running here. Run /wilga:test or wilga test.")
