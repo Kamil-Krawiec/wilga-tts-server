@@ -25,7 +25,7 @@ Set up Wilga Live Voice, so that you can talk to me. Download this guide with cu
 https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/v0.5.0-beta.1/plugin/INSTALL.md
 ```
 
-It shows a plan and waits for your yes. Then type `/wilga:on` in a new Claude Code conversation. **[How to use Live Voice](docs/live-voice.md)**
+It shows a plan and waits for your yes. Then type `/wilga:on` in a new Claude Code conversation. **[How to use Live Voice](docs/live-voice.md)** · [How it differs from the speaker button](docs/live-voice.md#how-it-differs-from-the-speaker-button)
 
 ## What it does
 

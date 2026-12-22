@@ -62,6 +62,18 @@ You can ask your agent to change this. These variables go where the agent runs, 
 
 `WILGA_LANGUAGE` decides first. Without it, a single voice also sets the language: `emma` alone means English only. A very short or mixed sentence can get the wrong voice; a fixed language prevents that.
 
+## How it differs from the speaker button
+
+The **Read aloud** button reads a reply when you click it; Live Voice lets the agent speak short sentences while it works.
+
+| | Read aloud button | Live Voice |
+|---|---|---|
+| Speaks | A reply, one click each time ([user report](https://github.com/anthropics/claude-code/issues/111571)) | What it found, or that it needs your permission, without a click |
+| Claude Code in | Desktop Code tab ([same report](https://github.com/anthropics/claude-code/issues/111571)); we did not find it in the [VS Code docs](https://code.claude.com/docs/en/vs-code) | Desktop Code tab, VS Code, terminal |
+| Voice and languages | Your Claude account voice ([same report](https://github.com/anthropics/claude-code/issues/111571)) | Made on your computer; Polish and English; also for an agent on a VPS |
+
+The button is enough to hear a single reply: nothing to install, and the non-commercial limit of the Wilga voices does not apply. It is not [dictation](https://code.claude.com/docs/en/voice-dictation) (you speak, it types) or a [voice call](https://code.claude.com/docs/en/desktop#talk-to-claude-in-a-voice-call) (you talk with Claude, in Desktop and on the web). Anthropic's help [mentions read aloud](https://support.claude.com/en/articles/11101966-use-voice-mode) but, as far as we found, does not describe it. Checked 22 December 2026; this changes often.
+
 ## Update or uninstall
 
 **Update:** paste the installation prompt of the new version.
