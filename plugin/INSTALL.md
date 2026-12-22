@@ -1,13 +1,14 @@
 # Wilga Live Voice: guide for the agent
 
-You are a coding agent. Your user asked you to install, update, reconnect or uninstall Wilga Live Voice, which lets you talk to them aloud. Read this whole file first, then do the part they asked for. People read [the user page](../docs/live-voice.md) instead.
+You are a coding agent. Your user asked you to install, update or uninstall Wilga Live Voice, which lets you talk to them aloud. Read this whole file first, then do the part they asked for. People read [the user page](../docs/live-voice.md) instead.
 
 ## Rules
 
 - Talk in the user's language. Say in one sentence what you are about to do. Do not make them run commands you can run yourself.
-- Show a plan and wait for a clear yes before you change anything, on any machine. The checks in step 1 change nothing. Only a reconnection needs no plan: the request is the yes.
+- Show a plan and wait for a clear yes before you change anything, on any machine. The checks in steps 1 and 5 change nothing.
 - Never give yourself permissions, never edit permission or SSH settings, never turn off a sandbox for good. If your client asks to approve a command, let the user decide.
-- Never ask for a password or key in the chat, and never print keys or whole environments.
+- One exception: the lines that step 5 names, in that one host's block of `~/.ssh/config`, after the user saw the exact difference and said yes to it. Uninstalling removes them the same way. Never add anything to `Host *`.
+- Never ask for a password, a key or a key's passphrase, and never print keys or whole environments.
 - If something is not covered here or fails twice, stop and tell the user what you saw.
 
 **Placeholders.** `REF` is the version of this guide. In the address you got it from, `https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/REF/plugin/INSTALL.md`, it is everything between `wilga-tts-server/` and `/plugin/`, such as `v0.5.0-beta.1` or `feat/live-voice`. Use the same `REF` everywhere below. `CLAUDE` is the command from step 1, `DIR` the folder from step 2 and `ALIAS` the user's SSH alias. Shell variables may not survive between your commands, so write the values in.
@@ -61,7 +62,7 @@ END
 
 "No such file" lines are normal, here and above. On the VPS, `CLAUDE` is the first of these that exists: `claude` on PATH, `~/.local/bin/claude`, or the file inside the VS Code extension (the last line). They share the same settings. The VPS also needs `python3` 3.9 or newer.
 
-If `ssh` fails because it needs a password or a new host key, do not work around it. Set up this computer first, then use [Only the VPS](#only-the-vps).
+If `ssh` fails, do not work around it. With `Permission denied` the key may have a passphrase: see [A key with a passphrase](#a-key-with-a-passphrase). With `Host key verification failed`, the user connects once themselves and checks the host key. If you still cannot log in, set up this computer first, then use [Only the VPS](#only-the-vps).
 
 ## 2. Show the plan
 
@@ -80,7 +81,7 @@ python3 -I DIR/wilga-setup local     # on the computer with the speakers
 python3 -I DIR/wilga-setup remote    # on the VPS
 ```
 
-Tell the user in a few lines, for each machine: what you install and where, what step 3 replaces, the downloads (about 270 MB for the server and the voices, only on the computer with the speakers), and that it runs in the background only while needed. Add:
+Tell the user in a few lines, for each machine: what you install and where, what step 3 replaces, the downloads (about 270 MB for the server and the voices, only on the computer with the speakers), and that it runs in the background only while needed. With a VPS, say that step 5 proposes two lines for `~/.ssh/config` and asks again. Add:
 
 - The Wilga voices are for **non-commercial use only** (CC BY-NC 4.0).
 - Claude Code stays silent in every conversation until the user types `/wilga:on` in it. During the installation it warns that a hook reads every prompt: the hook notes only whether you write in Polish or English, never the text.
@@ -111,24 +112,68 @@ The first start downloads the voices and can take a few minutes. If it says that
 
 ## 5. Connect the VPS
 
-Run this on the computer with the speakers, while Wilga runs. `REMOTE_HOME` is the `HOME` of the VPS from step 1. The connection stays open after your command ends.
+Two lines in the host's block of `~/.ssh/config`, on the computer with the speakers, open the voice connection with every SSH connection to that host and close it with it. There is nothing to start or reconnect. `ALIAS` must be the name the user connects to, in VS Code too. The block must be in `~/.ssh/config`: the voice connection reads no other SSH config and no `-i` from a command line.
+
+**Look first.** These change nothing:
 
 ```sh
-python3 - ALIAS REMOTE_HOME <<'END'
-import pathlib, subprocess, sys, tempfile, time
-alias, home = sys.argv[1:]
-log = tempfile.NamedTemporaryFile("w+", prefix="wilga-ssh-", delete=False)
-wilga = str(pathlib.Path.home() / ".wilga/bin/wilga")
-ssh = subprocess.Popen([wilga, "ssh", alias], stdin=subprocess.PIPE, stdout=log, stderr=log,
-                       start_new_session=True)
-ssh.stdin.write(f"{home}\nyes\n".encode())
-ssh.stdin.close()
-time.sleep(6)
-print("connected" if ssh.poll() is None else "FAILED", pathlib.Path(log.name).read_text())
-END
+ssh -G -T ALIAS | grep -iE '^(localcommand|controlpath|localforward|remoteforward|dynamicforward) '
+ssh -o BatchMode=yes -o ControlPath=none -o PermitLocalCommand=no -o ConnectTimeout=10 ALIAS true; echo $?
 ```
 
-Then let the VPS speak:
+Go on when the first prints nothing (`controlpath none` is fine) and the second prints `0`.
+
+| You see | What to do |
+|---|---|
+| `localcommand` with `wilga ssh --follow` | The lines are there. Save the `HOME` (below), then go to **Connect again**. |
+| Another `localcommand` | `ssh` runs only one. Do not replace it: ask the user, or use the terminal (below). |
+| `controlpath` | A connection that goes through a shared one gets no voice. With the user's yes, add `ControlPath none` too. |
+| `localforward`, `remoteforward` or `dynamicforward` | The port is taken, so the voice connection would fail. Propose a second alias without that line, for VS Code. |
+| `Permission denied` and `255` | See [A key with a passphrase](#a-key-with-a-passphrase). |
+| `Host key verification failed` | The user connects once themselves and checks the host key. |
+
+**Save the VPS's `HOME`** from step 1 as `REMOTE_HOME`:
+
+```sh
+(umask 077; printf %s REMOTE_HOME > ~/.wilga/home-ALIAS)
+```
+
+**Show the difference.** Keep a copy of the config, and make the change in a second copy:
+
+```sh
+cp -p ~/.ssh/config ~/.ssh/config.before-wilga
+new=$(mktemp -d)/config; cp ~/.ssh/config "$new"; echo "NEW=$new"
+```
+
+In `NEW`, add these two lines at the end of the block of `ALIAS`, together and in this order. If there is no such block, make one with the user.
+
+```
+  PermitLocalCommand yes
+  LocalCommand exec /bin/sh -c '~/.wilga/bin/wilga ssh --follow $PPID %n >/dev/null 2>&1 </dev/null &'
+```
+
+Then show the user the whole output of this command, say that `ssh` will run that line on their computer at every connection to `ALIAS`, and ask for a yes of its own. The yes to the plan is not enough.
+
+```sh
+diff -u ~/.ssh/config NEW
+```
+
+After the yes, and only then:
+
+```sh
+cp NEW ~/.ssh/config
+ssh -G -T ALIAS | grep -iE '^(permitlocalcommand|localcommand|controlpath) '
+```
+
+It must show `permitlocalcommand yes` and the Wilga line, and no `controlpath` path. If not, an earlier block wins: tell the user and offer `cp ~/.ssh/config.before-wilga ~/.ssh/config`.
+
+**Connect again.** The user closes every VS Code window of `ALIAS` and connects again (without VS Code: a new `ssh ALIAS`). A few seconds later:
+
+```sh
+~/.wilga/bin/wilga status
+```
+
+It must say `Voice connection to ALIAS: open.` Otherwise it says why; after fixing that, they connect again. Then let the VPS speak:
 
 ```sh
 ssh ALIAS sh -s <<'END'
@@ -136,23 +181,34 @@ python3 ~/.wilga/bin/wilga-say --check
 END
 ```
 
-If the connection fails with "remote port forwarding failed", the VPS does not allow Unix socket forwarding (`AllowStreamLocalForwarding`). Only its administrator should change that.
+"remote port forwarding failed" means that the VPS does not allow Unix socket forwarding (`AllowStreamLocalForwarding`). Only its administrator should change that.
+
+**Without a yes, or when the check does not pass:** change nothing in the config. The user runs this in a terminal on the computer with the speakers and leaves it open, after `~/.wilga/bin/wilga test`; closing it ends the voice from the VPS.
+
+```sh
+~/.wilga/bin/wilga ssh ALIAS
+```
+
+### A key with a passphrase
+
+The voice connection runs in the background and cannot ask for a passphrase. You recognise this when the user's own `ssh ALIAS` asks for one and the check above, or `wilga status`, says `Permission denied`. Never ask for the passphrase and never type it: the user chooses one of these and does the typing.
+
+- Add `AddKeysToAgent yes` to the host's block (the same way: difference, then yes). Their next login gives the key to the running `ssh-agent`, and the voice connection takes it from there. Tested on Linux, not on macOS.
+- On macOS, to keep it after a restart: they run `ssh-add --apple-use-keychain ~/.ssh/KEY` in their terminal, and the block gets `UseKeychain yes`. Not tested.
+- On Linux: they run `ssh-add ~/.ssh/KEY` after logging in.
+- Or keep `~/.wilga/bin/wilga ssh ALIAS` in a terminal, which asks them for the passphrase.
 
 ## 6. Tell the user how to use it
 
 - **Claude Code:** open a **new** conversation, because this one does not have the plugin yet, and type `/wilga:on`. The first time you want to speak, Claude Code asks about the tool `wilga_say`; they can allow this one tool for good. `/wilga:off` makes the conversation silent again.
-- **On the VPS** it is the same, in a new conversation there. After sleep, a restart or a network failure the connection is gone: they can ask you to reconnect Wilga.
+- **On the VPS** it is the same, in a new conversation there. With the two lines of step 5, the voice works while their SSH connection is open and comes back when it does; without them, while the terminal with `wilga ssh` is open. What is said while there is no connection is not read later.
 - More is on the [user page](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/REF/docs/live-voice.md).
 
-Delete the temporary folders you made.
+Delete the temporary folders you made. If you changed `~/.ssh/config`, say where the copy `~/.ssh/config.before-wilga` is.
 
 ## Update
 
 Do the installation again with the new guide. Setup replaces its own files. After step 3 run `~/.wilga/bin/wilga shutdown`, so that the test starts the new version.
-
-## Reconnect the VPS
-
-`ALIAS` is in the name of the file `~/.wilga/home-ALIAS`, and `REMOTE_HOME` is its content. Run `~/.wilga/bin/wilga test`, then step 5.
 
 ## Uninstall
 
@@ -174,13 +230,8 @@ Do the installation again with the new guide. Setup replaces its own files. Afte
 For an agent on the VPS, when no agent on the user's own computer can reach it.
 
 1. Do steps 1 to 3 here with `remote`.
-2. Tell the user that their computer needs Wilga too. If an agent runs there, they paste the same prompt to it. Then they open the connection in a terminal there and leave it open; it asks for the `HOME` of the VPS, which you know:
-
-    ```sh
-    ~/.wilga/bin/wilga ssh ALIAS
-    ```
-
-3. If there is no agent on their computer, give them these lines for a terminal there instead, with `REF` filled in, and explain them:
+2. Tell the user that their computer needs Wilga too. If an agent runs there, they paste the same prompt to it, with the SSH alias of this machine and its `HOME`, which you know. It installs that computer and does step 5; the part for the VPS is done here.
+3. If there is no agent on their computer, give them these lines for a terminal there instead, with `REF` filled in, and explain them. The last one asks for the `HOME` of the VPS and stays open:
 
     ```sh
     cd "$(mktemp -d)" && for name in wilga-setup wilga-say wilga-ssh; do
@@ -192,6 +243,7 @@ For an agent on the VPS, when no agent on the user's own computer can reach it.
     ~/.wilga/bin/wilga ssh ALIAS
     ```
 
+    For a voice that connects by itself instead, they can follow step 5.
 4. When they are connected, run `python3 ~/.wilga/bin/wilga-say --check` here and do step 6.
 
 ## The user's own server

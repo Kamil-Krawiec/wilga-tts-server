@@ -1,5 +1,5 @@
 ---
-description: Install, update, reconnect or uninstall Wilga Live Voice on this computer and on a VPS
+description: Install, update or uninstall Wilga Live Voice on this computer and on a VPS
 argument-hint: "[local|remote|both|uninstall]"
 disable-model-invocation: true
 ---
