@@ -4,6 +4,7 @@ Playback runs the real script against a local fake server with a fake player on 
 audio device is needed.
 """
 
+import contextlib
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -222,18 +223,20 @@ def player(tmp_path):
     fake = bin_dir / "afplay"
     fake.write_text(
         f"#!{sys.executable}\n"
-        "import sys, time\n"
+        "import os, sys, time\n"
         "start = time.time()\n"
-        f"open({str(tmp_path / 'started.log')!r}, 'a').write('started\\n')\n"
+        f"open({str(tmp_path / 'started.log')!r}, 'a').write(f'{{os.getpid()}}\\n')\n"
         "import wave\n"
         "header = open(sys.argv[1], 'rb').read(44)\n"
         "frames = wave.open(sys.argv[1]).getnframes()\n"
         "magic = f'{header[:4].decode()}-{int.from_bytes(header[4:8], \"little\")}-{frames}'\n"
         "time.sleep(0.5)\n"
+        f"while os.path.exists({str(tmp_path / 'hold')!r}): time.sleep(0.05)\n"
         f"open({str(log)!r}, 'a').write(f'{{start}} {{time.time()}} {{magic}}\\n')\n"
     )
     fake.chmod(0o755)
-    return bin_dir, log
+    yield bin_dir, log
+    (tmp_path / "hold").unlink(missing_ok=True)  # no clip stays after a failed test
 
 
 def run(tmp_path, args, stdin="", **env):
@@ -304,18 +307,25 @@ def test_mute_stops_clips_waiting_for_their_turn(tmp_path, server, player):
     bin_dir, log = player
     stdin = json.dumps(CODEX)  # Claude Code speaks through the receiver; Codex plays here
     env = {"HOME": str(tmp_path), "PATH": str(bin_dir), "WILGA_URL": server}
+    (tmp_path / "hold").touch()  # the first clip plays until muting cuts it
     for _ in range(2):
         subprocess.run([sys.executable, str(SCRIPT)], input=stdin.encode(), env=env, timeout=10)
-    wait_for(tmp_path / "started.log", 1)  # the first clip plays, the second waits for it
-    deadline = time.monotonic() + 5
+    clip = int(wait_for(tmp_path / "started.log", 1)[0])  # its player; the second clip waits
+    deadline = time.monotonic() + 10
     while len(FakeServer.requests) < 2 and time.monotonic() < deadline:
         time.sleep(0.05)
     assert len(FakeServer.requests) == 2  # both passed the first mute check
     say.STATE = tmp_path / ".local" / "state" / "wilga-say"
     say.toggle_mute()
-    time.sleep(1)
+    with contextlib.suppress(ProcessLookupError):  # wilga-say killed and reaped it
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            os.kill(clip, 0)
+            time.sleep(0.05)
+        pytest.fail("muting did not cut the first clip")
+    time.sleep(1)  # time for the second clip to start, had muting not stopped it
     assert len((tmp_path / "started.log").read_text().splitlines()) == 1  # the second never starts
-    assert not log.exists()  # and muting cut the first one short
+    assert not log.exists()  # no clip played to its end
 
 
 @pytest.mark.skipif(
