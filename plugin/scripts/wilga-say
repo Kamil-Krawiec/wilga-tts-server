@@ -1348,6 +1348,8 @@ def listen(service: bool = False, child: bool = False) -> int:
                 print("Wilga: another receiver is already running.", flush=True)
                 return 2
             time.sleep(0.1)
+    if service and (HOME / "off").exists():  # shut down while this one was starting
+        return 0
     lock.truncate(0)
     lock.write(str(os.getpid()))
     lock.flush()

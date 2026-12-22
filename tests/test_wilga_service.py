@@ -422,6 +422,18 @@ def test_shutdown_during_a_slow_start(mac):
     assert not mac.processes()
 
 
+def test_shutdown_also_ends_a_receiver_that_is_still_starting(mac):
+    """A sentence spoken just before may have started one; it goes on after the shutdown."""
+    mac.command("on")
+    launcher = [str(mac.base / "bin/wilga"), "service"]
+    late = subprocess.Popen(launcher, env=mac.env(), stdout=subprocess.DEVNULL)
+    late.send_signal(signal.SIGSTOP)
+    mac.command("shutdown")
+    late.send_signal(signal.SIGCONT)
+    assert late.wait(timeout=10) == 0
+    assert not mac.processes()
+
+
 def test_a_failed_start_is_explained_and_tried_again(mac):
     (mac.home / "fail").touch()
     out = mac.command("on")
