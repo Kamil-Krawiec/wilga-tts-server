@@ -5,6 +5,7 @@ server and a fake player, and a thread plays sshd's part for a remote forward. N
 no Wilga, no TCP listener.
 """
 
+import contextlib
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -363,6 +364,7 @@ def serve_unix(path, answer=b'{"status": "queued"}\n', frames=None):
             except OSError:
                 return
             with conn:
+                conn.sendall(b" ")
                 data = conn.recv(4096)
                 if frames is not None:
                     frames.append(json.loads(data))
@@ -458,6 +460,19 @@ def test_no_receiver_answers_at_once(home):
     assert time.monotonic() - started < 0.5
 
 
+def test_text_that_comes_after_the_deadline_is_not_played(receiver, home):
+    """The connection stalled between the receiver's first word and the text."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.connect(str(home / "play.sock"))
+        assert sock.recv(1) == b" "
+        time.sleep(say.READ_DEADLINE + 0.3)
+        with contextlib.suppress(BrokenPipeError):
+            sock.sendall(json.dumps(item()).encode() + b"\n")
+    assert say.send(item(text="Świeże.", source="b"))["status"] == "queued"
+    assert lines(receiver[1], 1) == ["played"]
+    assert [body["input"] for _, body in FakeServer.requests] == ["Świeże."]
+
+
 def test_a_silent_receiver_costs_at_most_the_send_timeout(home, monkeypatch):
     monkeypatch.setattr(say, "SEND_TIMEOUT", 0.3)
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -467,6 +482,7 @@ def test_a_silent_receiver_costs_at_most_the_send_timeout(home, monkeypatch):
         started = time.monotonic()
         assert say.send(item())["status"] == "failed"
         assert time.monotonic() - started < 1
+        assert server.accept()[0].recv(100) == b""  # no text stayed there to be played later
     finally:
         server.close()
 
@@ -735,7 +751,9 @@ def test_a_slow_client_does_not_block_others(receiver, home):
         assert say.send(item(text="Szybki.", source="b"))["status"] == "queued"
         assert time.monotonic() - started < 1
         slow.settimeout(5)
-        assert json.loads(slow.recv(100)) == {"status": "invalid"}  # after the read deadline
+        assert json.loads(say.read_line(slow, 100, time.monotonic() + 5)) == {
+            "status": "invalid"
+        }  # after the read deadline
     finally:
         slow.close()
 
@@ -745,7 +763,7 @@ def test_an_oversized_frame_is_invalid(receiver, home):
         sock.connect(str(home / "play.sock"))
         sock.sendall(b"x" * (say.MAX_FRAME + 10) + b"\n")
         sock.settimeout(5)
-        assert json.loads(sock.recv(100)) == {"status": "invalid"}
+        assert json.loads(say.read_line(sock, 100, time.monotonic() + 5)) == {"status": "invalid"}
 
 
 def test_stop_cuts_the_clip_and_drops_the_queue(receiver, home):
@@ -803,7 +821,9 @@ def test_a_sender_gets_an_answer_from_a_receiver_that_ends(receiver, home, sent)
         time.sleep(0.7)
         sock.sendall(data[20:] if sent == "before" else data)
         sock.settimeout(5)
-        assert json.loads(sock.recv(100)) == {"status": "unavailable"}
+        assert json.loads(say.read_line(sock, 100, time.monotonic() + 5)) == {
+            "status": "unavailable"
+        }
     process.wait(timeout=5)
     assert not log.exists() and not (home / "status.json").exists()
 
@@ -850,6 +870,7 @@ def test_a_remote_session_reaches_the_receiver_through_a_forward(receiver, home,
         conn, _ = forward.accept()
         with conn, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as out:
             out.connect(str(home / "play.sock"))
+            conn.sendall(out.recv(1))
             out.sendall(conn.recv(4096))
             conn.sendall(out.recv(4096))
 

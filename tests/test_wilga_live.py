@@ -55,6 +55,7 @@ def receiver(home):
             except OSError:
                 return
             with conn:
+                conn.sendall(b" ")
                 frames.append(json.loads(conn.recv(4096)))
                 answer = frames.answer or {"status": frames.status}
                 conn.sendall(json.dumps(answer).encode() + b"\n")

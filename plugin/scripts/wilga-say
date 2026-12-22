@@ -5,7 +5,8 @@ The server only synthesizes. Sound plays on the computer with the speakers, wher
 (`wilga-say --listen`) keeps one queue for every agent: local sessions and remote ones reaching it
 over SSH (`ssh -R` from a private socket on the remote machine to ~/.wilga/play.sock). Agents send
 it text only, one small JSON frame per connection over a private Unix socket; nothing listens on
-TCP. The receiver asks its server on the loopback interface for the audio and plays it.
+TCP. The receiver asks its server on the loopback interface for the audio and plays it. It speaks
+first, with one space, and only then the text leaves: a stalled SSH connection cannot play it later.
 
 In Claude Code the voice is per conversation: `/wilga:on` (or `/wilga:quiet`) turns it on for the
 conversation it is typed in, `/wilga:off` turns it off; new and resumed conversations start silent.
@@ -923,6 +924,8 @@ def send(item: dict, wait: float | None = None) -> dict:
             try:
                 if peer_uid(sock) != os.getuid():
                     continue
+                if not sock.recv(1):  # the receiver's space
+                    continue  # a forward with no receiver behind it
                 sock.sendall(data)
                 line = read_line(sock, 512, time.monotonic() + (wait or SEND_TIMEOUT))
                 answer = json.loads(line or b"")
@@ -1289,6 +1292,7 @@ class Receiver:
             try:
                 if peer_uid(conn) != os.getuid():
                     return
+                conn.sendall(b" ")  # now the sender lets its text go
                 line = read_line(conn, MAX_FRAME, time.monotonic() + READ_DEADLINE)
                 item = parse(line)
                 if item is None:
