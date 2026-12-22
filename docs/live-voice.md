@@ -219,6 +219,34 @@ account: run `claude` in a terminal there and repeat `/wilga:test` and
 `/wilga:on`. If the CLI speaks and the panel does not, report the panel and
 its version. Do not turn off policies or approvals to make it speak.
 
+## Language and voice
+
+Wilga speaks the language you write in. Write in Polish and it answers in
+Polish; switch to English in the middle of a conversation and it switches too.
+Messages in any other language are answered in English. English is read by
+`emma`. Polish is read by one voice per project folder, always the same.
+
+To change that, set these where the **agent** runs, for example in the `env`
+block of `~/.claude/settings.json`, and start a new conversation:
+
+| Variable | Values |
+|---|---|
+| `WILGA_LANGUAGE` | `auto` (default), `pl` or `en` to always speak one language |
+| `WILGA_VOICE` | one [voice](../README.md#voices) for each language, such as `tomasz,james` |
+
+- `WILGA_LANGUAGE` decides the language. Without it, a single voice in
+  `WILGA_VOICE` also fixes the language, as in earlier versions: `emma` means
+  English only. Add `WILGA_LANGUAGE=auto` to keep both languages.
+- `WILGA_VOICE` set for `wilga start` wins over the agent's choice, but only for
+  the same language: a Polish voice never reads English text.
+- The server needs the voices of both languages (`LANGUAGES=pl,en`, its
+  default). If one is missing, `/wilga:test`, `/wilga:status` and the listener's
+  terminal say so.
+
+The voice follows the text itself. When a sentence is too short to tell, and for
+permission requests, Wilga uses the language of your last message. It keeps only
+`pl` or `en` for each conversation in `~/.wilga/lang`, never your text.
+
 ## Troubleshooting
 
 | Symptom | Check |

@@ -3,6 +3,9 @@
     "SessionStart": [
       { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/wilga-say\" --context" }] }
     ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/wilga-say\" --prompt" }] }
+    ],
     "PreToolUse": [
       {
         "matcher": "mcp__plugin_wilga_live__wilga_say",

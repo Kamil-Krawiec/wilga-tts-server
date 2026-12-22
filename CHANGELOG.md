@@ -13,12 +13,15 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - `docs/live-voice.md` describes the installation in the Code tab of Claude Desktop, without a `claude` command in the terminal.
 - `wilga_say` fails closed: in Claude Code it speaks only with a one-time grant that the `PreToolUse` hook leaves for that very call (its `tool_use_id`), so with hooks off nothing is said, and after `/clear` the grant follows the new conversation. A client without conversations of its own (Codex, Antigravity) stays silent unless registered with `wilga-say --mcp --every-chat`.
 - `/wilga:test` (`wilga-say --test`) can come before `/wilga:on`: besides the test sentence, it lets exactly one `wilga_say` call with a fixed test phrase through in that conversation, so Claude Code can ask for the tool's approval while the voice stays off. `wilga-say --check` (setup, `wilga test`) checks playback only.
+- Live Voice speaks the language you write in: Polish with the project's voice, English with `emma`, and it switches in the middle of a conversation. This covers `wilga_say`, the `🔊` line, permission requests and `/wilga:test`. A new `UserPromptSubmit` hook notes only `pl` or `en` for the conversation. `WILGA_LANGUAGE` (`auto`, `pl` or `en`) fixes the language, and `WILGA_VOICE` takes one voice for each language (`tomasz,james`); one voice alone still means its language only. Codex and manual `wilga-say` keep one language, as before.
+- A language the server did not load (`LANGUAGES=pl`) is named by `/wilga:test`, `/wilga:status` and the receiver's terminal.
 - The receiver names why the server refused (401 key, 403 address, 404 voice, 503 loading), ignores answers that are not WAV audio without stopping its queue, lets `/wilga:test` past the burst limit, and stops its player when it exits.
 
 ### Changed
 
 - Behaviour change in the beta plugin: Claude Code stays silent until `/wilga:on`, and new, resumed and cleared conversations start silent. It speaks only through the receiver (`wilga start`), not by playing audio itself. At the end of a turn it says only the `🔊` line and no longer falls back to a summary of the reply. Codex and manual `wilga-say` keep the v0.4.1 behaviour.
 - Plugin commands are allowed to run only their own exact `wilga-say` command instead of any `python3` command.
+- `WILGA_VOICE` set for the receiver picks the voice only for text in that voice's language, so a Polish voice no longer reads English text.
 - `/wilga:mute` and `/wilga:stop` also cut a clip that is already playing.
 - The beta is installed from the `wilga-live-beta` marketplace at the `v0.5.0-beta.1` tag; the stable plugin stays `wilga@wilga-tts-server`.
 

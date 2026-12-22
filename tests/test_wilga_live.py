@@ -56,7 +56,8 @@ def receiver(home):
                 return
             with conn:
                 frames.append(json.loads(conn.recv(4096)))
-                conn.sendall(json.dumps({"status": frames.status}).encode() + b"\n")
+                answer = frames.answer or {"status": frames.status}
+                conn.sendall(json.dumps(answer).encode() + b"\n")
 
     threading.Thread(target=run, daemon=True).start()
     yield frames
@@ -65,6 +66,7 @@ def receiver(home):
 
 class Frames(list):
     status = "queued"
+    answer = None  # a whole answer instead of `status`
 
     def wait(self, count, seconds=5):
         deadline = time.monotonic() + seconds
@@ -127,7 +129,7 @@ def stop(message):
 def test_on_turns_the_voice_on_for_this_conversation_only(home):
     out = command(home, "on")
     assert out.startswith("Voice is on in this conversation (NORMAL).")
-    assert "## Voice is on in this conversation\n" in out and "in Polish" in out
+    assert "## Voice is on in this conversation\n" in out and say.FOLLOW in out
     assert "`wilga_say`" in out and "at most twelve words" in out
     assert "Note: no receiver is set up yet" in out
     assert (home / "on" / SESSION).read_text() == "normal"
@@ -327,6 +329,149 @@ def test_claude_code_never_plays_on_this_machine(home):
     assert not (home.parent / "played").exists()
 
 
+# The language: the one the user writes in now, unless a setting fixes it.
+
+
+def prompt(home, text, **env):
+    """The user sends a message: the UserPromptSubmit hook runs and adds nothing to the context."""
+    payload = {"hook_event_name": "UserPromptSubmit", "prompt": text}
+    assert hook(home, "UserPromptSubmit", payload, **env) == ""
+
+
+def ask_permission(home, **env):
+    note = {"hook_event_name": "Notification", "notification_type": "permission_prompt"}
+    hook(home, "Notification", note, matcher="permission_prompt", **env)
+
+
+POLISH_VOICE = say.voice("/home/me/shop-api")
+
+
+@pytest.mark.parametrize(
+    ("text", "language"),
+    [
+        ("Poprawiłem próg rabatu.", "pl"),
+        ("Zadanie zrobione, czekam na decyzje.", "pl"),
+        ("Merge request jest otwarty.", "pl"),
+        ("The discount threshold was wrong.", "en"),
+        ("Fixed the Łódź branch in the parser.", "en"),
+        ("Waiting for your review.", "en"),
+        ("Deployment.", None),
+        ("cart.py 42", None),
+        ("", None),
+    ],
+)
+def test_the_language_of_a_text(text, language):
+    assert say.detect(text) == language
+
+
+def test_speech_follows_the_user_when_they_switch_language(home, receiver):
+    """No second /wilga:on: the final line, the updates and the permission requests all switch."""
+    command(home, "on")
+    prompt(home, "Dlaczego test nie przechodzi?")
+    ask_permission(home)
+    hook(home, "Stop", stop("🔊 Przyczyną był rabat."))
+    prompt(home, "Thanks, now fix the parser too.")
+    ask_permission(home)
+    hook(home, "Stop", stop("🔊 The parser is fixed."))
+    receiver.wait(4)
+    mcp(home, allowed(home, "The cause is a stale cache."), CLAUDE_PROJECT_DIR="/x/shop-api")
+    mcp(home, allowed(home, "Znalazłem przyczynę."), CLAUDE_PROJECT_DIR="/x/shop-api")
+    spoken = {(frame["text"], frame["voice"]) for frame in receiver.wait(6)}
+    assert spoken == {
+        ("Potrzebuję Twojej zgody w projekcie shop-api.", POLISH_VOICE),
+        ("Przyczyną był rabat.", POLISH_VOICE),
+        ("I need your permission in the shop-api project.", "emma"),
+        ("The parser is fixed.", "emma"),
+        ("The cause is a stale cache.", "emma"),
+        ("Znalazłem przyczynę.", POLISH_VOICE),
+    }
+
+
+def test_an_unclear_line_takes_the_language_of_the_last_message(home, receiver):
+    command(home, "on")
+    prompt(home, "What is the status of the release?")
+    hook(home, "Stop", stop("🔊 Release 0.5.0."))
+    assert receiver.wait(1)[0]["voice"] == "emma"
+
+
+def test_a_polish_message_with_an_english_log_is_polish(home):
+    command(home, "on")
+    prompt(home, "napraw to\nThe build failed with an error\nit is not in the path")
+    assert (home / "lang" / SESSION).read_text() == "pl"
+    prompt(home, "<task-notification>The task is done</task-notification>")  # not the user
+    assert (home / "lang" / SESSION).read_text() == "pl"
+    prompt(home, "ok")  # says nothing about the language
+    assert (home / "lang" / SESSION).read_text() == "pl"
+
+
+def test_nothing_is_noted_before_the_setup(home):
+    home.rmdir()
+    prompt(home, "What is this?")
+    assert not home.exists()
+
+
+@pytest.mark.parametrize(
+    ("env", "polish", "english", "rule"),
+    [
+        ({}, POLISH_VOICE, "emma", say.FOLLOW),
+        ({"WILGA_LANGUAGE": "pl"}, POLISH_VOICE, POLISH_VOICE, "Speak in Polish,"),
+        ({"WILGA_LANGUAGE": "en"}, "emma", "emma", "Speak in English,"),
+        ({"WILGA_VOICE": "tomasz,james"}, "tomasz", "james", say.FOLLOW),
+        ({"WILGA_VOICE": "james"}, "james", "james", "Speak in English,"),  # as in v0.4
+        ({"WILGA_VOICE": "tomasz"}, "tomasz", "tomasz", "Speak in Polish,"),
+        ({"WILGA_VOICE": "james", "WILGA_LANGUAGE": "auto"}, POLISH_VOICE, "james", say.FOLLOW),
+        ({"WILGA_VOICE": "james", "WILGA_LANGUAGE": "pl"}, POLISH_VOICE, POLISH_VOICE, "Polish,"),
+        ({"WILGA_VOICE": "tomasz,james", "WILGA_LANGUAGE": "EN"}, "james", "james", "English,"),
+    ],
+)
+def test_language_and_voice_settings(home, receiver, env, polish, english, rule):
+    assert rule in command(home, "on", **env)
+    hook(home, "Stop", stop("🔊 Test już przechodzi."), **env)
+    receiver.wait(1)
+    hook(home, "Stop", stop("🔊 The test passes now."), **env)
+    assert [frame["voice"] for frame in receiver.wait(2)] == [polish, english]
+
+
+def test_a_fixed_language_also_sets_the_permission_request(home, receiver):
+    command(home, "on")
+    prompt(home, "Dlaczego test nie przechodzi?")
+    ask_permission(home, WILGA_LANGUAGE="en")
+    assert receiver.wait(1)[0]["text"] == "I need your permission in the shop-api project."
+
+
+def test_wilga_test_speaks_the_language_of_the_conversation(home, receiver):
+    receiver.status = "played"
+    prompt(home, "Is the voice working?")  # the voice is still off here
+    out = command(home, "test")
+    assert 'Language: English (auto), voice emma. Test phrase for the tool: "Voice tool' in out
+    assert (receiver[0]["text"], receiver[0]["voice"]) == ("I am working.", "emma")
+    assert gate(home, text="Voice tool test.") == "allow"
+    receiver.status = "queued"
+    mcp(home, call("Voice tool test.", use="toolu_01Abc"))
+    assert receiver.wait(2)[1]["voice"] == "emma"
+
+
+def test_a_server_without_english_is_named_in_the_test(home, receiver):
+    receiver.answer = {"status": "unavailable", "reason": "voice"}
+    prompt(home, "Is the voice working?")
+    out = command(home, "test")
+    assert out.startswith("Silent: the wilga-tts-server of the receiver has no English voice (404)")
+    assert "LANGUAGES=pl,en" in out and "WILGA_LANGUAGE=pl" in out
+
+
+@pytest.mark.parametrize(
+    ("env", "words"),
+    [
+        ({"WILGA_LANGUAGE": "polish"}, "WILGA_LANGUAGE=polish is not a choice"),
+        ({"WILGA_VOICE": "tomasz,bob"}, "WILGA_VOICE names no Wilga voice: bob."),
+    ],
+)
+def test_a_wrong_setting_is_named(home, receiver, env, words):
+    assert f"Silent: {words}" in command(home, "test", **env)
+    assert words in command(home, "status", **env)
+    assert receiver == []
+
+
 # The MCP server.
 
 
@@ -373,6 +518,7 @@ def test_mcp_lists_one_tool(home):
     assert init["result"]["serverInfo"] == {"name": "wilga", "version": say.VERSION}
     (tool,) = tools["result"]["tools"]
     assert tool["name"] == "wilga_say" and tool["inputSchema"]["required"] == ["text"]
+    assert tool["description"].endswith(say.FOLLOW)
 
 
 def test_wilga_say_queues_text_and_returns_at_once(home, receiver):
@@ -589,6 +735,8 @@ def test_check_reports_the_conversation(home, receiver):
     assert out.splitlines() == [
         "OK: the test sentence played on the receiver.",
         "Voice in this conversation: on (NORMAL).",
+        f"Language: Polish (auto), voice {say.voice(os.getcwd())}. "
+        'Test phrase for the tool: "Test narzędzia głosu."',
     ]
 
 

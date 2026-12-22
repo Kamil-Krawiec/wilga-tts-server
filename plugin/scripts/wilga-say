@@ -11,7 +11,8 @@ In Claude Code the voice is per conversation: `/wilga:on` (or `/wilga:quiet`) tu
 conversation it is typed in, `/wilga:off` turns it off; new and resumed conversations start silent.
 Then the plugin's hooks speak the reply's last `🔊` line (Stop) and permission requests
 (Notification), and the agent can say short updates while it works through the `wilga_say` MCP
-tool (`wilga-say --mcp`).
+tool (`wilga-say --mcp`). It speaks the language you write in, Polish or English: the voice
+follows the text, and the UserPromptSubmit hook notes the language of your last message.
 
 Other uses, as in v0.4: Codex `notify` passes its event as the last argument, and any other
 arguments are spoken as they are (`wilga-say "Dzień dobry."`); both play on this machine when no
@@ -47,7 +48,8 @@ from pathlib import Path
 
 VERSION = "0.5.0-beta.1"
 VOICES = ("dorota", "marta", "zosia", "nela", "tomasz", "kuba", "jerzy")  # the Polish voices
-ENGLISH = ("emma", "james", "henry")  # the English voices, only through WILGA_VOICE
+ENGLISH = ("emma", "james", "henry")  # the English voices, emma by default
+LANGUAGES = {"pl": "Polish", "en": "English"}
 EVENTS = ("stop", "notification")
 TIMEOUT = 15  # seconds the server may take to answer
 PLAY_TIMEOUT = 120  # seconds one clip may play; also bounds how long others wait in the queue
@@ -89,7 +91,8 @@ CONTROL_HINT = "python3 ~/.wilga/bin/wilga-say"  # the copy wilga-setup installs
 TOOL_USE = re.compile(r"[A-Za-z0-9_-]{1,80}")
 GRANT_TTL = 60  # seconds a call the hook allowed may take to reach the MCP server
 TICKET_TTL = 120  # seconds /wilga:test lets one test call through in a silent conversation
-TEST_PHRASES = ("Test narzędzia głosu.", "Voice tool test.")
+TEST_PHRASES = ("Test narzędzia głosu.", "Voice tool test.")  # Polish, English
+TEST_SENTENCES = {"pl": "Wilga działa.", "en": "I am working."}
 
 SUMMARY = (
     "## Voice summary\n\n"
@@ -100,7 +103,7 @@ SUMMARY = (
 INSTRUCTION = {
     "normal": """## Voice is on in this conversation
 
-The user follows you by ear, in {language}, and may not be looking at the screen.
+The user follows you by ear and may not be looking at the screen. {language}
 
 - End every final reply with one last line that starts with `🔊 `. If the user asked a question, \
 answer it there: the cause and the next step, in one to three short sentences. After a task, say \
@@ -113,7 +116,7 @@ to stop a fix.
 """,
     "quiet": """## Voice is on in this conversation, quietly
 
-The user follows you by ear, in {language}, and wants to hear only what needs them.
+The user follows you by ear and wants to hear only what needs them. {language}
 
 - End a final reply with one last line that starts with `🔊 ` only when you need the user's \
 decision or answer, or they asked you a question: say it in one or two short sentences. \
@@ -122,6 +125,12 @@ Otherwise add no such line.
 the user. Then carry on with what you can do.
 """,
 }
+FOLLOW = (
+    "Speak the language the user writes in now: Polish if their latest message is in Polish, "
+    "otherwise English. When they switch, switch with them. Keep one language per sentence you "
+    "speak: the voice follows the text."
+)
+ALWAYS = "Speak in {language}, whatever language the user writes in."
 EAR = (
     "Everything spoken is written for the ear: no code, file paths, links, Markdown or secrets, "
     "numbers as they are said. If a `{tool}` call is denied or fails, carry on silently and do "
@@ -166,7 +175,8 @@ def event(argv: list[str], stdin: str) -> tuple[str, str, str] | None:
     if name == "Stop":
         return "stop", summary(payload.get("last_assistant_message") or ""), cwd
     if name == "Notification" and payload.get("notification_type") == "permission_prompt":
-        return "notification", permission(cwd), cwd
+        spoken = spoken_language("", session_id(payload.get("session_id")))
+        return "notification", permission(cwd, spoken), cwd
     return None
 
 
@@ -222,22 +232,117 @@ def context(cwd: str) -> str:
     """The v0.4 instruction for the 🔊 line, for agents without /wilga:on (Codex's AGENTS.md)."""
     if not wanted("stop"):
         return ""
-    return SUMMARY.format(language=language(cwd))
+    return SUMMARY.format(language=LANGUAGES[fixed_language() or "pl"])
 
 
-def instruction(level: str, cwd: str) -> str:
-    return (
-        INSTRUCTION[level].format(language=language(cwd), tool=TOOL) + "\n" + EAR.format(tool=TOOL)
-    )
+def instruction(level: str) -> str:
+    text = INSTRUCTION[level].format(language=language_rule(), tool=TOOL)
+    return text + "\n" + EAR.format(tool=TOOL)
 
 
-def language(cwd: str) -> str:
-    return "English" if voice(cwd) in ENGLISH else "Polish"
+# The language and the voice.
 
 
-def permission(cwd: str) -> str:
-    """The permission request, in the language of the voice that speaks it."""
-    if voice(cwd) in ENGLISH:
+POLISH = re.compile(
+    r"[a-z]*[ąćęłńóśźż]\w*|[a-z]*(?:cz|dz|rz|sz)\w*|\w{3,}(?:ego|iej|owy|uje|ych)"
+    r"|(?:dodaj|dziala|gotow|napraw|popraw|potrzeb|powiedz|sprawd|uruchom|usun|wszystk|zmien|zrob)\w*"
+    r"|ale|ani|bez|blad|bo|byl|byla|bylo|chce|co|dla|gdy|gdzie|jak|jaki|jakie|jest|juz|kiedy|kod|lub"
+    r"|ma|mam|masz|mi|mnie|moge|na|nadal|nie|od|oraz|po|pod|prosze|sa|sie|tak|tam|tego|tej|teraz"
+    r"|tu|tylko|tym|ty|w|wiec|z|za|ze|zgody"
+)
+ENGLISH_WORDS = re.compile(
+    r"\w{3,}(?:ed|ing|tion)|all|am|and|are|at|be|been|but|can|did|does|done|every|everything|for"
+    r"|from|has|have|how|if|in|is|it|its|just|let|need|needs|not|now|of|please|should|that|the"
+    r"|there|these|they|this|tool|voice|was|were|what|when|where|which|why|will|with|works|would"
+    r"|you|your"
+)
+
+
+def detect(text: str) -> str | None:
+    """ "pl" or "en" when more words of `text` are clearly of one language, else None."""
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    polish = [word for word in words if POLISH.fullmatch(word)]
+    english = [w for w in words if ENGLISH_WORDS.fullmatch(w) and not POLISH.fullmatch(w)]
+    if len(polish) == len(english):
+        return None
+    return "pl" if len(polish) > len(english) else "en"
+
+
+def language_of(voice_name: str) -> str:
+    return "en" if voice_name in ENGLISH else "pl"
+
+
+def voice_names() -> list[str]:
+    names = os.environ.get("WILGA_VOICE", "").split(",")
+    return [name.strip() for name in names if name.strip()]
+
+
+def chosen_voices() -> dict[str, str]:
+    """WILGA_VOICE by language: one voice, or one for each language ("tomasz,james")."""
+    return {language_of(name): name for name in reversed(voice_names())}
+
+
+def fixed_language() -> str | None:
+    """The language WILGA_LANGUAGE sets, or None for auto. Without it, WILGA_VOICE with one
+    voice means that voice's language, as before WILGA_LANGUAGE existed."""
+    setting = os.environ.get("WILGA_LANGUAGE", "").strip().lower()
+    if setting in LANGUAGES:
+        return setting
+    voices = chosen_voices()
+    return next(iter(voices)) if len(voices) == 1 and setting != "auto" else None
+
+
+def spoken_language(text: str, session: str | None) -> str:
+    """The language to say `text` in: the fixed one, the one it is written in or, when that is
+    unclear, the one of the user's last message; Polish when nothing tells."""
+    return fixed_language() or detect(text) or last_language(session) or "pl"
+
+
+def language_rule() -> str:
+    fixed = fixed_language()
+    return ALWAYS.format(language=LANGUAGES[fixed]) if fixed else FOLLOW
+
+
+def last_language(session: str | None) -> str | None:
+    if not session:
+        return None
+    try:
+        value = (HOME / "lang" / session).read_text()
+    except OSError:
+        return None
+    return value if value in LANGUAGES else None
+
+
+def note_language(stdin: str) -> None:
+    """The UserPromptSubmit hook: remember the language of the user's message, never its text.
+
+    A Polish line decides: Polish messages often carry English logs, seldom the other way round.
+    Messages Claude Code writes itself start with a tag. Nothing is written before the setup."""
+    payload = payload_of([], stdin) or {}
+    session, prompt = session_id(payload.get("session_id")), payload.get("prompt")
+    if not session or not isinstance(prompt, str) or prompt.lstrip().startswith("<"):
+        return
+    found = {detect(line) for line in outside_code(prompt)}
+    if found & set(LANGUAGES) and private_dir(HOME):
+        keep("lang", session, "pl" if "pl" in found else "en")
+
+
+def settings_problem() -> str | None:
+    """What is wrong with WILGA_LANGUAGE or WILGA_VOICE, or None."""
+    setting = os.environ.get("WILGA_LANGUAGE", "").strip()
+    if setting and setting.lower() not in ("auto", *LANGUAGES):
+        return f"WILGA_LANGUAGE={setting} is not a choice. Set it to auto, pl or en."
+    for name in voice_names():
+        if name not in VOICES + ENGLISH:
+            return (
+                f"WILGA_VOICE names no Wilga voice: {name}. Choose from "
+                f"{', '.join(VOICES + ENGLISH)}; for one voice per language, write tomasz,james."
+            )
+    return None
+
+
+def permission(cwd: str, spoken: str) -> str:
+    if spoken == "en":
         return f"I need your permission in the {Path(cwd).name or 'unnamed'} project."
     return f"Potrzebuję Twojej zgody w projekcie {project(cwd)}."
 
@@ -246,9 +351,17 @@ def project(cwd: str) -> str:
     return Path(cwd).name or "bez nazwy"
 
 
-def voice(cwd: str) -> str:
-    """WILGA_VOICE, or a voice that stays the same for a project folder name."""
-    return os.environ.get("WILGA_VOICE") or VOICES[zlib.crc32(project(cwd).encode()) % len(VOICES)]
+def voice(cwd: str, spoken: str | None = None) -> str:
+    """The voice for a language: from WILGA_VOICE, else emma for English and for Polish one that
+    stays the same for a project folder name."""
+    spoken = spoken or fixed_language() or "pl"
+    polish = VOICES[zlib.crc32(project(cwd).encode()) % len(VOICES)]
+    return chosen_voices().get(spoken) or (ENGLISH[0] if spoken == "en" else polish)
+
+
+def speech(cwd: str, spoken: str) -> str:
+    auto = "" if fixed_language() else " (auto)"
+    return f"Language: {LANGUAGES[spoken]}{auto}, voice {voice(cwd, spoken)}."
 
 
 def muted() -> bool:
@@ -293,15 +406,20 @@ def level(session: str | None) -> str | None:
 
 
 def turn(new: str | None, session: str | None) -> None:
-    folder = HOME / "on"
     if new is None:
         with contextlib.suppress(FileNotFoundError):
-            (folder / session).unlink()
+            (HOME / "on" / session).unlink()
         return
+    keep("on", session, new)
+
+
+def keep(name: str, session: str, value: str) -> None:
+    """Write one word about a conversation in a private folder; drop those a month old."""
+    folder = HOME / name
     if not (private_dir(HOME, create=True) and private_dir(folder, create=True)):
         raise OSError(f"{folder} is not a private folder of this user")
-    (folder / session).write_text(new)
-    for old in folder.iterdir():  # conversations nobody turned off, after a month
+    (folder / session).write_text(value)
+    for old in folder.iterdir():
         with contextlib.suppress(OSError):
             if time.time() - old.stat().st_mtime > 30 * 86400:
                 old.unlink()
@@ -315,7 +433,6 @@ def switch(new: str | None) -> str:
     turn(new, session)
     if new is None:
         return OFF
-    cwd = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     name = "QUIET: only what needs you" if new == "quiet" else "NORMAL"
     lines = [
         f"Voice is on in this conversation ({name}). /wilga:off turns it off, /wilga:mute "
@@ -325,7 +442,7 @@ def switch(new: str | None) -> str:
         lines.append("Note: the voice is muted for every session; /wilga:mute turns it back on.")
     elif not endpoints():
         lines.append("Note: no receiver is set up yet, so nothing will sound. Run /wilga:test.")
-    return "\n".join(lines) + "\n\n" + instruction(new, cwd)
+    return "\n".join(lines) + "\n\n" + instruction(new)
 
 
 def session_start(stdin: str) -> str:
@@ -337,8 +454,7 @@ def session_start(stdin: str) -> str:
         return ""
     if payload.get("source") == "compact":
         current = level(session)
-        cwd = payload.get("cwd") or os.getcwd()
-        return instruction(current, cwd) if current and not muted() else ""
+        return instruction(current) if current and not muted() else ""
     with contextlib.suppress(OSError):
         turn(None, session)
     return ""
@@ -526,13 +642,13 @@ def read_line(sock: socket.socket, limit: int, deadline: float) -> bytes | None:
     return line if len(line) <= limit else None
 
 
-def frame(kind: str, text: str, cwd: str, source: str) -> dict:
+def frame(kind: str, text: str, cwd: str, source: str, spoken: str | None = None) -> dict:
     tag = re.sub(r"[^A-Za-z0-9._-]+", "-", project(cwd)).strip("-")[:40] or "project"
     return {
         "v": 1,
         "kind": kind,
         "text": clip(plain(text), KINDS[kind]),
-        "voice": voice(cwd),
+        "voice": voice(cwd, spoken),
         "project": tag,
         "source": source,
     }
@@ -714,6 +830,7 @@ class Receiver:
         self.last_project = ""
         self.halted = -1.0  # clips accepted up to this moment are stopped (set by a signal)
         self.speaking = False
+        self.missing: set[str] = set()  # languages whose voice the server does not have
         self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.counts: dict[str, int] = {}
 
@@ -788,14 +905,19 @@ class Receiver:
         if item["project"] != self.last_project and kind in ("say", "stop"):
             if self.last_project:  # another project spoke last: say whose this is
                 text = f"{item['project'].replace('-', ' ').replace('_', ' ')}: {text}"
-        speaker = os.environ.get("WILGA_VOICE") or item["voice"]
+        # The agent's side sets the language; WILGA_VOICE here only picks the voice for it.
+        spoken = language_of(item["voice"])
         try:
-            audio = fetch(text, speaker)
+            audio = fetch(text, chosen_voices().get(spoken) or item["voice"])
         except urllib.error.HTTPError as error:  # an OSError too: keep its code
             error.close()
+            if error.code == 404 and spoken not in self.missing:
+                self.missing.add(spoken)
+                print(f"Wilga: the server {no_voice(spoken)}", flush=True)
             return "unavailable", HTTP_REASON.get(error.code, "server")
         except (OSError, ValueError):
             return "unavailable", "server"
+        self.missing.discard(spoken)
         if not is_wav(audio):
             return "failed", "audio"
         if self.stopped(item):
@@ -838,6 +960,7 @@ class Receiver:
                 "server": shown(self.url),
                 "pending": len(self.pending),
                 "counts": dict(self.counts),
+                "missing": sorted(self.missing),
             }
         temporary = HOME / f".status-{os.getpid()}"
         with contextlib.suppress(OSError):
@@ -1033,7 +1156,8 @@ def say_tool(text: str, meta: object = None, every_chat: bool = False) -> tuple[
     if muted():
         return SAID["muted"], False
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-    status = send(frame("say", text, cwd, source_of(session)))["status"]
+    spoken = spoken_language(text, session)
+    status = send(frame("say", text, cwd, source_of(session), spoken))["status"]
     return SAID.get(status, "Not spoken. Carry on without it."), False
 
 
@@ -1053,7 +1177,8 @@ def handle(method: str, params: dict, every_chat: bool = False) -> dict | None:
             "properties": {"text": {"type": "string", "description": "One short sentence"}},
             "required": ["text"],
         }
-        return {"tools": [{"name": TOOL, "description": DESCRIPTION, "inputSchema": schema}]}
+        about = f"{DESCRIPTION} {language_rule()}"
+        return {"tools": [{"name": TOOL, "description": about, "inputSchema": schema}]}
     if method == "tools/call":
         text = (params.get("arguments") or {}).get("text")
         if params.get("name") != TOOL or not isinstance(text, str):
@@ -1107,12 +1232,16 @@ def check(ticket: bool = False) -> str:
         return "Silent: WILGA_MUTE=1 is set. Remove it to hear the voice."
     if muted():
         return f"Silent: the voice is muted. Run /wilga:mute (or {control('mute')}) to unmute."
+    if problem := settings_problem():
+        return f"Silent: {problem}"
     current = role()
     if current == "invalid":
         return (
             f"Silent: {HOME / 'role'} must be your own file saying local or remote, in a private "
             "~/.wilga. Run /wilga:setup again."
         )
+    cwd = os.getcwd()
+    spoken = spoken_language("", session)
     note = ""
     if session:
         on = level(session)
@@ -1121,13 +1250,14 @@ def check(ticket: bool = False) -> str:
             if on
             else "\nVoice in this conversation: off. /wilga:on turns it on."
         )
-    cwd = os.getcwd()
-    name = voice(cwd)
+        if ticket:
+            phrase = TEST_PHRASES[list(LANGUAGES).index(spoken)]
+            note += f'\n{speech(cwd, spoken)} Test phrase for the tool: "{phrase}"'
     if endpoints():
-        test = "I am working." if name in ENGLISH else "Wilga działa."
-        answer = send(frame("test", test, cwd, source_of(session)), wait=TEST_WAIT)
+        item = frame("test", TEST_SENTENCES[spoken], cwd, source_of(session), spoken)
+        answer = send(item, wait=TEST_WAIT)
         where = "your computer, through SSH" if current == "remote" else "the receiver"
-        return relayed(answer, where) + note
+        return relayed(answer, where, spoken) + note
     if current == "remote":
         return (
             "Silent: no voice connection reaches this machine. On your computer, start the "
@@ -1139,7 +1269,7 @@ def check(ticket: bool = False) -> str:
             "Set it up with /wilga:setup remote, or /wilga:setup local if its speakers are yours."
             + note
         )
-    result = check_direct()
+    result = check_direct(voice(cwd, spoken))
     if session:  # Claude Code speaks only through the receiver
         result += (
             "\nNo receiver is running, and conversations with /wilga:on speak only through it. "
@@ -1155,7 +1285,6 @@ REFUSED = {  # the receiver's reason for an HTTP error, and what to do; never th
     ),
     "host": "refused the address (403). Use 127.0.0.1 or [::1] in WILGA_URL.",
     "loading": "is busy or still loading its models (503). Try again in a moment.",
-    "voice": "has no such voice or no such page (404). Check WILGA_URL and the server's LANGUAGES.",
     "request": "refused the request (400). Check WILGA_SPEED and WILGA_VOICE.",
 }
 HTTP_REASON = {
@@ -1168,7 +1297,16 @@ HTTP_REASON = {
 }
 
 
-def relayed(answer: dict, where: str) -> str:
+def no_voice(spoken: str) -> str:
+    other = "pl" if spoken == "en" else "en"
+    return (
+        f"has no {LANGUAGES[spoken]} voice (404). Start it with LANGUAGES=pl,en, or set "
+        f"WILGA_LANGUAGE={other} where the agent runs to hear {LANGUAGES[other]} only. If both "
+        "languages are loaded, check WILGA_URL."
+    )
+
+
+def relayed(answer: dict, where: str, spoken: str = "pl") -> str:
     status, reason = answer.get("status"), answer.get("reason", "")
     if status == "played":
         return f"OK: the test sentence played on {where}."
@@ -1177,6 +1315,8 @@ def relayed(answer: dict, where: str) -> str:
             "Silent: the voice is muted on the computer with the speakers "
             "(/wilga:mute there, or `wilga mute` in its terminal)."
         )
+    if reason == "voice":
+        return f"Silent: the wilga-tts-server of {where} {no_voice(spoken)}"
     if reason in REFUSED:
         return f"Silent: the wilga-tts-server of {where} {REFUSED[reason]}"
     if reason == "audio":
@@ -1195,7 +1335,7 @@ def relayed(answer: dict, where: str) -> str:
     return f"Silent: the test sentence did not play ({status}{', ' + reason if reason else ''})."
 
 
-def check_direct() -> str:
+def check_direct(name: str) -> str:
     """The v0.4 test: fetch and play on this machine."""
     command = player()
     if not command:
@@ -1208,9 +1348,8 @@ def check_direct() -> str:
             f"Silent: WILGA_SPEED={speed} is not a number. Set it to one, such as 1.1, or unset it."
         )
     url = server_url()
-    name = voice(os.getcwd())
     try:
-        audio = fetch("I am working." if name in ENGLISH else "Wilga działa.", name)
+        audio = fetch(TEST_SENTENCES[language_of(name)], name)
     except urllib.error.HTTPError as error:
         return f"Silent: {refused(url, error)}"
     except (OSError, ValueError) as error:  # refused, unknown host, timeout, bad WILGA_URL
@@ -1288,11 +1427,15 @@ def status() -> str:
                 f"Receiver: running (pid {pid}), server {state.get('server', '?')}, "
                 f"waiting {state.get('pending', 0)}" + (f", {counts}." if counts else ".")
             )
+            lines += [f"The server {no_voice(name)}" for name in state.get("missing", [])]
         else:
             lines.append("Receiver: not running. Start it with wilga start.")
+    if problem := settings_problem():
+        lines.append(problem)
     if session := session_id():
         on = level(session)
         lines.append(f"This conversation: {'on (' + on.upper() + ')' if on else 'off'}.")
+        lines.append(speech(os.getcwd(), spoken_language("", session)))
     return "\n".join(lines)
 
 
@@ -1313,7 +1456,10 @@ def detach() -> bool:
 def deliver(kind: str, text: str, cwd: str, session: str | None) -> None:
     """Send to the receiver; outside Claude Code's per-conversation voice, play here when no
     receiver answers and this machine may play."""
-    sent = send(frame(kind, text, cwd, source_of(session)))
+    spoken = None  # Codex and manual use: as in v0.4, the fixed language or Polish
+    if session:
+        spoken = spoken_language("" if kind == "permission" else text, session)
+    sent = send(frame(kind, text, cwd, source_of(session), spoken))
     if sent["status"] == "unavailable" and session is None and direct_allowed():
         if is_wav(audio := fetch(text, voice(cwd))):
             play(audio)
@@ -1342,7 +1488,11 @@ def main(argv: list[str]) -> None:
         except Exception as error:  # never leave /wilga:test without an answer
             print(f"Silent: wilga-say --check failed: {error!r}")
         return
-    hooked = argv in (["--context"], ["--gate"])  # hooks that get their event on stdin
+    hooked = argv in (
+        ["--context"],
+        ["--gate"],
+        ["--prompt"],
+    )  # hooks that get their event on stdin
     stdin = "" if (argv and not hooked) or sys.stdin.isatty() else sys.stdin.read()
     if argv == ["--context"]:  # the SessionStart hook
         if text := session_start(stdin):
@@ -1350,6 +1500,9 @@ def main(argv: list[str]) -> None:
         return
     if argv == ["--gate"]:  # the PreToolUse hook on wilga_say
         print(gate(stdin))
+        return
+    if argv == ["--prompt"]:  # the UserPromptSubmit hook; it prints nothing
+        note_language(stdin)
         return
     payload = payload_of(argv, stdin) or {}
     session = None

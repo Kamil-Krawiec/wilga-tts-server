@@ -226,6 +226,51 @@ def test_server_refusals_keep_their_reason(home, monkeypatch, code, reason, word
     assert words in say.relayed({"status": status, "reason": why}, "the receiver")
 
 
+def test_a_missing_language_is_said_once_and_shown_in_the_status(home, monkeypatch, capsys):
+    """A server with LANGUAGES=pl has no emma: the clip is lost, the reason is not."""
+
+    def fetch(text, voice):
+        if voice in say.ENGLISH:
+            raise say.urllib.error.HTTPError("http://127.0.0.1:1", 404, "no", {}, None)
+        return WAV
+
+    monkeypatch.setattr(say, "fetch", fetch)
+    monkeypatch.setattr(say, "play", lambda *_, **__: 0)
+    receiver = say.Receiver("http://127.0.0.1:1")
+    for text, voice in (("Secret one.", "emma"), ("Secret two.", "james"), ("Trzy.", "marta")):
+        receiver.admit(item("stop", text) | {"voice": voice})
+        receiver.speak(receiver.next())
+    out = capsys.readouterr().out
+    assert out.count("has no English voice (404). Start it with LANGUAGES=pl,en") == 1
+    assert "Secret" not in out
+    receiver.report()
+    monkeypatch.setattr(say, "receiver_pid", lambda: 1)
+    assert "The server has no English voice (404)." in say.status()
+    assert "Polish voice (404)" not in say.status()
+
+
+@pytest.mark.parametrize(
+    ("setting", "voices"),
+    [
+        (None, ["marta", "emma"]),
+        ("tomasz", ["tomasz", "emma"]),  # a Polish voice never reads the English text
+        ("james", ["marta", "james"]),
+        ("tomasz,james", ["tomasz", "james"]),
+    ],
+)
+def test_the_receivers_own_voice_keeps_the_language(home, monkeypatch, setting, voices):
+    if setting:
+        monkeypatch.setenv("WILGA_VOICE", setting)
+    used = []
+    monkeypatch.setattr(say, "fetch", lambda text, voice: used.append(voice) or WAV)
+    monkeypatch.setattr(say, "play", lambda *_, **__: 0)
+    receiver = say.Receiver("http://127.0.0.1:1")
+    for text, voice in (("Raz.", "marta"), ("Two.", "emma")):
+        receiver.admit(item("stop", text) | {"voice": voice})
+        assert receiver.speak(receiver.next()) == ("played", "")
+    assert used == voices
+
+
 @pytest.mark.parametrize(
     "frame",
     [
@@ -693,7 +738,11 @@ def test_status_shows_counts_and_no_text(receiver):
     assert "Tajne" not in result.stdout + (Path(env["WILGA_HOME"]) / "status.json").read_text()
 
 
-def test_a_remote_session_reaches_the_receiver_through_a_forward(receiver, home):
+@pytest.mark.parametrize(
+    ("line", "voice"),
+    [("Zdalnie działa.", say.voice("/srv/shop")), ("The remote side works.", "emma")],
+)
+def test_a_remote_session_reaches_the_receiver_through_a_forward(receiver, home, line, voice):
     """A thread does what sshd does for `ssh -R remote.sock:play.sock`."""
     _, log, _ = receiver
     remote = home.parent / "r"
@@ -714,12 +763,13 @@ def test_a_remote_session_reaches_the_receiver_through_a_forward(receiver, home)
     threading.Thread(target=relay, daemon=True).start()
     say.HOME = remote
     try:
-        assert say.send(item(text="Zdalnie."))["status"] == "queued"
+        say.deliver("stop", line, "/srv/shop", "session")
     finally:
         say.HOME = home
         forward.close()
     assert lines(log, 1) == ["played"]
-    assert FakeServer.requests[0][1]["input"] == "Zdalnie."
+    body = FakeServer.requests[0][1]
+    assert (body["input"], body["voice"]) == (line, voice)
 
 
 @pytest.mark.parametrize(

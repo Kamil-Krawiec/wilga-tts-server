@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -46,7 +47,14 @@ CODEX = {
 
 @pytest.fixture(autouse=True)
 def environment(tmp_path, monkeypatch):
-    for name in ("WILGA_VOICE", "WILGA_MUTE", "WILGA_EVENTS", "WILGA_SPEED", "WILGA_URL"):
+    for name in (
+        "WILGA_VOICE",
+        "WILGA_LANGUAGE",
+        "WILGA_MUTE",
+        "WILGA_EVENTS",
+        "WILGA_SPEED",
+        "WILGA_URL",
+    ):
         monkeypatch.delenv(name, raising=False)
     for name in ("CLAUDE_CODE_SESSION_ID", "SSH_CONNECTION", "SSH_TTY"):  # tests run in agents
         monkeypatch.delenv(name, raising=False)
@@ -431,6 +439,20 @@ def test_the_codex_snippet_asks_for_english_with_an_english_voice(monkeypatch):
     assert "says in English," in say.context("/x")
     monkeypatch.setenv("WILGA_VOICE", "tomasz")
     assert "says in Polish," in say.context("/x")
+
+
+def test_codex_and_manual_speech_keep_one_language(monkeypatch):
+    """The language follows the conversation only in Claude Code; elsewhere as in v0.4."""
+    frames = []
+    monkeypatch.setattr(say, "send", lambda item, **_: frames.append(item) or {"status": "queued"})
+    say.deliver("stop", "The test is fixed.", "/x/shop-api", None)
+    monkeypatch.setenv("WILGA_LANGUAGE", "en")
+    say.deliver("stop", "The test is fixed.", "/x/shop-api", None)
+    assert [frame["voice"] for frame in frames] == [say.VOICES[zlib_pick("shop-api")], "emma"]
+
+
+def zlib_pick(folder):
+    return zlib.crc32(folder.encode()) % len(say.VOICES)
 
 
 def test_the_codex_snippet_matches_the_docs():
