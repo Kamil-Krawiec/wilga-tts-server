@@ -21,6 +21,7 @@ from pathlib import Path
 SETTLE = 3  # seconds; git and rsync are done by then and need no voice
 WORKED = 20  # a tunnel that lasted this long did connect
 RETRY = 10  # seconds between attempts, once a tunnel did connect
+CALM = 60  # seconds a receiver started after a crash must last to be started once more
 QUIET = "-o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR".split()
 
 
@@ -94,6 +95,14 @@ def running(base):
     return False
 
 
+def wake(base):
+    """Start a receiver that waits for its first sentence, unless one runs. After wilga shutdown
+    only the user starts it again."""
+    if not running(base) and not (base / "off").exists():
+        service = [str(base / "bin/wilga"), "service", "--light"]
+        subprocess.Popen(service, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def watch(*pids):
     """A function wait(seconds): has one of these very processes ended? It holds the processes,
     not their numbers, so a new process with the same number is never taken for an old one."""
@@ -124,14 +133,12 @@ def follow(pid, host):
         return
     if found[1] != "1":
         ended = watch(pid, int(found[1]))
-    worked = False
+    worked, revived = False, float("-inf")
     if ended(SETTLE):
         return
     while True:
-        if not running(base) and not (base / "off").exists():
-            service = [str(base / "bin/wilga"), "service", "--light"]
-            subprocess.Popen(service, stderr=subprocess.DEVNULL, start_new_session=True)
-        while not running(base):  # after wilga shutdown only the user starts it again
+        wake(base)
+        while not running(base):
             if ended(1):
                 return
         os.ftruncate(2, 0)
@@ -145,9 +152,16 @@ def follow(pid, host):
         mark = base / f"tunnel-{tunnel.pid}"  # the receiver stays while the tunnel is open
         try:
             mark.touch()
+            up = True
             while tunnel.poll() is None:
                 if ended(1):
                     return
+                if up and not running(base):  # it crashed; one that crashes again soon stays down
+                    if time.monotonic() - revived > CALM:
+                        revived = time.monotonic()
+                        wake(base)
+                    up = False
+                up = up or running(base)
         finally:
             tunnel.stdin.close()
             with contextlib.suppress(subprocess.TimeoutExpired):  # no network

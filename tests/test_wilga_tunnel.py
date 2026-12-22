@@ -232,6 +232,34 @@ def test_a_shutdown_holds_while_connected_until_the_user_starts_wilga(vps, mac):
     until(lambda: mac.lines("spoken") == ["Wilga działa.", "shop api: Znowu działa."])
 
 
+def crash(mac):  # noqa: F811
+    (pid,) = [pid for pid, line in mac.processes().items() if "--listen --service" in line]
+    os.kill(pid, signal.SIGKILL)
+    return pid
+
+
+def test_an_open_connection_brings_a_crashed_receiver_back(vps, mac):  # noqa: F811
+    vps.connect()
+    until(vps.sockets)
+    pid = crash(mac)
+    until(lambda: (mac.base / "receiver.lock").read_text() not in ("", str(pid)), seconds=5)
+    assert not mac.starts()  # without its server
+    vps.says("Znowu słychać.")
+    until(lambda: mac.lines("spoken") == ["Znowu słychać."])
+
+
+def test_a_receiver_that_keeps_crashing_is_not_started_in_a_loop(vps, mac):  # noqa: F811
+    vps.connect()
+    until(vps.sockets)
+    count = f"open({str(mac.home / 'receivers')!r}, 'a').write('one\\\\n')"
+    mac.installed("^    receiver.report\\(\\)$", f"    {count}; time.sleep(1.5); os._exit(1)")
+    crash(mac)
+    until(lambda: mac.lines("receivers"))
+    time.sleep(5)
+    assert mac.lines("receivers") == ["one"]
+    assert len(vps.tunnels()) == 1
+
+
 def test_status_says_why_there_is_no_tunnel(vps, mac):  # noqa: F811
     ssh = vps.connect("locked", "-i", str(mac.home / "key"))  # as with a key's password
     until(lambda: "Permission denied" in mac.wilga("status").stdout)
