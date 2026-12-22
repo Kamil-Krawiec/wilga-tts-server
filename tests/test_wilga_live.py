@@ -199,6 +199,18 @@ def test_the_tool_is_denied_while_the_voice_is_off(home):
     assert oct((home / "grant").stat().st_mode & 0o777) == "0o700"
 
 
+def test_hook_and_command_notes_are_0600_under_umask_0002(home):
+    old = os.umask(0o002)
+    try:
+        command(home, "test")  # the ticket
+        command(home, "on")
+        assert gate(home) == "allow"  # the grant
+    finally:
+        os.umask(old)
+    for path in (home / "test" / SESSION, home / "grant" / "toolu_01Abc"):
+        assert oct(path.stat().st_mode & 0o777) == "0o600", path
+
+
 def test_the_gate_denies_a_call_without_a_tool_use_id(home):
     command(home, "on")
     assert gate(home, use=None) == "deny"

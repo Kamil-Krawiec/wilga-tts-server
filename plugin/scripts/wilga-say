@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -332,7 +333,11 @@ def leave(folder: str, name: str, value: str) -> None:
             if time.time() - old.lstat().st_mtime > max(GRANT_TTL, TICKET_TTL):
                 old.unlink()
     temporary = path / f".{name}.{os.getpid()}"
-    temporary.write_text(value)
+    with contextlib.suppress(FileNotFoundError):
+        temporary.unlink()  # a leftover of a crashed run: start from a fresh, private file
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(temporary, flags, 0o600), "w") as file:  # 0600 under any umask
+        file.write(value)
     os.replace(temporary, path / name)
 
 
@@ -459,15 +464,26 @@ def peer_uid(sock: socket.socket) -> int | None:
     if hasattr(socket, "SO_PEERCRED"):  # Linux
         creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
         return struct.unpack("3i", creds)[1]
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" and (getpeereid := darwin_getpeereid()):
+        import ctypes
+
+        uid, gid = ctypes.c_uint32(), ctypes.c_uint32()
+        if getpeereid(sock.fileno(), ctypes.byref(uid), ctypes.byref(gid)) == 0:
+            return uid.value
+    return None
+
+
+@functools.lru_cache(maxsize=1)
+def darwin_getpeereid():
+    """macOS libc's getpeereid, loaded once per process; None when it cannot be loaded, so
+    every connection is refused rather than trusted."""
+    try:
         import ctypes
         import ctypes.util
 
-        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-        uid, gid = ctypes.c_uint32(), ctypes.c_uint32()
-        if libc.getpeereid(sock.fileno(), ctypes.byref(uid), ctypes.byref(gid)) == 0:
-            return uid.value
-    return None
+        return ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True).getpeereid
+    except (ImportError, OSError, AttributeError, TypeError):
+        return None
 
 
 def read_line(sock: socket.socket, limit: int, deadline: float) -> bytes | None:
@@ -692,6 +708,7 @@ class Receiver:
         kind, source = item["kind"], item["source"]
         with self.lock:
             self.recent = {key: at for key, at in self.recent.items() if now - at < DEDUP}
+            self.last_say = {key: at for key, at in self.last_say.items() if now - at < SAY_GAP}
             self.accepted = [at for at in self.accepted if now - at < BURST[1]]
             if digest in self.recent and kind != "test":
                 return "duplicate"

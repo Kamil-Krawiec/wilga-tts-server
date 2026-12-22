@@ -138,6 +138,17 @@ def test_another_project_is_named_before_it_speaks(home, monkeypatch):
     assert spoken == ["Zdanie 0.", "Zdanie 1.", "blog app: Zdanie 2."]
 
 
+def test_expired_updates_are_forgotten_and_active_sources_still_wait(home):
+    receiver = say.Receiver("http://127.0.0.1:1")
+    for source in ("old", "active"):
+        assert receiver.admit(item(text=f"Od {source}.", source=source)) == "queued"
+        receiver.next()
+    receiver.last_say["old"] -= say.SAY_GAP + 1  # spoke long ago
+    assert receiver.admit(item(text="Znowu aktywne.", source="active")) == "busy"
+    assert set(receiver.last_say) == {"active"}  # the expired entry is gone
+    assert receiver.admit(item(text="Znowu stare.", source="old")) == "queued"
+
+
 def test_a_test_gets_past_the_burst_limit(home):
     receiver = say.Receiver("http://127.0.0.1:1")
     for n in range(say.BURST[0]):
@@ -373,6 +384,73 @@ def test_hints_name_commands_that_exist(home):
     (home / "role").write_text("local")
     assert "wilga mute" in say.check()
     assert "`wilga mute`" in say.relayed({"status": "muted"}, "the receiver")
+
+
+@pytest.fixture
+def darwin(monkeypatch):
+    """A simulated macOS on this machine: no SO_PEERCRED, a fake libc. Not a real Mac."""
+    import ctypes.util  # imported as on Linux, before the platform is faked
+
+    monkeypatch.setattr(ctypes.util, "find_library", lambda name: "/usr/lib/libc.dylib")
+    monkeypatch.delattr(socket, "SO_PEERCRED", raising=False)
+    monkeypatch.setattr(say.sys, "platform", "darwin")
+    say.darwin_getpeereid.cache_clear()
+    yield
+    say.darwin_getpeereid.cache_clear()
+
+
+def test_macos_loads_libc_once_for_every_connection(darwin, monkeypatch):
+    import ctypes
+
+    loads = []
+
+    def getpeereid(fd, uid, gid):
+        uid._obj.value = 4242
+        return 0
+
+    def cdll(name, use_errno=False):
+        loads.append(name)
+        return type("Libc", (), {"getpeereid": staticmethod(getpeereid)})()
+
+    monkeypatch.setattr(ctypes, "CDLL", cdll)
+    left, right = socket.socketpair(socket.AF_UNIX)
+    with left, right:
+        assert [say.peer_uid(left) for _ in range(3)] == [4242, 4242, 4242]
+    assert len(loads) == 1
+
+
+@pytest.mark.parametrize("failure", ["load", "missing", "call"])
+def test_macos_refuses_when_libc_fails(darwin, monkeypatch, failure):
+    import ctypes
+
+    def cdll(name, use_errno=False):
+        if failure == "load":
+            raise OSError("no libc")
+        if failure == "missing":
+            return object()  # no getpeereid
+        return type("Libc", (), {"getpeereid": staticmethod(lambda *_: -1)})()
+
+    monkeypatch.setattr(ctypes, "CDLL", cdll)
+    left, right = socket.socketpair(socket.AF_UNIX)
+    with left, right:
+        assert say.peer_uid(left) is None  # unknown: the receiver refuses the connection
+
+
+def test_grants_and_tickets_are_private_from_the_start(home):
+    old = os.umask(0o002)  # a desktop Linux default
+    try:
+        stale = home / "grant" / f".toolu_01X.{os.getpid()}"
+        stale.parent.mkdir(mode=0o700)
+        stale.write_text("old")
+        os.chmod(stale, 0o666)  # a leftover of a crashed run
+        say.leave("grant", "toolu_01X", "session")
+        say.leave("test", "session", "1")
+    finally:
+        os.umask(old)
+    for path in (home / "grant" / "toolu_01X", home / "test" / "session"):
+        assert oct(os.stat(path).st_mode & 0o777) == "0o600"
+    assert not stale.exists()
+    assert say.take("grant", "toolu_01X", say.GRANT_TTL) == "session"
 
 
 def test_peer_uid_is_this_user():
