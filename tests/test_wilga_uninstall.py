@@ -69,7 +69,7 @@ def used(home, role="both"):
         ("on", SESSION, "normal"),
         ("lang", SESSION, "pl"),
         ("grant", "toolu_01Abc", SESSION),
-        ("grant", ".toolu_01Abc.taken.12.34", SESSION),
+        ("grant", ".toolu_01Abc.taken.12.34", f"{SESSION} test"),
         ("test", SESSION, "123"),
     ]:
         (base / folder).mkdir(mode=0o700, exist_ok=True)

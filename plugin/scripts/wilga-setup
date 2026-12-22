@@ -353,7 +353,7 @@ CONTENT = {  # and what the file must start with
     "on": rb"(normal|quiet)\Z",
     "lang": rb"(pl|en)\Z",
     "test": rb"\d*\Z",
-    "grant": rb"[A-Za-z0-9_-]{0,64}\Z",
+    "grant": rb"[A-Za-z0-9_-]{0,64}( test)?\Z",
 }
 
 

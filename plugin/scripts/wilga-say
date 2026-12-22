@@ -768,11 +768,13 @@ def gate(stdin: str) -> str:
         session = session_id(payload.get("session_id"))
         use = payload.get("tool_use_id")
         text = (payload.get("tool_input") or {}).get("text")
-        allowed = bool(session and isinstance(use, str) and TOOL_USE.fullmatch(use)) and bool(
-            level(session) or (text in TEST_PHRASES and take("test", session, TICKET_TTL))
-        )
-        if allowed:
+        allowed = bool(session and isinstance(use, str) and TOOL_USE.fullmatch(use))
+        if allowed and level(session):
             leave("grant", use, session)
+        elif allowed := bool(
+            allowed and text in TEST_PHRASES and take("test", session, TICKET_TTL)
+        ):
+            leave("grant", use, f"{session} test")
     except Exception:  # fail closed
         allowed = False
     if allowed:
@@ -955,15 +957,18 @@ def send(item: dict, wait: float | None = None) -> dict:
     return {"status": "failed"}
 
 
-def say_aloud(item: dict, consent: bool, wait: float | None = None, by_user: bool = False) -> dict:
-    """Send a sentence; start Wilga when it is asleep and there is `consent` (the conversation has
-    the voice on) or the user asks for it now (/wilga:test, `wilga test`)."""
+def say_aloud(
+    item: dict, session: str | None, wait: float | None = None, by_user: bool = False
+) -> dict:
+    """Send a sentence; start Wilga when it is asleep and the conversation has the voice on, also
+    while it waits, or the user asks for it now (/wilga:test, `wilga test`)."""
 
     def unheard() -> bool:  # with a reason a receiver did answer, only its server did not
-        return answer["status"] == "unavailable" and "reason" not in answer
+        silent = answer["status"] == "unavailable" and "reason" not in answer
+        return silent and bool(by_user or level(session))
 
     answer = send(item, wait)
-    if not unheard() or not (by_user or consent) or not (started := wake(by_user)):
+    if not unheard() or not (started := wake(by_user)):
         return answer
     deadline = time.monotonic() + (LAUNCH_WAIT if by_user else START_WAIT)
     while unheard() and time.monotonic() < deadline:
@@ -1534,15 +1539,15 @@ def say_tool(text: str, meta: object = None) -> tuple[str, bool]:
     use = meta.get("claudecode/toolUseId") if isinstance(meta, dict) else None
     if use is None and not session_id() and not os.environ.get("CLAUDE_PROJECT_DIR"):
         return SAID["unisolated"], False
-    session = take("grant", use, GRANT_TTL)
-    if not session:
+    session, _, test = (take("grant", use, GRANT_TTL) or "").partition(" ")
+    if not test and not level(session):  # off since the hook allowed it
         return SAID["off"], False
     if muted():
         return SAID["muted"], False
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     spoken = spoken_language(text, session)
     item = frame("say", text, cwd, source_of(session), spoken)
-    status = say_aloud(item, bool(level(session)))["status"]
+    status = say_aloud(item, session)["status"]
     return SAID.get(status, "Not spoken. Carry on without it."), False
 
 
@@ -1639,7 +1644,7 @@ def check(start: bool = False, ticket: bool = False) -> str:
             note += f"\n{speech(cwd, spoken)}"
     if endpoints() or current == "local":
         item = frame("test", TEST_SENTENCES[spoken], cwd, source_of(session), spoken)
-        answer = say_aloud(item, bool(level(session)), TEST_WAIT + SEND_TIMEOUT, start)
+        answer = say_aloud(item, session, TEST_WAIT + SEND_TIMEOUT, start)
         waits = answer.get("reason") in ("starting", "timeout")
         if session and ticket and (answer["status"] == "played" or waits):
             with contextlib.suppress(OSError):  # written now, so its time counts from the answer
@@ -1889,7 +1894,7 @@ def deliver(kind: str, text: str, cwd: str, session: str | None) -> None:
     spoken = None  # Codex and manual use: one language, as in v0.4
     if session:
         spoken = spoken_language("" if kind == "permission" else text, session)
-    sent = say_aloud(frame(kind, text, cwd, source_of(session), spoken), bool(level(session)))
+    sent = say_aloud(frame(kind, text, cwd, source_of(session), spoken), session)
     if sent["status"] == "unavailable" and session is None and role() in ("local", None):
         if is_wav(audio := fetch(text, voice(cwd))):
             play(audio)

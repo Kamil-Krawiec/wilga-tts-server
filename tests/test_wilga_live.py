@@ -774,6 +774,43 @@ def test_a_client_without_conversations_is_silent(home, receiver):
     assert receiver.wait(1, seconds=0.5) == []
 
 
+@pytest.mark.parametrize("ending", ["off", "end", "resume"])
+@pytest.mark.parametrize("text", ["Już po wszystkim.", "Voice tool test."])
+def test_a_call_allowed_before_the_voice_went_off_says_nothing(home, receiver, ending, text):
+    request = allowed(home, text)
+    if ending == "off":
+        command(home, "off")
+    elif ending == "end":
+        hook(home, "SessionEnd", {"reason": "other"})
+    else:  # after a crash
+        hook(home, "SessionStart", {"source": "resume"})
+    (answer,) = mcp(home, request)
+    assert answer["result"]["content"][0]["text"] == say.SAID["off"]
+    assert receiver.wait(1, seconds=0.5) == []
+
+
+def test_a_sentence_that_waits_for_wilga_is_dropped_when_the_voice_goes_off(home, monkeypatch):
+    monkeypatch.setattr(say, "HOME", home)
+    say.turn("normal", SESSION)
+    sent = []
+
+    def send(item, wait=None):
+        sent.append(item)
+        if len(sent) == 2:
+            say.turn(None, SESSION)
+        return {"status": "unavailable" if len(sent) < 3 else "queued"}
+
+    starting = subprocess.Popen(["sleep", "30"])
+    monkeypatch.setattr(say, "send", send)
+    monkeypatch.setattr(say, "wake", lambda by_user: starting)
+    try:
+        assert say.say_aloud({}, SESSION) == {"status": "unavailable"}
+        assert len(sent) == 2
+    finally:
+        starting.kill()
+        starting.wait()
+
+
 # /wilga:test before /wilga:on: one deliberate test call, so Claude Code can ask for consent.
 
 
