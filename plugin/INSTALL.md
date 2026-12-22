@@ -208,7 +208,19 @@ Delete the temporary folders you made. If you changed `~/.ssh/config`, say where
 
 ## Update
 
-Do the installation again with the new guide. Setup replaces its own files. After step 3 run `~/.wilga/bin/wilga shutdown`, so that the test starts the new version.
+Do steps 1 to 3 again with the new guide, **first on the computer with the speakers, then on the VPS**: an old VPS works with a new computer, but a new VPS stays silent with an old one. Setup replaces its own files. Then, on the computer with the speakers:
+
+1. An earlier version left a voice connection running on its own. Close it; this looks at each process before it ends it:
+
+    ```sh
+    ls ~/.wilga | sed -n 's/^tunnel-\([0-9][0-9]*\)$/\1/p' | while read -r pid; do
+      ps -ww -o command= -p "$pid" | grep -q '^/usr/bin/ssh -N .*\.wilga/play\.sock' && kill "$pid"
+    done
+    ```
+
+2. Run `~/.wilga/bin/wilga shutdown`, then step 4, so that the test starts the new version.
+3. With a VPS, do step 5 once both are updated. The user connects VS Code again.
+4. Do step 6. Conversations opened before the update keep the old tool: the user opens a **new** one.
 
 ## Uninstall
 
@@ -220,10 +232,16 @@ Do the installation again with the new guide. Setup replaces its own files. Afte
     ```
 
     It removes only Wilga's own files and lists what stays. The downloaded voices stay too; add `--models` only if the user wants them gone.
-3. Close the connections. For each file `~/.wilga/tunnel-NUMBER`, check with `ps -o command= -p NUMBER` that it is `ssh` with `.wilga/play.sock`, then `kill NUMBER`.
-4. Run the plans again with `--apply`, first on the VPS.
+3. **The SSH lines first.** On the computer with the speakers, the plan gives the numbers of the lines of `~/.ssh/config` that start the voice connection. Delete exactly those in a copy, show the difference and ask for a yes of its own, as in step 5. `5d;6d` stands for lines 5 and 6:
+
+    ```sh
+    new=$(mktemp -d)/config; sed '5d;6d' ~/.ssh/config > "$new"; diff -u ~/.ssh/config "$new"; echo "NEW=$new"
+    ```
+
+    After the yes: `cp NEW ~/.ssh/config`. The plan does not look into files that the config includes: check them with `grep -n 'wilga ssh --follow'`. Other lines from step 5, such as `ControlPath none`, go only if the user wants that.
+4. Run the plans again with `--apply`, first on the VPS. On the computer with the speakers this also closes the voice connections.
 5. Remove the plugin: `CLAUDE plugin marketplace remove NAME`, with the name from step 1, on each machine.
-6. Pass on what is left for the user, such as the saved permission in `/permissions`. Open conversations keep a small `wilga-say --mcp` process until they are closed. Do not delete anything else.
+6. Pass on what is left for the user, such as the saved permission in `/permissions` and the copy `~/.ssh/config.before-wilga`. Open conversations keep a small `wilga-say --mcp` process until they are closed. Do not delete anything else.
 
 ## Only the VPS
 
