@@ -624,9 +624,10 @@ def receiver(home, server):
     fake = bin_dir / "afplay"
     fake.write_text(
         f"#!{sys.executable}\n"
-        "import sys, time\n"
-        f"open({str(folder / 'started.log')!r}, 'a').write('started\\n')\n"
+        "import os, sys, time\n"
+        f"open({str(folder / 'started.log')!r}, 'a').write(f'{{os.getpid()}}\\n')\n"
         "time.sleep(0.4)\n"
+        f"while os.path.exists({str(folder / 'hold')!r}): time.sleep(0.05)\n"
         f"open({str(log)!r}, 'a').write('played\\n')\n"
     )
     fake.chmod(0o755)
@@ -766,28 +767,25 @@ def test_an_oversized_frame_is_invalid(receiver, home):
         assert json.loads(say.read_line(sock, 100, time.monotonic() + 5)) == {"status": "invalid"}
 
 
-def test_stop_cuts_the_clip_and_drops_the_queue(receiver, home):
+@pytest.mark.parametrize("flag", ["--stop", "--mute"])
+def test_stop_and_mute_cut_the_clip_and_drop_the_queue(receiver, home, flag):
     _, log, env = receiver
-    FakeServer.delay = 0.0
+    (home.parent / "hold").touch()  # the clip plays until this goes away
     say.send(item(text="Pierwsze.", source="a"))
     say.send(item(text="Drugie.", source="b"))
-    lines(home.parent / "started.log", 1)
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--stop"], env=env, capture_output=True, text=True
-    )
-    assert result.stdout.startswith("Stopped")
-    time.sleep(1)
+    player = int(lines(home.parent / "started.log", 1, seconds=10)[0])
+    command = [sys.executable, str(SCRIPT), flag]
+    result = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert flag == "--mute" or result.stdout.startswith("Stopped")
+    with contextlib.suppress(ProcessLookupError):  # the receiver killed and reaped it
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            os.kill(player, 0)
+            time.sleep(0.05)
+        pytest.fail("the clip was not cut")
+    time.sleep(1)  # time for the second clip to start, had it stayed in the queue
     assert len(lines(home.parent / "started.log", 1)) == 1 and not log.exists()
-
-
-def test_muting_cuts_the_clip(receiver, home):
-    _, log, env = receiver
-    say.send(item(text="Pierwsze."))
-    lines(home.parent / "started.log", 1)
-    subprocess.run([sys.executable, str(SCRIPT), "--mute"], env=env, capture_output=True)
-    time.sleep(1)
-    assert not log.exists()
-    assert say.send(item(text="Inne.", source="b"))["status"] == "muted"
+    assert flag == "--stop" or say.send(item(text="Inne.", source="c"))["status"] == "muted"
 
 
 def test_a_slow_check_does_not_stop_a_receiver_from_starting(home, receiver):
