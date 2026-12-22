@@ -638,11 +638,12 @@ def uninstall(apply, models):
     failed = []
     if weights and models and uvx:
         # Hugging Face's own tool: it knows which files another model shares.
-        print(f"{verb} the Wilga models in {weights.parent}", flush=True)
         command = [uvx, "--python", "3.12", "--from", SERVER]
         command += ["hf", "cache", "rm", "model/lion-ai/wilga", "--yes"]
         if apply and subprocess.run(command, stdin=subprocess.DEVNULL).returncode:
-            failed.append(f"{weights}: the models were not removed")
+            print("Wilga is stopped, its files stay. Repeat, or leave out --models.")  # first these
+            sys.exit(f"The models in {weights} were not removed.")
+        print(f"{verb} the Wilga models in {weights.parent}")
     for path in removable:
         if apply:
             try:

@@ -296,10 +296,24 @@ def test_models_go_through_hugging_faces_own_tool(home):
         "--python 3.12 --from wilga-tts-server==0.4.1 hf cache rm model/lion-ai/wilga --yes"
     )
     failed = wilga(home, "uninstall", "--models", "--apply", HF_EXIT="1")
-    assert failed.returncode != 0 and "the models were not removed" in failed.stderr
+    assert failed.returncode != 0 and "were not removed" in failed.stderr
     (home / "tools/uvx").unlink()
     result = wilga(home, "uninstall", "--models", "--apply")
     assert "hf cache rm model/lion-ai/wilga" in result.stdout and folder.exists()
+
+
+def test_models_that_stay_keep_wilga_and_the_uninstall_can_be_repeated(home):
+    base, folder = used(home), weights(home)
+    launcher = [str(home / ".local/bin/wilga"), "uninstall", "--models", "--apply"]
+    for code in ("1", "0"):
+        env = environment(home, HF_EXIT=code)
+        result = subprocess.run(launcher, env=env, capture_output=True, text=True)
+        assert (result.returncode == 0) == (code == "0")
+        assert ("Removed the Wilga models" in result.stdout) == (code == "0")
+        if code == "1":
+            assert "Removed" not in result.stdout and (base / "bin/wilga-say").exists()
+            assert f"The models in {folder} were not removed" in result.stderr
+    assert not base.exists() and not os.path.lexists(launcher[0])
 
 
 # What stays for the user.
