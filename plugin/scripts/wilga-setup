@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Install the Live client or run one foreground listener with a local TTS server."""
+"""Install the Live client, run one foreground listener with a local TTS server, or uninstall."""
 
 import argparse
 import contextlib
+import fcntl
 import grp
 import http.client
 import json
@@ -26,6 +27,10 @@ BASE = Path.home() / ".wilga"
 BIN = BASE / "bin"
 LINK = Path.home() / ".local/bin/wilga"
 ROLE = BASE / "role"
+SERVER = "wilga-tts-server==0.4.1"
+MODELS = "models--lion-ai--wilga"  # the folder of Wilga's weights in the Hugging Face cache
+MARKETS = ("wilga-live-beta", "wilga-tts-server")  # where the plugin may be installed from
+TOOL = "mcp__plugin_wilga_live__wilga_say"
 
 
 def private_dir(path):
@@ -92,7 +97,7 @@ def install(mode, apply):
         print(f"Create {BASE / 'sock'}. No server or model here. Remote HOME: {Path.home()}")
     else:
         print(f"Link {LINK} to {BIN / 'wilga'}. No changes to PATH, SSH or login items.")
-    print("To undo, stop Wilga and remove only these Wilga files. See docs/live-voice.md.")
+    print(f"To undo: {'/wilga:setup' if remote else 'wilga'} uninstall. It shows a plan first too.")
     if not apply:
         print("Review the plan, then repeat with --apply to install.")
         return
@@ -146,6 +151,25 @@ def healthy(host, port):
 
 
 @contextlib.contextmanager
+def server_lock():
+    """Hold ~/.wilga/server.lock. The server inherits it, so the lock is held as long as the
+    server lives, even when wilga start crashed; the server's process group is written inside."""
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+    opened = os.open(BASE / "server.lock", flags, 0o600)
+    lock = fcntl.fcntl(opened, fcntl.F_DUPFD_CLOEXEC, 10)  # never 3, the server's socket
+    os.close(opened)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("The server of another wilga start is still running. Stop that one first.")
+        os.ftruncate(lock, 0)
+        yield lock
+    finally:
+        os.close(lock)
+
+
+@contextlib.contextmanager
 def server(existing, env):
     url = env.get("WILGA_URL", "http://127.0.0.1:8000").rstrip("/")
     match = re.fullmatch(r"http://(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})", url)
@@ -169,13 +193,14 @@ def server(existing, env):
     if not uvx:
         sys.exit("Install uv or use wilga start --existing with your running server.")
     # Keep the listening socket bound even if uvx exits. The 0.4.1 server accepts fd 3.
-    with socket.socket(socket.AF_INET6 if ipv6 else socket.AF_INET) as listener:
+    family = socket.AF_INET6 if ipv6 else socket.AF_INET
+    with server_lock() as lock, socket.socket(family) as listener:
         listener.bind((host, port))
         listener.listen()
         env["WILGA_API_KEY"] = secrets.token_hex(32)
         print("Starting Wilga 0.4.1 with uvx. The first run downloads models.", flush=True)
         fd = listener.fileno()
-        command = [uvx, "--python", "3.12", "wilga-tts-server==0.4.1", "--sd-activate"]
+        command = [uvx, "--python", "3.12", SERVER, "--sd-activate"]
         if fd != 3:
             # Remap only in the child, leaving the terminal's inherited descriptors alone.
             remap = (
@@ -185,12 +210,13 @@ def server(existing, env):
             command = [sys.executable, "-I", "-c", remap, str(fd), *command]
         child = subprocess.Popen(
             command,
-            pass_fds=(fd,),
+            pass_fds=(fd, lock),
             start_new_session=True,
             cwd=BASE,
             env=dict(os.environ, API_KEY=env["WILGA_API_KEY"], HOST=host, PORT=str(port)),
         )
         try:
+            os.write(lock, str(child.pid).encode())
             deadline = time.monotonic() + 300
             while child.poll() is None and time.monotonic() < deadline:
                 if healthy(host, port):
@@ -237,6 +263,248 @@ def start(existing):
                 stop(receiver)
 
 
+# Uninstall. It removes only files it recognises as Wilga's and never follows a link.
+
+
+NAMES = {  # ~/.wilga/<name>: what the name must look like
+    "": r"role|(receiver|server)\.lock|status\.json|\.status-\d+|home-[A-Za-z0-9][A-Za-z0-9._-]*",
+    "bin": r"wilga|wilga-(say|setup|ssh)",
+    "sock": r"live-[0-9a-f]{8}\.sock",
+    "on": r"[A-Za-z0-9_-]{1,64}",
+    "lang": r"[A-Za-z0-9_-]{1,64}",
+    "test": r"[A-Za-z0-9_-]{1,64}|\.[A-Za-z0-9_-]+\.(taken\.)?[\d.]+",
+    "grant": r"[A-Za-z0-9_-]{1,80}|\.[A-Za-z0-9_-]+\.(taken\.)?[\d.]+",
+}
+CONTENT = {  # and what the file must start with
+    "bin/wilga": rb"#!/bin/sh\nexec .*/wilga-setup",
+    "bin/wilga-say": rb"#!/usr/bin/env python3\n\"\"\"wilga-say: ",
+    "bin/wilga-setup": rb"#!/usr/bin/env python3\n\"\"\"Install the Live client",
+    "bin/wilga-ssh": rb"#!/usr/bin/env python3\n\"\"\"One foreground OpenSSH",
+    "on": rb"(normal|quiet)\Z",
+    "lang": rb"(pl|en)\Z",
+    "test": rb"\d*\Z",
+    "grant": rb"[A-Za-z0-9_-]{0,64}\Z",
+}
+
+
+def mine(path, kind=stat.S_ISREG):
+    """Whether `path` itself, not what a link points to, is such a file of this user."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return kind(info.st_mode) and info.st_uid == os.getuid()
+
+
+def recognised(path):
+    folder = "" if path.parent == BASE else path.parent.name
+    if not re.fullmatch(NAMES[folder], path.name):
+        return False
+    if path.suffix == ".sock":
+        return mine(path, stat.S_ISSOCK)
+    if not mine(path):
+        return False
+    content = CONTENT.get(f"{folder}/{path.name}") or CONTENT.get(folder)
+    with path.open("rb") as file:
+        return content is None or re.match(content, file.read(4096)) is not None
+
+
+def wilga_files():
+    """What ~/.wilga holds: Wilga's files, its folders, and everything else."""
+    files, folders, other = [], [], []
+    if not mine(BASE, stat.S_ISDIR):
+        return files, folders, other
+    for path in sorted(BASE.iterdir()):
+        if path.name in NAMES and mine(path, stat.S_ISDIR):
+            folders.append(path)
+            for inner in sorted(path.iterdir()):
+                (files if recognised(inner) else other).append(inner)
+        elif path.name == "play.sock" and mine(path, stat.S_ISSOCK) or recognised(path):
+            files.append(path)
+        else:
+            other.append(path)
+    # The commands go last, so that an interrupted uninstall can be repeated.
+    files.sort(key=lambda path: path.parent == BIN)
+    return files, [*folders, BASE], other
+
+
+def state_files():
+    """The narrator's folder, shared with the stable plugin: (removable files, the mute)."""
+    root = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+    folder = Path(root) / "wilga-say"
+    if not mine(folder, stat.S_ISDIR):
+        return folder, [], None
+    clips = [p for p in sorted(folder.glob("tmp*.wav")) if mine(p)]
+    lock = folder / "lock"
+    if mine(lock):
+        if held(lock) is not None:  # a narrator speaks right now
+            return folder, [], None
+        clips.append(lock)
+    return folder, clips, folder / "muted" if mine(folder / "muted") else None
+
+
+def models_folder():
+    env = os.environ.get
+    cache = env("HF_HUB_CACHE") or env("HUGGINGFACE_HUB_CACHE")
+    if not cache:
+        home = env("HF_HOME")
+        cache = Path(home or Path(env("XDG_CACHE_HOME") or "~/.cache") / "huggingface") / "hub"
+    folder = Path(cache).expanduser() / MODELS
+    return folder if mine(folder, stat.S_ISDIR) else None
+
+
+def held(path):
+    """The number in a lock file while its process runs (0 when not written yet), else None."""
+    if not mine(path):
+        return None
+    with path.open() as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            text = file.read().strip()
+            return int(text) if text.isdigit() else 0
+    return None
+
+
+def runs(column, number, words):
+    """Whether a process with this pid or pgid has `words` in its command."""
+    listing = subprocess.run(
+        ["ps", "-wwaxo", f"{column}=,command="], capture_output=True, text=True, errors="replace"
+    ).stdout
+    rows = (line.split(None, 1) for line in listing.splitlines())
+    return any(len(row) == 2 and row[0] == str(number) and words in row[1] for row in rows)
+
+
+def stop_wilga():
+    """Stop the receiver and the server that wilga start runs, and nothing else.
+
+    A held lock names a living process of ours; ps confirms it before any signal. A server used
+    with --existing holds no lock, so it is never stopped."""
+    receiver, server = BASE / "receiver.lock", BASE / "server.lock"
+
+    def stopped(*locks, seconds):
+        deadline = time.monotonic() + seconds
+        while busy := any(held(lock) is not None for lock in locks):
+            if time.monotonic() > deadline:
+                break
+            time.sleep(0.1)
+        return not busy
+
+    unknown = "Cannot tell which process to stop. Stop wilga start with Ctrl+C and repeat."
+    if (pid := held(receiver)) is not None:
+        if not pid or not runs("pid", pid, "wilga-say --listen"):
+            sys.exit(unknown)
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
+        if not stopped(receiver, seconds=5):
+            sys.exit(f"The receiver (process {pid}) did not stop. Nothing was removed.")
+        stopped(server, seconds=8)  # wilga start now stops its server itself
+    for sig in (signal.SIGTERM, signal.SIGKILL):  # a server left by a crash, or still starting
+        if (group := held(server)) is None:
+            return
+        if not group or not runs("pgid", group, "wilga-tts-server"):
+            sys.exit(unknown)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(group, sig)
+        if stopped(server, seconds=5):
+            return
+    sys.exit(f"The server (process group {group}) did not stop. Nothing was removed.")
+
+
+def by_hand(remote):
+    """What only the user or another program can remove."""
+    claude = "claude" if shutil.which("claude") else '"$CLAUDE_CODE_EXECPATH"'
+    print("\nThe rest is yours to remove:")
+    print("- The plugin and its marketplace, in /plugins or with the commands for yours:")
+    for market in MARKETS:
+        print(f"    {claude} plugin uninstall wilga@{market}")
+        print(f"    {claude} plugin marketplace remove {market}")
+    if claude != "claude":
+        print("  There is no claude command here. In Claude Desktop ask Claude to run them.")
+    print(f"- The saved approval of the tool: delete {TOOL} in /permissions.")
+    print("- Codex or Antigravity, if you added Wilga there:")
+    print("    codex mcp remove wilga")
+    print("    agy mcp remove wilga")
+    if remote:
+        print("- On the computer with the speakers: wilga uninstall.")
+        return
+    print("- The server's Python environment in uv's cache (about 180 MB): uv cache prune.")
+    print("  It clears unused entries of every project; uv downloads them again when needed.")
+
+
+def uninstall(apply, models):
+    home = os.environ.get("HOME", "")
+    try:
+        known = os.path.isabs(home) and os.stat(home).st_uid == os.getuid()
+    except OSError:
+        known = False
+    if not known:
+        sys.exit("HOME must be your own home folder. Nothing was changed.")
+    if os.path.lexists(BASE) and not mine(BASE, stat.S_ISDIR):
+        sys.exit(f"{BASE} is not a folder of yours (a link?). Nothing was changed.")
+    remote = mine(ROLE) and ROLE.read_text(errors="replace").strip() == "remote"
+    if apply:
+        stop_wilga()
+    files, folders, other = wilga_files()
+    state, clips, mute = state_files()
+    link = LINK.is_symlink() and os.readlink(LINK) == str(BIN / "wilga")
+    weights = models_folder()
+    uvx = shutil.which("uvx")
+    hosts = [path.name[5:] for path in files if path.name.startswith("home-")]
+    removable = [*files, *clips, *([LINK] if link else [])]
+
+    if not apply:
+        pid, group = held(BASE / "receiver.lock"), held(BASE / "server.lock")
+        if pid is not None:
+            print(f"Stop the receiver (process {pid}).")
+        if group is not None:
+            print(f"Stop the server started by wilga start (process group {group}).")
+    verb = "Removed" if apply else "Remove"
+    failed = []
+    for path in removable:
+        if apply:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                failed.append(f"{path}: {error.strerror}")
+                continue
+        print(f"{verb} {path}")
+    if apply:
+        for folder in [*folders, state]:
+            with contextlib.suppress(OSError):  # not empty: something in it is not Wilga's
+                folder.rmdir()
+    if weights and models and uvx:
+        # Hugging Face's own tool: it knows which files another model shares.
+        print(f"{verb} the Wilga models in {weights.parent}", flush=True)
+        command = [uvx, "--python", "3.12", "--from", SERVER]
+        command += ["hf", "cache", "rm", "model/lion-ai/wilga", "--yes"]
+        if apply and subprocess.run(command, stdin=subprocess.DEVNULL).returncode:
+            failed.append(f"{weights}: the models were not removed")
+    if not removable and not (weights and models):
+        print("Nothing of Wilga to remove here.")
+
+    for path in other:
+        print(f"Keep {path}: not recognised as Wilga's.")
+    if os.path.lexists(LINK) and not link:
+        print(f"Keep {LINK}: it does not point to {BIN / 'wilga'}.")
+    if mute:
+        print(f"Keep {mute}: without it the stable plugin would speak. Delete it if unused.")
+    if weights and not models:
+        print(f"Keep the models in {weights}. Another Wilga may use them. Add --models to remove.")
+    elif weights and not uvx:
+        print(f"Keep the models in {weights}: uvx is needed. Or: hf cache rm model/lion-ai/wilga")
+    if hosts:
+        print(f"Remote accounts used from here: {', '.join(hosts)}. Uninstall there too, with")
+        print("/wilga:setup uninstall in a conversation, before you remove the plugin there.")
+    by_hand(remote)
+    if failed:
+        sys.exit("\nNot removed:\n" + "\n".join(failed))
+    if not apply:
+        print("\nNothing was changed. Review the plan, then repeat with --apply.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -244,6 +512,9 @@ def main():
         commands.add_parser(mode).add_argument("--apply", action="store_true")
     commands.add_parser("start").add_argument("--existing", action="store_true")
     commands.add_parser("ssh").add_argument("host")
+    remove = commands.add_parser("uninstall")
+    remove.add_argument("--apply", action="store_true")
+    remove.add_argument("--models", action="store_true", help="also the downloaded voice models")
     controls = {"test": "--check", "status": "--status", "mute": "--mute", "stop": "--stop"}
     for action in controls:
         commands.add_parser(action)
@@ -260,6 +531,8 @@ def main():
         os.execv(sys.executable, [sys.executable, "-I", str(BIN / "wilga-ssh"), args.host])
     elif args.action == "start":
         start(args.existing)
+    elif args.action == "uninstall":
+        uninstall(args.apply, args.models)
     else:
         install(args.action, args.apply)
 
@@ -273,4 +546,4 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         pass
     except OSError as error:
-        sys.exit(f"Wilga setup failed: {error.strerror}. Check permissions and the server port.")
+        sys.exit(f"Wilga failed: {error.strerror}. Check permissions and the server port.")

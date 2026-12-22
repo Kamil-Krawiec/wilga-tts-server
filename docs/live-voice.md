@@ -275,15 +275,34 @@ agy mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp --every-chat
 
 ## Rollback and update
 
-Stop voice tunnels and the listener with Ctrl+C. Remove any experimental
-registration you added with `codex mcp remove wilga` or `agy mcp remove wilga`.
-Revoke saved tool approval in Claude's `/permissions`. In `/plugins`, uninstall
-`wilga@wilga-live-beta` and remove its marketplace. Re-enable stable if previously
-enabled. Open a new conversation to discard cached hooks.
+**Remove Wilga.** On the Mac, stop voice tunnels with Ctrl+C, then run:
 
-On each host inspect `~/.wilga`. Remove only the installed files listed above,
-saved host paths and inactive beta socket/session files. On the Mac remove
-`~/.local/bin/wilga` only if it points to `~/.wilga/bin/wilga`. Leave shared
-model caches and the stable narrator's mute setting alone. For a new beta,
-install the new tag explicitly, rerun setup on each host to refresh its copies,
-then repeat the sound test.
+```sh
+wilga uninstall           # shows the plan and changes nothing
+wilga uninstall --apply
+```
+
+On a VPS, run `/wilga:setup uninstall` in a conversation **before** you remove the
+plugin there. That also works on the Mac.
+
+- It stops the listener and the server started by `wilga start`. A server you
+  run yourself (`--existing`) keeps running.
+- It removes Wilga's files in `~/.wilga`, the narrator's lock in
+  `~/.local/state/wilga-say` and the `~/.local/bin/wilga` link, if it points to
+  Wilga. Files it does not recognise stay and are listed.
+- It keeps the voice models, because another Wilga may use them. Add `--models`
+  to delete them too. The rest of the Hugging Face cache is not touched.
+- It keeps a mute you set, because the stable plugin shares it.
+
+Uninstall then prints the steps only you can do: remove the plugin with its
+marketplace (`wilga-live-beta`, or `wilga-tts-server`), the saved approval in
+`/permissions`, any Codex or Antigravity registration, and the server's
+environment in uv's cache. The commands also work without a `claude` command in
+the terminal.
+
+**Go back to the stable narrator.** After that, enable `wilga@wilga-tts-server`
+again and open a new conversation, so that no old hooks remain. If you set two
+voices in `WILGA_VOICE`, go back to one: the stable version knows only one.
+
+**Update the beta.** Install the new tag explicitly, run setup again on each host
+to refresh its copies, then repeat the sound test.
