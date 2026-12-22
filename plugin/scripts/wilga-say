@@ -1267,8 +1267,8 @@ class Receiver:
             except OSError:
                 pass
             finally:
-                self.slots.release()
                 self.report()
+                self.slots.release()  # last: a receiver that ends waits for it
 
 
 def parse(line: bytes | None) -> dict | None:
@@ -1355,13 +1355,17 @@ def listen(service: bool = False, child: bool = False) -> int:
     if not service:
         state = "OK" if healthy(url) else "DOWN"
         print(f"Wilga: listening on {path}, server {shown(url)} {state}. Ctrl+C stops.", flush=True)
+
+    def accept() -> None:
+        conn, _ = server.accept()
+        if receiver.slots.acquire(blocking=False):
+            threading.Thread(target=receiver.handle, args=(conn,), daemon=True).start()
+        else:
+            conn.close()
+
     try:
         while True:
-            conn, _ = server.accept()
-            if not receiver.slots.acquire(blocking=False):
-                conn.close()
-                continue
-            threading.Thread(target=receiver.handle, args=(conn,), daemon=True).start()
+            accept()
     except KeyboardInterrupt:
         return 0
     finally:
@@ -1374,14 +1378,16 @@ def listen(service: bool = False, child: bool = False) -> int:
         server.settimeout(0)
         with contextlib.suppress(OSError):  # those who connected just before
             while True:
-                conn, _ = server.accept()
-                with conn:
-                    conn.sendall(b'{"status": "unavailable"}\n')
+                accept()
         server.close()
         receiver.flush()  # no player outlives the receiver
         if receiver.engine:
             receiver.engine.stop()
-        deadline = time.monotonic() + 2
+        # Whoever still sends hears "unavailable" and starts Wilga again; cut off, the sender
+        # could not know that its sentence was not taken.
+        deadline = time.monotonic() + READ_DEADLINE + 0.5
+        for _ in range(MAX_CONNECTIONS):
+            receiver.slots.acquire(timeout=max(0, deadline - time.monotonic()))
         while receiver.speaking and time.monotonic() < deadline:
             time.sleep(0.02)
         with contextlib.suppress(OSError):

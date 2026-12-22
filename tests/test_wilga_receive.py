@@ -789,6 +789,25 @@ def test_a_slow_check_does_not_stop_a_receiver_from_starting(home, receiver):
             again.wait(timeout=5)
 
 
+@pytest.mark.parametrize("sent", ["before", "after"])
+def test_a_sender_gets_an_answer_from_a_receiver_that_ends(receiver, home, sent):
+    """Without one it would not know that the sentence was not taken, and would lose it."""
+    process, log, _ = receiver
+    data = json.dumps(item()).encode() + b"\n"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.connect(str(home / "play.sock"))
+        if sent == "before":
+            sock.sendall(data[:20])
+        time.sleep(0.3)  # accepted: its thread waits for the rest
+        process.send_signal(signal.SIGTERM)
+        time.sleep(0.7)
+        sock.sendall(data[20:] if sent == "before" else data)
+        sock.settimeout(5)
+        assert json.loads(sock.recv(100)) == {"status": "unavailable"}
+    process.wait(timeout=5)
+    assert not log.exists() and not (home / "status.json").exists()
+
+
 def test_a_second_receiver_exits(receiver):
     _, _, env = receiver
     result = subprocess.run(

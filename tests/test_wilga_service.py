@@ -269,6 +269,28 @@ def test_the_idle_time_counts_from_the_end_of_the_sound(mac):
     until(lambda: not mac.processes())
 
 
+def pausing_plugin(mac):
+    """The plugin on a slow connection: its first sentence arrives 1.5 s after it connects."""
+    copy = mac.home / "slow"
+    shutil.copytree(PLUGIN, copy)
+    script = copy / "scripts/wilga-say"
+    head, sending, tail = script.read_text().partition("sock.sendall(data)")
+    head = head.replace("\nVERSION = ", "\nPAUSE = [1.5]\nVERSION = ", 1)
+    script.write_text(f"{head}time.sleep(PAUSE.pop() if PAUSE else 0); {sending}{tail}")
+    return str(copy)
+
+
+def test_a_sentence_sent_while_wilga_goes_to_sleep_is_spoken_once(mac):
+    mac.idle_after(1)
+    slow = pausing_plugin(mac)
+    mac.command("on")
+    until(lambda: mac.state() == "ready")
+    mac.answers("W ostatniej chwili.", CLAUDE_PLUGIN_ROOT=slow)
+    until(lambda: mac.lines("played"))
+    until(lambda: not mac.processes())
+    assert mac.lines("spoken") == ["W ostatniej chwili."] and len(mac.starts()) == 2
+
+
 def test_an_update_wakes_wilga_too(mac):
     mac.idle_after(1)
     mac.command("on")
@@ -697,6 +719,12 @@ def test_a_tunnel_keeps_the_receiver_and_a_remote_sentence_wakes_the_server(mac)
         mac.answers("Zdalne zdanie.", WILGA_HOME=str(remote))
         until(lambda: mac.lines("spoken") == ["Zdalne zdanie."])
         assert len(mac.starts()) == 3
+        until(lambda: mac.state() == "ready")  # and one that arrives while the server stops
+        slow = pausing_plugin(mac)
+        mac.answers("Wolne łącze.", WILGA_HOME=str(remote), CLAUDE_PLUGIN_ROOT=slow)
+        until(lambda: len(mac.lines("spoken")) == 2)
+        until(lambda: mac.state() == "asleep")
+        assert mac.lines("spoken") == ["Zdalne zdanie.", "Wolne łącze."]
     finally:
         tunnel.kill()
         tunnel.wait()
