@@ -806,6 +806,13 @@ def test_check_on_a_remote_machine_without_a_connection(home):
     assert out.startswith("Silent: no voice connection reaches this machine.")
 
 
+def test_a_linked_log_is_never_read(home, monkeypatch):
+    monkeypatch.setattr(say, "HOME", home)
+    (home.parent / "elsewhere").write_text("not Wilga's line\n")
+    (home / "service.log").symlink_to(home.parent / "elsewhere")
+    assert say.last_log_line() == ""
+
+
 def test_status_without_a_receiver(home):
     out = command(home, "status")
     assert "Receiver: not running." in out and "This conversation: off." in out

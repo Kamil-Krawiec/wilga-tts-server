@@ -483,6 +483,28 @@ def test_a_failed_first_start_is_not_called_a_download(mac):
     assert "Note: Wilga could not start its server. Wilga did not start." in out
 
 
+@pytest.mark.parametrize("how", ["link", "folder", "read-only"])
+def test_a_log_that_cannot_be_written_is_named_and_the_voice_still_turns_on(mac, how):
+    log, elsewhere = mac.base / "service.log", mac.home / "elsewhere"
+    elsewhere.write_text("not Wilga's line\n")
+    if how == "link":
+        log.symlink_to(elsewhere)
+    elif how == "folder":
+        log.mkdir()
+    else:
+        if os.geteuid() == 0:
+            pytest.skip("root writes any file")
+        log.write_text("an old line\n")
+        log.chmod(0o400)
+    out = mac.command("on")
+    assert f"Note: Wilga did not start: it cannot write its log {log}" in out
+    assert "## Voice is on in this conversation" in out
+    assert mac.command("test").startswith("Silent: Wilga did not start: it cannot write its log")
+    mac.answers("Nie.")
+    assert "not Wilga's line" not in out and "an old line" not in out
+    assert elsewhere.read_text() == "not Wilga's line\n" and not mac.processes()
+
+
 @pytest.mark.parametrize("models", [True, False])
 def test_without_uv_the_user_learns_what_to_install(mac, models):
     if not models:

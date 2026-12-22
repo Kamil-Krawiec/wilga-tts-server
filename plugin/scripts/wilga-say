@@ -478,6 +478,12 @@ def switch(new: str | None) -> str:
 # Wilga in the background.
 
 
+def open_log(extra: int = 0):
+    """The background receiver's log, ready to append; never through a link."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | extra
+    return os.fdopen(os.open(HOME / "service.log", flags, 0o600), "w")
+
+
 def wake(by_user: bool = False) -> subprocess.Popen | None:
     """Start the background receiver, never on a remote machine and, unless the user asks, not
     after a shutdown. Starting it twice is harmless: the second one sees the first and exits."""
@@ -489,8 +495,11 @@ def wake(by_user: bool = False) -> subprocess.Popen | None:
             (HOME / "off").unlink()
     elif (HOME / "off").exists():
         return None
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_APPEND | os.O_NOFOLLOW
-    with os.fdopen(os.open(HOME / "service.log", flags, 0o600), "w") as log:
+    try:
+        log = open_log(os.O_TRUNC)
+    except OSError:
+        return None  # not_started() says why
+    with log:
         return subprocess.Popen(
             [str(launcher), "service"],
             stdin=subprocess.DEVNULL,
@@ -505,6 +514,15 @@ def not_started() -> str:
     """Why no receiver runs although the user just started one."""
     if not (HOME / "bin" / "wilga").is_file():
         return "Wilga is not installed completely. Run /wilga:setup local again."
+    try:
+        open_log().close()
+    except OSError as error:
+        path = HOME / "service.log"
+        why = "it is a link" if path.is_symlink() else error.strerror
+        return (
+            f"Wilga did not start: it cannot write its log {path} ({why}). Remove that file or "
+            "fix its permissions, then try again."
+        )
     return f"Wilga did not start. {last_log_line() or 'Try again in a moment.'}"
 
 
@@ -572,7 +590,9 @@ def service_problem() -> str:
 def last_log_line() -> str:
     """Why the background receiver ended; its log never holds spoken text or keys."""
     with contextlib.suppress(OSError):
-        lines = (HOME / "service.log").read_text(errors="replace").split("\n")
+        opened = os.open(HOME / "service.log", os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(opened, errors="replace") as log:
+            lines = log.read().split("\n")
         text = next((line for line in reversed(lines) if line.strip()), "")
         if "invalid choice" in text:  # copies from before the background receiver
             return "Run /wilga:setup local again to update it."
