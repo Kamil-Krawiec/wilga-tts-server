@@ -459,15 +459,15 @@ def runs(column, number, words):
 
 
 def orphaned(lock):
-    """Whether our receiver or server runs without the wilga that started it: the receiver in the
-    background always does, anything else since a crash."""
+    """Whether our receiver or server runs without a `wilga start`: the ones in the background
+    always do, anything else since a crash."""
     pid = held(BASE / lock)
     column, words = LOCKS[lock]
     if not pid or not runs(column, pid, words):
         return False
     ps = ["ps", "-o", "ppid=", "-p", str(pid)]
     parent = subprocess.run(ps, capture_output=True, text=True).stdout.strip()
-    return not parent or not runs("pid", parent, "wilga-setup")
+    return not parent or not runs("pid", parent, "wilga-setup start")
 
 
 def stop_wilga():

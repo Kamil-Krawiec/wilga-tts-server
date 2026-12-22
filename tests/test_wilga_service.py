@@ -663,6 +663,21 @@ def test_a_crashed_receiver_takes_its_server_along_and_is_replaced(mac):
     assert len(servers) == 1
 
 
+def test_wilga_start_waits_for_the_server_of_a_crashed_receiver(mac):
+    uvx = mac.home / "tools/uvx"
+    slow = "import signal; signal.signal(15, lambda *_: (time.sleep(1), os._exit(0)))\nserver.serve"
+    uvx.write_text(uvx.read_text().replace("server.serve", slow))
+    mac.command("on")
+    until(lambda: mac.state() == "ready")
+    crashed = (mac.base / "receiver.lock").read_text()
+    os.kill(int(crashed), signal.SIGKILL)
+    process = foreground(mac, WILGA_URL=f"http://127.0.0.1:{free_port()}")
+    until(lambda: process.poll() is not None or len(mac.starts()) == 2)
+    assert process.poll() is None, process.communicate()[0]
+    until(lambda: (mac.base / "receiver.lock").read_text() not in ("", crashed))
+    assert mac.command("test").startswith("OK:")
+
+
 @pytest.mark.parametrize("next_step", ["on", "test", "start"])
 def test_a_crashed_wilga_start_needs_no_cleaning_by_hand(mac, next_step):
     env = {"WILGA_URL": f"http://127.0.0.1:{free_port()}"}
