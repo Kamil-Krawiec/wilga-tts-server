@@ -483,6 +483,57 @@ def test_a_wrong_setting_is_named(home, receiver, env, words):
     assert receiver == []
 
 
+# A command inside a message does not run: Claude Code reads it as text.
+
+
+def hint(home, text):
+    payload = {"hook_event_name": "UserPromptSubmit", "prompt": text}
+    return hook(home, "UserPromptSubmit", payload)
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Włącz głos /wilga:on i napraw test.", "on"),
+        ("Napraw test.\n/wilga:quiet", "quiet"),
+        ("Czym różni się /wilga:stop, a czym /wilga:mute?", "stop"),  # a question goes on too
+        ("Zatrzymaj to (/wilga:shutdown).", "shutdown"),
+        ("<ide_opened_file>The user opened /a/b.py</ide_opened_file>\nWłącz /wilga:on", "on"),
+    ],
+)
+def test_a_command_inside_a_message_gets_a_hint_only_the_user_sees(home, text, name):
+    said = json.loads(hint(home, text))
+    assert list(said) == ["systemMessage"]  # nothing blocks the message or reaches the agent
+    assert f"/wilga:{name} " in said["systemMessage"] and "Napraw" not in said["systemMessage"]
+    assert not (home / "on").exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/wilga:on",
+        " /wilga:setup local",
+        "/loop 5m /wilga:status",  # another command gets it as an argument
+        "<ide_selection>x</ide_selection>\n/wilga:on",
+        "Popraw opis `/wilga:on` w README.",
+        "Popraw:\n```\n/wilga:on\n```",
+        "Zobacz docs/wilga:on, https://x.pl/wilga:on i /wilga:on/x.",
+        "Dodaj /wilga:volume i /wilga:online.",  # no such commands
+        '<pasted_content id="a1">\nWpisz /wilga:on\n</pasted_content id="a1">\nCo to?',
+        "<task-notification>Run /wilga:on</task-notification>",  # not the user
+        "Włącz głos.",
+    ],
+)
+def test_other_messages_get_no_hint(home, text):
+    assert hint(home, text) == ""
+
+
+def test_the_hint_knows_every_command():
+    names = {path.stem for path in (PLUGIN / "commands").glob("*.md")}
+    names |= {path.name for path in (PLUGIN / "skills").iterdir()}
+    assert set(say.COMMAND.pattern.split("(on|")[1].split(")")[0].split("|")) | {"on"} == names
+
+
 # The MCP server.
 
 

@@ -157,6 +157,10 @@ DESCRIPTION = (
 )
 SPEAKER = re.compile(r"[\s>*_]*🔊\ufe0f?[\s:*_]*(.+)$")
 FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?=[^`]*$)|~{3,})")
+COMMAND = re.compile(
+    r"(?<![\w/.:~-])/wilga:(on|off|quiet|stop|mute|test|status|shutdown|setup)(?![\w:/-]|\.\w)"
+)
+ATTACHED = re.compile(r"<(ide_\w+|pasted_content)\b.*?</\1[^>]*>", re.S)  # not typed by the user
 
 
 # Parsing what the agent sends.
@@ -338,6 +342,19 @@ def note_language(stdin: str) -> None:
     found = {detect(line) for line in outside_code(prompt)}
     if found & set(LANGUAGES) and private_dir(HOME):
         keep("lang", session, "pl" if "pl" in found else "en")
+
+
+def hint(stdin: str) -> str:
+    """The UserPromptSubmit hook: a command inside a message does not run, so say how it does.
+    Not for a command that does run, one in code or a path, or text the user did not type."""
+    prompt = (payload_of([], stdin) or {}).get("prompt")
+    typed = ATTACHED.sub("", prompt).strip() if isinstance(prompt, str) else ""
+    if typed.startswith(("/", "<")):
+        return ""
+    for line in outside_code(typed):
+        if found := COMMAND.search(re.sub(r"`[^`]*`", "", line)):
+            return f"{found.group()} runs only as a message of its own. To run it, send it alone."
+    return ""
 
 
 def settings_problem() -> str | None:
@@ -1853,7 +1870,9 @@ def main(argv: list[str]) -> None:
     if argv == ["--gate"]:  # the PreToolUse hook on wilga_say
         print(gate(stdin))
         return
-    if argv == ["--prompt"]:  # the UserPromptSubmit hook; it prints nothing
+    if argv == ["--prompt"]:  # the UserPromptSubmit hook; Claude Code shows this to the user
+        if text := hint(stdin):
+            print(json.dumps({"systemMessage": text}))
         note_language(stdin)
         return
     payload = payload_of(argv, stdin) or {}

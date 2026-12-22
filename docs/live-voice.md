@@ -25,7 +25,7 @@ It works on macOS and Linux, not on native Windows. So far only Claude Desktop o
 
 ## Everyday commands
 
-Type them in a Claude Code conversation.
+Type them in a Claude Code conversation, each as a message of its own. Inside a longer message they do not run; Claude Code then shows you a hint.
 
 | Command | What it does |
 |---|---|
