@@ -17,12 +17,12 @@ also treats the audio as non-commercial. See [credits](../NOTICE.md).
 
 ## Choose where things run
 
-| Computer | Install once | Start when you want sound |
+| Computer | Install once | To hear it |
 |---|---|---|
-| Mac running Claude locally | Plugin and `/wilga:setup local` | `wilga start` |
-| Mac with Claude Desktop | [Plugin from the Code tab](#claude-desktop-code-tab) and `/wilga:setup local` | `wilga start` |
-| Mac with local and remote chats | Plugin and `/wilga:setup both` | `wilga start`, then `wilga ssh vps` in another tab |
-| Mac used only for playback | [Three scripts](#mac-without-claude) | Same two commands, no Claude needed |
+| Mac running Claude locally | Plugin and `/wilga:setup local` | `/wilga:on` in a conversation |
+| Mac with Claude Desktop | [Plugin from the Code tab](#claude-desktop-code-tab) and `/wilga:setup local` | `/wilga:on` in a conversation |
+| Mac with local and remote chats | Plugin and `/wilga:setup both` | `/wilga:on`, and `wilga ssh vps` in a terminal for the VPS |
+| Mac used only for playback | [Three scripts](#mac-without-claude) | `wilga start`, then `wilga ssh vps` in another tab |
 | Linux VPS running the agent | Plugin and `/wilga:setup remote` | Open VS Code as usual. No model or player here |
 
 Local and both install the same listener. Both reminds you to prepare each
@@ -89,10 +89,10 @@ terminal.
 
 2. Open a **new** session, so that the plugin loads, and run `/wilga:setup local`.
    Review the plan before accepting.
-3. In a terminal, run `"$HOME/.local/bin/wilga" start` and leave it open. The
-   app's own Terminal panel works too.
-4. Run `/wilga:test` and approve only `wilga_say`. Then run `/wilga:on` in the
-   conversations that should speak.
+3. Run `/wilga:on`. It starts Wilga in the background; the first time it also
+   downloads the voices. No terminal is needed.
+4. Run `/wilga:test` and approve only `wilga_say`. Run `/wilga:on` in every other
+   conversation that should speak.
 
 ## Mac without Claude
 
@@ -123,9 +123,34 @@ uv run --no-project --python 3.12 python -I wilga-setup both --apply
 You can now remove the three temporary copies. The launcher uses the
 interpreter that ran setup. Repeat setup if you replace that interpreter.
 
-## Start listening on the Mac
+## What runs in the background
 
-Run **one** of these in a visible terminal and leave it open.
+`/wilga:on` and `/wilga:quiet` start Wilga in the background on the Mac, if it does
+not run yet: the listener and a private server (`uvx`, `wilga-tts-server==0.4.1`).
+You need no open terminal, and nothing starts at login.
+
+- **It starts once.** All conversations share one listener and one server.
+- **The first start** downloads the server and the voices, which can take a few
+  minutes. The conversation goes on, and what is said meanwhile waits.
+  `/wilga:status` shows when it is ready. If the start fails, you see why.
+- **It stops by itself** after 15 minutes without speech and frees its memory. The next
+  sentence in a conversation with the voice on starts it again; that sentence
+  comes a few seconds late but is not lost. While `wilga ssh` is open, the small
+  listener stays and only the server stops.
+- **`/wilga:shutdown`** (or `wilga shutdown` in a terminal) stops it now. It stays
+  off until you run `/wilga:on`, `/wilga:quiet` or `wilga start`. This is not
+  `/wilga:stop`, which only cuts the sentence you hear.
+- **A conversation without `/wilga:on` never starts it**, and nothing ever starts
+  on the VPS.
+
+The server gets a fresh key each time. The key stays in the memory of these
+processes. The background listener does not take over keys, tokens or voice settings from
+the conversation that started it.
+
+## Run it in a terminal instead
+
+Run **one** of these in a visible terminal and leave it open. It replaces Wilga in
+the background, and conversations use it. It does not stop when nobody speaks.
 
 - `wilga start` starts the receiver and a private `uvx` server pinned to
   `wilga-tts-server==0.4.1`. The first run downloads dependencies and model
@@ -140,11 +165,13 @@ Run **one** of these in a visible terminal and leave it open.
   The launcher maps `localhost` to `127.0.0.1`. For IPv6 use `http://[::1]:8000`.
 
 Ctrl+C stops the receiver and any server started by this command. A separately
-managed server keeps running. Nothing starts at login.
+managed server keeps running. After Ctrl+C Wilga stays off, as after
+`/wilga:shutdown`.
 
 ## Connect Remote SSH
 
-Leave VS Code open as usual. In a **second Mac terminal**, run
+Leave VS Code open as usual. Wilga must run on the Mac: `/wilga:on` in a local
+conversation, or `wilga start`. In a **Mac terminal**, run
 `wilga ssh vps` with your own trusted SSH host alias in place of `vps`.
 Use a plain alias without additional forwards or custom commands. Verify the
 host key as usual. Enter the absolute remote HOME from setup, such as
@@ -166,7 +193,8 @@ speech is dropped. A clip already accepted on the Mac can still finish.
 
 ## Test in the panel
 
-1. Run `/wilga:test` before turning on voice. This explicit diagnostic
+1. Run `/wilga:test`. Wilga must be running: on the Mac, `/wilga:on` starts it. You can
+   also test before turning on voice, with `wilga start`. This explicit diagnostic
    plays a fixed test sentence on your Mac, then calls the `wilga_say` tool
    once with a fixed test phrase. Only that one call gets through while the
    conversation is silent, so Claude can ask for tool approval now. Normal
@@ -253,6 +281,7 @@ permission requests, Wilga uses the language of your last message. It keeps only
 |---|---|
 | No commands | Verify which extension host and profile loaded the beta. Restart the panel in a fresh conversation. Check plugin policy and Python on PATH. |
 | No MCP tool | Check the plugin server and approvals. Managed policies or strict MCP settings may prevent it loading. Do not bypass them. |
+| Wilga does not start | `/wilga:status` shows the reason. Its log is `~/.wilga/service.log`; it holds no spoken text and no keys. After a plugin update run `/wilga:setup local` again. |
 | Port busy or server down | Check the current process and `/healthz`. Use `--existing` only for your own server. For a new server, check uvx and model downloads. |
 | Silent after reconnect | Check the listener and SSH terminals. Remove the saved HOME for that alias if it changed. Verify both private directories are owned by the account and mode 0700. Socket paths must fit in 100 bytes. |
 | Tool says "not spoken" with voice on | The plugin's hooks must run and the panel must identify the conversation and the tool call. Otherwise the tool stays silent by design and repeating the test does not help. See [When the test call is not spoken](#when-the-test-call-is-not-spoken). Do not bypass the policy. |
@@ -285,7 +314,7 @@ wilga uninstall --apply
 On a VPS, run `/wilga:setup uninstall` in a conversation **before** you remove the
 plugin there. That also works on the Mac.
 
-- It stops the listener and the server started by `wilga start`. A server you
+- It stops Wilga in the background or in a terminal. A server you
   run yourself (`--existing`) keeps running.
 - It removes Wilga's files in `~/.wilga`, the narrator's lock in
   `~/.local/state/wilga-say` and the `~/.local/bin/wilga` link, if it points to

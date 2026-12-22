@@ -131,7 +131,7 @@ def test_on_turns_the_voice_on_for_this_conversation_only(home):
     assert out.startswith("Voice is on in this conversation (NORMAL).")
     assert "## Voice is on in this conversation\n" in out and say.FOLLOW in out
     assert "`wilga_say`" in out and "at most twelve words" in out
-    assert "Note: no receiver is set up yet" in out
+    assert "Note: Wilga is not set up here yet. Run /wilga:setup local." in out
     assert (home / "on" / SESSION).read_text() == "normal"
     assert oct((home / "on").stat().st_mode & 0o777) == "0o700"
 

@@ -444,7 +444,7 @@ def test_the_codex_snippet_asks_for_english_with_an_english_voice(monkeypatch):
 def test_codex_and_manual_speech_keep_one_language(monkeypatch):
     """The language follows the conversation only in Claude Code; elsewhere as in v0.4."""
     frames = []
-    monkeypatch.setattr(say, "send", lambda item, **_: frames.append(item) or {"status": "queued"})
+    monkeypatch.setattr(say, "send", lambda item, *_: frames.append(item) or {"status": "queued"})
     say.deliver("stop", "The test is fixed.", "/x/shop-api", None)
     monkeypatch.setenv("WILGA_LANGUAGE", "en")
     say.deliver("stop", "The test is fixed.", "/x/shop-api", None)

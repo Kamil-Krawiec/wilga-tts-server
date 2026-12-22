@@ -1,0 +1,505 @@
+"""Wilga in the background: /wilga:on starts it, silence stops it, the next sentence wakes it.
+
+Real processes in a HOME of their own: the hooks as Claude Code runs them, the launcher, the
+receiver and `wilga serve`. A stand-in for uvx is the server and a fake player is the speaker.
+"""
+
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).parents[1] / "plugin"
+SETUP = PLUGIN / "scripts/wilga-setup"
+HOOKS = json.loads((PLUGIN / "hooks/hooks.json").read_text())["hooks"]
+SESSION = "0d3c5a52-1f43-4c1f-9b8e-2f1c7a3e9b10"
+OTHER = "9f1e2d3c-0000-4000-8000-000000000001"
+# The server: logs each start and each text it reads; waits for $HOME/hold to go away.
+UVX = f"""#!{sys.executable}
+import http.server, json, os, pathlib, socket, struct, sys, time
+home = pathlib.Path(os.environ['HOME'])
+with open(home / 'starts', 'a') as log:
+    log.write(json.dumps({{'env': dict(os.environ), 'argv': sys.argv}}) + '\\n')
+if (home / 'fail').exists():
+    sys.exit(1)
+while (home / 'hold').exists():
+    time.sleep(0.05)
+WAV = (struct.pack('<4sI4s4sIHHI', b'RIFF', 236, b'WAVE', b'fmt ', 16, 1, 1, 24000)
+       + struct.pack('<IHH4sI', 48000, 2, 16, b'data', 200) + bytes(200))
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{{"status":"ok"}}')
+    def do_POST(self):
+        assert self.headers['Authorization'] == 'Bearer ' + os.environ['API_KEY']
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        with open(home / 'spoken', 'a') as log:
+            log.write(body['input'] + '\\n')
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(WAV)
+    def log_message(self, *args):
+        pass
+server = http.server.HTTPServer(('127.0.0.1', 0), Handler, bind_and_activate=False)
+server.socket.close()
+server.socket = socket.socket(fileno=3)
+server.serve_forever()
+"""
+
+
+class Computer:
+    """One user's computer: a HOME with Wilga set up, and conversations on it."""
+
+    def __init__(self, home):
+        self.home, self.base = home, home / ".wilga"
+
+    def env(self, session=SESSION, **extra):
+        return {
+            "HOME": str(self.home),
+            "PATH": f"{self.home / 'tools'}:/usr/bin:/bin",
+            "CLAUDE_PLUGIN_ROOT": str(PLUGIN),
+            "CLAUDE_CODE_SESSION_ID": session,
+            "ANTHROPIC_API_KEY": "sk-secret-of-the-chat",
+            **extra,
+        }
+
+    def sh(self, line, payload=None, **env):
+        result = subprocess.run(
+            ["sh", "-c", line],
+            input=json.dumps(payload) if payload else "",
+            env=self.env(**env),
+            cwd=self.home,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert (result.returncode, result.stderr) == (0, ""), result.stderr
+        return result.stdout
+
+    def command(self, name, **env):
+        text = (PLUGIN / "commands" / f"{name}.md").read_text()
+        (line,) = re.findall(r"^!`(.+)`$", text, flags=re.MULTILINE)
+        return self.sh(line, **env)
+
+    def wilga(self, *args, **env):
+        return subprocess.run(
+            [str(self.home / ".local/bin/wilga"), *args],
+            env=self.env(**env),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def answers(self, text, session=SESSION, **env):
+        """The agent ends its turn; returns what the Stop hook printed."""
+        payload = {
+            "session_id": session,
+            "cwd": "/home/me/shop-api",
+            "hook_event_name": "Stop",
+            "last_assistant_message": f"🔊 {text}",
+        }
+        return self.sh(HOOKS["Stop"][0]["hooks"][0]["command"], payload, session=session, **env)
+
+    def lines(self, name):
+        path = self.home / name
+        return path.read_text().splitlines() if path.exists() else []
+
+    def starts(self):
+        return [json.loads(line) for line in self.lines("starts")]
+
+    def state(self):
+        try:
+            return json.loads((self.base / "status.json").read_text()).get("state")
+        except (OSError, ValueError):
+            return None
+
+    def idle_after(self, seconds):
+        """A shorter IDLE, in the installed copy only."""
+        installed = self.base / "bin/wilga-say"
+        text = re.sub(r"^IDLE = .*$", f"IDLE = {seconds}", installed.read_text(), flags=re.M)
+        installed.write_text(text)
+
+    def processes(self):
+        """Every process that runs from this HOME."""
+        rows = subprocess.run(["ps", "-wwaxo", "pid=,command="], capture_output=True, text=True)
+        mark = f"{self.home}/"
+        found = [row.split(None, 1) for row in rows.stdout.splitlines() if mark in row]
+        return {int(pid): line for pid, line in found}
+
+
+def until(condition, seconds=10):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert condition()
+
+
+@pytest.fixture
+def mac():
+    home = Path(tempfile.mkdtemp(prefix="wb", dir="/tmp"))  # short: it holds a socket
+    (home / "tools").mkdir()
+    (home / "tools/uvx").write_text(UVX)
+    (home / "tools/afplay").write_text(f"#!/bin/sh\necho played >> {home}/played\n")
+    for tool in (home / "tools").iterdir():
+        tool.chmod(0o755)
+    (home / ".cache/huggingface/hub/models--lion-ai--wilga").mkdir(parents=True)
+    computer = Computer(home)
+    subprocess.run(
+        [sys.executable, str(SETUP), "local", "--apply"],
+        env=computer.env(),
+        check=True,
+        capture_output=True,
+    )
+    yield computer
+    for pid in computer.processes():
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    shutil.rmtree(home, ignore_errors=True)
+
+
+@pytest.mark.parametrize("name", ["on", "quiet"])
+def test_turning_the_voice_on_starts_wilga(mac, name):
+    out = mac.command(name)
+    assert "in the background. It stops after 15 minutes without speech" in out
+    assert "/wilga:shutdown" in out
+    until(lambda: mac.state() == "ready")
+    mac.answers("Gotowe.")
+    until(lambda: mac.lines("played"))
+    assert mac.lines("spoken") == ["Gotowe."]
+    assert "in the background" not in mac.command(name)  # it runs: nothing to say, no new start
+    assert len(mac.starts()) == 1
+    assert "ready to speak" in mac.command("status")
+
+
+def test_the_command_does_not_wait_for_a_slow_start_or_download(mac):
+    (mac.home / "hold").touch()
+    shutil.rmtree(mac.home / ".cache")
+    started = time.monotonic()
+    out = mac.command("on")
+    assert time.monotonic() - started < 5
+    assert "downloads the voices once" in out and "/wilga:status" in out
+    assert "downloads the voices once" in mac.command("status")
+    started = time.monotonic()
+    mac.answers("Pierwsze zdanie.")
+    assert time.monotonic() - started < 2
+    time.sleep(0.5)
+    assert mac.lines("spoken") == []
+    (mac.home / "hold").unlink()
+    until(lambda: mac.lines("spoken") == ["Pierwsze zdanie."])  # it waited, it is not lost
+
+
+def test_what_waits_for_the_start_does_not_go_stale(mac):
+    installed = mac.base / "bin/wilga-say"
+    installed.write_text(re.sub(r'"stop": 60', '"stop": 1', installed.read_text()))
+    (mac.home / "hold").touch()
+    mac.command("on")
+    mac.answers("Czekam.")
+    time.sleep(1.5)
+    (mac.home / "hold").unlink()
+    until(lambda: mac.lines("spoken") == ["Czekam."])
+
+
+def test_two_conversations_at_once_start_one_server(mac):
+    lines = [
+        subprocess.Popen(
+            [sys.executable, str(PLUGIN / "scripts/wilga-say"), "--on"],
+            env=mac.env(session=session),
+            stdout=subprocess.DEVNULL,
+        )
+        for session in (SESSION, OTHER)
+    ]
+    assert [line.wait(timeout=10) for line in lines] == [0, 0]
+    until(lambda: mac.state() == "ready")
+    time.sleep(0.5)
+    assert len(mac.starts()) == 1
+    receivers = [line for line in mac.processes().values() if "--listen --service" in line]
+    assert len(receivers) == 1
+    mac.answers("Raz.")
+    mac.answers("Dwa.", session=OTHER)
+    until(lambda: len(mac.lines("spoken")) == 2)
+
+
+def test_silence_stops_everything_and_the_next_sentence_starts_it_again(mac):
+    mac.idle_after(1)
+    mac.command("on")
+    until(lambda: mac.starts() and not mac.processes())
+    assert not (mac.base / "play.sock").exists()
+    assert "the next sentence starts it" in mac.command("status")
+    mac.answers("Znowu jestem.")
+    until(lambda: mac.lines("played"))
+    assert mac.lines("spoken") == ["Znowu jestem."] and len(mac.starts()) == 2
+
+
+def test_an_update_wakes_wilga_too(mac):
+    mac.idle_after(1)
+    mac.command("on")
+    until(lambda: mac.starts() and not mac.processes())
+    (gate,) = [hook["command"] for hook in HOOKS["PreToolUse"][0]["hooks"]]
+    call = {"text": "Mam przyczynę."}
+    mac.sh(gate, {"session_id": SESSION, "tool_use_id": "toolu_01A", "tool_input": call})
+    request = {"name": "wilga_say", "arguments": call}
+    request["_meta"] = {"claudecode/toolUseId": "toolu_01A"}
+    line = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": request}
+    started = time.monotonic()
+    out = mac.sh(f"python3 {PLUGIN}/scripts/wilga-say --mcp", line)
+    assert time.monotonic() - started < 4 and "Queued" in out
+    until(lambda: mac.lines("spoken") == ["Mam przyczynę."])
+
+
+def test_only_a_conversation_with_the_voice_on_wakes_wilga(mac):
+    mac.answers("Nie.")
+    test = mac.command("test")
+    assert test.startswith("Silent: Wilga is not running.") and "/wilga:on" in test
+    codex = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
+    codex["params"] = {"name": "wilga_say", "arguments": {"text": "Codex."}}
+    line = f"unset CLAUDE_CODE_SESSION_ID; python3 {PLUGIN}/scripts/wilga-say --mcp --every-chat"
+    assert "Not spoken" in mac.sh(line, codex)
+    time.sleep(0.5)
+    assert not mac.processes() and not mac.starts()
+
+
+def test_a_muted_voice_starts_nothing(mac):
+    mac.command("mute")
+    assert "muted" in mac.command("on")
+    mac.answers("Nie.")
+    time.sleep(0.5)
+    assert not mac.processes()
+
+
+def test_shutdown_lasts_until_the_user_turns_a_voice_on(mac):
+    mac.command("on")
+    until(lambda: mac.state() == "ready")
+    out = mac.command("shutdown")
+    assert out.startswith("Wilga is shut down and its memory is free.\n")
+    assert not mac.processes()
+    mac.answers("Nie.")
+    assert mac.command("test").startswith("Silent: Wilga is shut down.")
+    assert "Wilga is shut down." in mac.command("status")
+    time.sleep(0.5)
+    assert not mac.processes() and mac.lines("spoken") == []
+    assert mac.command("shutdown").startswith("Wilga was not running.")
+    mac.command("quiet")
+    until(lambda: mac.state() == "ready")
+
+
+def test_shutdown_during_a_slow_start(mac):
+    (mac.home / "hold").touch()
+    mac.command("on")
+    mac.answers("Nie.")
+    mac.command("shutdown")
+    assert not mac.processes()
+
+
+def test_a_failed_start_is_explained_and_tried_again(mac):
+    (mac.home / "fail").touch()
+    out = mac.command("on")
+    assert "Note: Wilga could not start its server. Wilga did not start. Check uvx" in out
+    said = json.loads(mac.answers("Pierwsze."))  # the user sees why the sentence is lost
+    assert said["systemMessage"].startswith("Wilga could not start its server.")
+    assert "Pierwsze" not in said["systemMessage"]
+    until(lambda: len(mac.starts()) == 2 and mac.state() == "failed")
+    assert "the server did not start" in mac.command("status")
+    (mac.home / "fail").unlink()
+    assert "Wilga runs in the background" in mac.command("on")  # a new try, not the old reason
+    mac.answers("Drugie.")
+    until(lambda: mac.lines("spoken") == ["Drugie."])
+    assert mac.answers("Trzecie.") == ""
+
+
+def test_without_uv_the_user_learns_what_to_install(mac):
+    if any(Path(folder, "uvx").exists() for folder in ("/opt/homebrew/bin", "/usr/local/bin")):
+        pytest.skip("uvx is installed for the whole computer")
+    (mac.home / "tools/uvx").unlink()
+    assert "Note: Wilga could not start its server. Install uv" in mac.command("on")
+
+
+def test_uvx_is_found_outside_path(mac):
+    """An app started from the Dock does not have ~/.local/bin on PATH."""
+    (mac.home / "tools/uvx").rename(mac.home / ".local/bin/uvx")
+    mac.command("on")
+    until(lambda: mac.state() == "ready")
+
+
+def test_old_copies_ask_for_the_setup(mac):
+    (mac.base / "bin/wilga").write_text("#!/bin/sh\necho \"error: invalid choice: '$1'\" >&2\n")
+    assert "Run /wilga:setup local again to update it." in mac.command("on")
+
+
+def test_the_key_and_the_chats_secrets_stay_private(mac):
+    mac.command("on", WILGA_VOICE="james")
+    until(lambda: mac.state() == "ready")
+    mac.answers("Tajne zdanie.")
+    until(lambda: mac.lines("played"))
+    ((start,), key) = (mac.starts(), mac.starts()[0]["env"]["API_KEY"])
+    assert len(key) == 64
+    assert "ANTHROPIC_API_KEY" not in start["env"] and "WILGA_VOICE" not in start["env"]
+    assert not [name for name in start["env"] if name.startswith("CLAUDE")]
+    listing = subprocess.run(["ps", "-wwaxo", "command="], capture_output=True, text=True).stdout
+    assert key not in listing
+    for path in mac.base.rglob("*"):
+        if path.is_file():
+            content = path.read_bytes()
+            assert key.encode() not in content and b"Tajne" not in content, path
+            assert path.stat().st_mode & 0o077 == 0 or path.parent != mac.base, path
+
+
+# A terminal, an existing server and a crash.
+
+
+def foreground(mac, *args, **env):
+    process = subprocess.Popen(
+        [str(mac.home / ".local/bin/wilga"), "start", *args],
+        env=mac.env(**env),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    until(lambda: (mac.base / "play.sock").exists() or process.poll() is not None)
+    return process
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def test_wilga_start_takes_over_and_runs_until_ctrl_c(mac):
+    mac.idle_after(1)
+    mac.command("on", WILGA_LANGUAGE="pl")
+    until(lambda: mac.state() == "ready")
+    process = foreground(mac, WILGA_URL=f"http://127.0.0.1:{free_port()}")
+    until(lambda: len(mac.starts()) == 2)
+    until(lambda: not [line for line in mac.processes().values() if "--service" in line])
+    assert "in the background" not in mac.command("on")  # it uses the one in the terminal
+    time.sleep(2)  # longer than IDLE
+    assert process.poll() is None and len(mac.starts()) == 2
+    mac.answers("Z terminala.")
+    until(lambda: mac.lines("spoken") == ["Z terminala."])
+    process.send_signal(signal.SIGINT)
+    out, _ = process.communicate(timeout=10)
+    assert "Stopping Wilga in the background" in out and "stays off until" in out
+    mac.answers("Nie.")  # Ctrl+C means stop, so speech does not start it again
+    time.sleep(0.5)
+    assert not mac.processes()
+
+
+def test_an_existing_server_is_used_and_never_stopped(mac):
+    listener = socket.create_server(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    os.set_inheritable(listener.fileno(), True)
+    script = f"exec 3<&{listener.fileno()}; exec {sys.executable} {mac.home}/tools/uvx"
+    own = subprocess.Popen(
+        ["bash", "-c", script],
+        env=mac.env(API_KEY="mine"),
+        close_fds=False,
+    )
+    listener.close()
+    env = {"WILGA_URL": f"http://127.0.0.1:{port}", "WILGA_API_KEY": "mine"}
+    process = foreground(mac, "--existing", **env)
+    try:
+        mac.command("on")
+        mac.answers("Własny serwer.")
+        until(lambda: mac.lines("spoken") == ["Własny serwer."])
+        assert len(mac.starts()) == 1  # only the user's own
+        mac.command("shutdown")
+        process.wait(timeout=5)
+        assert own.poll() is None
+    finally:
+        own.kill()
+        own.wait()
+
+
+def test_a_crashed_receiver_takes_its_server_along_and_is_replaced(mac):
+    mac.command("on")
+    until(lambda: mac.state() == "ready")
+    os.kill(int((mac.base / "receiver.lock").read_text()), signal.SIGKILL)
+    assert (mac.base / "play.sock").exists()  # stale
+    mac.answers("Po awarii.")  # at once: the old server may still be ending
+    until(lambda: mac.lines("spoken") == ["Po awarii."])
+    servers = [line for line in mac.processes().values() if "--sd-activate" in line]
+    assert len(servers) == 1
+
+
+def test_uninstall_stops_the_background(mac):
+    mac.command("on")
+    until(lambda: mac.state() == "ready")
+    plan = mac.wilga("uninstall")
+    assert "Stop the receiver" in plan.stdout and mac.state() == "ready"
+    result = mac.wilga("uninstall", "--apply")
+    assert result.returncode == 0, result.stderr
+    assert not mac.processes() and not mac.base.exists()
+    mac.answers("Nie.")
+    time.sleep(0.3)
+    assert not mac.processes() and not mac.base.exists()
+
+
+# A remote machine and its tunnel.
+
+
+def test_nothing_starts_on_a_remote_machine(mac):
+    (mac.base / "role").write_text("remote")
+    out = mac.command("on")
+    assert "this machine plays no sound" in out and "wilga ssh <host>" in out
+    mac.answers("Nie.")
+    assert "computer with the speakers" in mac.command("shutdown")
+    time.sleep(0.5)
+    assert not mac.processes()
+
+
+def test_a_tunnel_keeps_the_receiver_and_a_remote_sentence_wakes_the_server(mac):
+    mac.idle_after(1)
+    mac.command("on")
+    until(lambda: mac.state() == "ready")
+    # What `wilga ssh` leaves: a file with the process id that ssh keeps.
+    forward = f"/home/ada/.wilga/sock/live-0000000a.sock:{mac.base / 'play.sock'}"
+    tunnel = subprocess.Popen(["sh", "-c", "sleep 60; :", "ssh", "-R", forward])
+    (mac.base / f"tunnel-{tunnel.pid}").touch()
+    try:
+        until(lambda: mac.state() == "asleep")
+        time.sleep(1.5)  # idle again: the receiver stays, the server does not
+        assert not [line for line in mac.processes().values() if "tools/uvx" in line]
+        assert "asleep" in mac.command("status")
+        assert "Wilga runs in the background" in mac.command("on")  # wakes the server as well
+        until(lambda: mac.state() == "asleep")
+        remote = mac.home / "r/.wilga"
+        (remote / "sock").mkdir(parents=True, mode=0o700)
+        remote.chmod(0o700)
+        (remote / "role").write_text("remote")
+        (remote / "on").mkdir(mode=0o700)
+        (remote / "on" / SESSION).write_text("normal")
+        # The forward itself: the socket on the VPS leads to the one on the Mac.
+        os.link(mac.base / "play.sock", remote / "sock/live-0000000a.sock")
+        mac.answers("Zdalne zdanie.", WILGA_HOME=str(remote))
+        until(lambda: mac.lines("spoken") == ["Zdalne zdanie."])
+        assert len(mac.starts()) == 3
+    finally:
+        tunnel.kill()
+        tunnel.wait()
+    until(lambda: not mac.processes())  # the tunnel is gone: everything ends
+    assert not list(mac.base.glob("tunnel-*"))
+
+
+def test_wilga_ssh_says_when_wilga_does_not_run(mac):
+    result = mac.wilga("ssh", "vps")
+    assert result.returncode != 0 and "Wilga is not running here." in result.stderr
+
+
+def test_the_docs_name_the_idle_time():
+    text = (PLUGIN / "scripts/wilga-say").read_text()
+    (minutes,) = re.findall(r"^IDLE = (\d+) \* 60", text, flags=re.M)
+    docs = (PLUGIN.parent / "docs/live-voice.md").read_text()
+    assert f"{minutes} minutes without speech" in " ".join(docs.split())

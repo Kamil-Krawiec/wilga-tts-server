@@ -26,24 +26,24 @@ one read-only preview with normal tool permissions, for example
 `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-setup" local`.
 Replace only the last word with a literal mode. Show the plan, the machine,
 paths, non-commercial terms, downloads and undo steps. Explain that new and
-resumed Claude conversations are silent until /wilga:on. Ask for explicit
+resumed Claude conversations are silent until /wilga:on, and that it starts Wilga
+in the background. Ask for explicit
 approval before writing files or starting processes. If approved, repeat the
 preview command with `--apply`. Never change editor, permission or SSH settings.
 
-On the listener, offer to start `"$HOME/.local/bin/wilga" start` in a visible,
-persistent terminal. It runs uvx with Wilga 0.4.1 and downloads models on first
-use. For a trusted running server choose `start --existing` instead. Never ask
-for a key in chat. If you cannot keep a terminal open, give the exact command
-for the user to run. Ctrl+C stops the receiver and any server it started.
+On the listener, tell the user to run `/wilga:on`: it starts Wilga in the
+background, with uvx and Wilga 0.4.1, and downloads the voices on first use. It
+stops after a while without speech; `/wilga:shutdown` stops it at once. Do not
+start it yourself. For a trusted running server, or to see it work in a terminal,
+give the command `"$HOME/.local/bin/wilga" start --existing` or `start` for the
+user to run. Never ask for a key in chat.
 
 On the VPS, give the remote HOME from setup and the command `wilga ssh vps`
 to run on the listening computer with the user's SSH alias. One foreground
 tunnel serves all projects on the same account. Do not execute commands on
 another host or change how the user opens VS Code.
 
-After approval, check the connection on this host with
-`python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-say" --check`. Ask the user
-to confirm audibility. Explain that /wilga:test is a user-initiated diagnostic
-that can play a fixed test sentence before /wilga:on. The terminal check alone
-does not verify MCP consent. If the panel only tests playback, suggest repeating
-/wilga:test after the user enables voice. Do not enable voice automatically.
+Then suggest `/wilga:test`, a diagnostic that plays a fixed test sentence and asks
+for the tool's approval. It needs Wilga running, so on the listener it comes
+after /wilga:on. Ask the user to confirm audibility. Do not enable voice
+automatically.

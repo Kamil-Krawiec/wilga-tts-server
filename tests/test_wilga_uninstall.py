@@ -340,7 +340,7 @@ def test_uninstall_stops_wilga_start(home, started):
     process, number = started
     plan = wilga(home, "uninstall")
     assert "Stop the receiver (process " in plan.stdout
-    assert "Stop the server started by wilga start (process group " in plan.stdout
+    assert "Stop Wilga's own server (process group " in plan.stdout
     assert process.poll() is None and answers(number)  # only a plan
     result = wilga(home, "uninstall", "--apply")
     assert result.returncode == 0, result.stderr
@@ -360,7 +360,7 @@ def test_uninstall_stops_what_a_crash_left_behind(home, started):
 
 def test_a_second_start_does_not_take_over_the_lock(home, started):
     result = wilga(home, "start", WILGA_URL=f"http://127.0.0.1:{port()}")
-    assert result.returncode != 0 and "another wilga start is still running" in result.stderr
+    assert result.returncode != 0 and "Stop it with wilga shutdown" in result.stderr
     assert (home / ".wilga/server.lock").read_text().isdigit()
 
 

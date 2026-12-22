@@ -16,7 +16,14 @@ follows the text, and the UserPromptSubmit hook notes the language of your last 
 
 Other uses, as in v0.4: Codex `notify` passes its event as the last argument, and any other
 arguments are spoken as they are (`wilga-say "Dzień dobry."`); both play on this machine when no
-receiver answers. Commands: --listen, --mcp, --check, --status, --mute, --stop, --on, --quiet,
+receiver answers.
+
+In Claude Code the receiver runs in the background when needed (`--listen --service`, started
+through ~/.wilga/bin/wilga): /wilga:on and /wilga:quiet start it, so does the next sentence of a
+conversation with the voice on, and after IDLE seconds without speech it stops its server and
+itself. After /wilga:shutdown only the user starts it again.
+
+Commands: --listen, --mcp, --check, --status, --mute, --stop, --on, --quiet,
 --off. As a hook it never fails and never blocks the agent: it returns at once and stays silent
 when anything goes wrong. Python 3.9+ standard library only.
 """
@@ -52,6 +59,8 @@ ENGLISH = ("emma", "james", "henry")  # the English voices, emma by default
 LANGUAGES = {"pl": "Polish", "en": "English"}
 EVENTS = ("stop", "notification")
 TIMEOUT = 15  # seconds the server may take to answer
+IDLE = 15 * 60  # seconds without speech after which Wilga in the background stops
+START_WAIT = 3  # seconds an agent waits for the background receiver to answer
 PLAY_TIMEOUT = 120  # seconds one clip may play; also bounds how long others wait in the queue
 MAX_FALLBACK = 200  # characters of the reply spoken when it has no 🔊 line (outside /wilga:on)
 PLAYERS = (
@@ -440,9 +449,185 @@ def switch(new: str | None) -> str:
     ]
     if muted():
         lines.append("Note: the voice is muted for every session; /wilga:mute turns it back on.")
-    elif not endpoints():
-        lines.append("Note: no receiver is set up yet, so nothing will sound. Run /wilga:test.")
+    elif note := start_for_user():
+        lines.append(f"Note: {note}")
     return "\n".join(lines) + "\n\n" + instruction(new)
+
+
+# Wilga in the background.
+
+
+def wake(by_user: bool = False) -> bool:
+    """Start the background receiver, never on a remote machine and, unless the user asks, not
+    after a shutdown. Starting it twice is harmless: the second one sees the first and exits."""
+    launcher = HOME / "bin" / "wilga"
+    if role() != "local" or not launcher.is_file():
+        return False
+    if by_user:
+        with contextlib.suppress(FileNotFoundError):
+            (HOME / "off").unlink()
+    elif (HOME / "off").exists():
+        return False
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_APPEND | os.O_NOFOLLOW
+    with os.fdopen(os.open(HOME / "service.log", flags, 0o600), "w") as log:
+        subprocess.Popen(
+            [str(launcher), "service"],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            cwd=HOME,
+            start_new_session=True,  # it outlives the agent
+        )
+    return True
+
+
+def start_for_user() -> str:
+    """/wilga:on and /wilga:quiet: start Wilga if needed and say what the user should know."""
+    current = role()
+    if current == "remote":
+        if endpoints():
+            return ""
+        return (
+            "this machine plays no sound. On the computer with the speakers start Wilga "
+            "(/wilga:on in a conversation there, or wilga start) and connect it with "
+            "wilga ssh <host>."
+        )
+    if current != "local":
+        return "" if endpoints() else "Wilga is not set up here yet. Run /wilga:setup local."
+    fresh = receiver_pid() is None
+    if fresh and not wake(by_user=True):
+        return "Wilga is not installed completely. Run /wilga:setup local again."
+    if service_state().get("state") in ("failed", "asleep"):  # only the server is missing
+        with contextlib.suppress(OSError, TypeError):
+            os.kill(receiver_pid(), signal.SIGUSR2)
+            fresh = True
+            time.sleep(0.3)  # until it says that it starts
+    deadline = time.monotonic() + START_WAIT
+    while fresh and time.monotonic() < deadline:
+        if service_state().get("state") in ("ready", "failed", "downloading"):
+            break
+        time.sleep(0.1)
+    if problem := service_problem():
+        return problem
+    state = service_state().get("state")
+    if receiver_pid() is None and (reason := last_log_line()):
+        return f"Wilga did not start. {reason}"
+    if state == "downloading":
+        return (
+            "Wilga is starting in the background and downloads the voices once. This can take a "
+            "few minutes; what is said meanwhile waits. /wilga:status shows when it is ready."
+        )
+    if not fresh:
+        return ""
+    return (
+        f"Wilga {'runs' if state == 'ready' else 'is starting'} in the background. It stops after "
+        f"{IDLE // 60} minutes without speech and starts again when needed. /wilga:shutdown "
+        "stops it now."
+    )
+
+
+def service_state() -> dict:
+    """What the running receiver last wrote to status.json."""
+    try:
+        state = json.loads((HOME / "status.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) and state.get("pid") == receiver_pid() else {}
+
+
+def service_problem() -> str:
+    state = service_state()
+    if state.get("state") != "failed":
+        return ""
+    return f"Wilga could not start its server. {state.get('problem') or last_log_line()}".strip()
+
+
+def last_log_line() -> str:
+    """Why the background receiver ended; its log never holds spoken text or keys."""
+    with contextlib.suppress(OSError):
+        lines = (HOME / "service.log").read_text(errors="replace").split("\n")
+        text = next((line for line in reversed(lines) if line.strip()), "")
+        if "invalid choice" in text:  # copies from before the background receiver
+            return "Run /wilga:setup local again to update it."
+        return plain(text)[:300]
+    return ""
+
+
+def tunnel_open() -> bool:
+    """Whether a `wilga ssh` started on this computer still runs."""
+    found = False
+    for path in HOME.glob("tunnel-*"):
+        ps = ["ps", "-ww", "-o", "command=", "-p", path.name[7:]]
+        try:
+            command = subprocess.run(ps, capture_output=True, text=True).stdout
+        except OSError:
+            return True  # cannot tell: stay, the server is stopped anyway
+        if f":{HOME / 'play.sock'}" in command:
+            found = True
+        else:
+            with contextlib.suppress(OSError):
+                path.unlink()
+    return found
+
+
+class Engine:
+    """The private server of the background receiver, run by `wilga serve`. Only the receiver's
+    worker starts it. It ends when its stdin closes, so it never outlives the receiver."""
+
+    def __init__(self, changed) -> None:
+        self.changed = changed  # called when the state changes
+        self.state, self.problem = "asleep", ""
+        self.ready_at = self.failed_at = -1.0
+        self.process: subprocess.Popen | None = None
+
+    def set(self, state: str, problem: str = "") -> None:
+        self.state, self.problem = state, problem
+        self.changed()
+
+    def ready(self, asked: float) -> bool:
+        """Start the server if it does not run and wait for it; False when it cannot start.
+        What was `asked` before the last failure does not try again."""
+        if self.process and self.process.poll() is None:
+            return True
+        if asked <= self.failed_at:
+            return False
+        self.stop("starting")
+        problem = ""
+        try:
+            self.process = process = subprocess.Popen(
+                [str(HOME / "bin" / "wilga"), "serve"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                cwd=HOME,
+                start_new_session=True,
+            )
+            for line in process.stdout:
+                said = json.loads(line)
+                if "key" in said:  # kept in this process only
+                    os.environ.update(WILGA_URL=said["url"], WILGA_API_KEY=said["key"])
+                    self.ready_at = time.monotonic()
+                    self.set("ready")
+                    return True
+                problem = str(said.get("error", ""))
+                if said.get("downloading"):
+                    self.set("downloading")
+        except (OSError, ValueError) as error:
+            problem = f"{type(error).__name__}."
+        self.failed_at = time.monotonic()
+        self.stop("failed", problem)
+        return False
+
+    def stop(self, state: str = "asleep", problem: str = "") -> None:
+        process, self.process = self.process, None
+        if process:
+            with contextlib.suppress(OSError):
+                process.stdin.close()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+            process.stdout.close()
+        self.set(state, problem)
 
 
 def session_start(stdin: str) -> str:
@@ -686,6 +871,18 @@ def send(item: dict, wait: float | None = None) -> dict:
     return {"status": "unavailable"}
 
 
+def say_aloud(item: dict, session: str | None, wait: float | None = None) -> dict:
+    """Send a sentence; in a conversation with the voice on, start Wilga when it is asleep."""
+    answer = send(item, wait)
+    if answer["status"] != "unavailable" or not level(session) or not wake():
+        return answer
+    deadline = time.monotonic() + START_WAIT
+    while answer["status"] == "unavailable" and time.monotonic() < deadline:
+        time.sleep(0.1)
+        answer = send(item, wait)
+    return answer
+
+
 def source_of(session: str | None) -> str:
     return hashlib.sha256((session or str(os.getpid())).encode()).hexdigest()[:12]
 
@@ -820,8 +1017,10 @@ class Receiver:
     """One queue for every agent: one clip plays, at most MAX_PENDING wait, newest first within
     a kind, urgent kinds first. Text stays in memory only."""
 
-    def __init__(self, url: str) -> None:
+    def __init__(self, url: str, service: bool = False) -> None:
         self.url = url
+        self.engine = Engine(self.report) if service else None
+        self.closing = self.nudged = False
         self.lock = threading.Condition()
         self.pending: list[dict] = []
         self.accepted: list[float] = []
@@ -845,6 +1044,8 @@ class Receiver:
         digest = hashlib.sha256(" ".join(item["text"].lower().split()).encode()).hexdigest()
         kind, source = item["kind"], item["source"]
         with self.lock:
+            if self.closing:
+                return "unavailable"  # the sender starts Wilga again
             self.recent = {key: at for key, at in self.recent.items() if now - at < DEDUP}
             self.last_say = {key: at for key, at in self.last_say.items() if now - at < SAY_GAP}
             self.accepted = [at for at in self.accepted if now - at < BURST[1]]
@@ -882,22 +1083,38 @@ class Receiver:
         takes no lock and changes no list; the worker skips every clip accepted before now."""
         self.halted = time.monotonic()
 
+    def nudge(self) -> None:
+        """/wilga:on while the server sleeps: start it before the first sentence. For a signal
+        handler: they run in the main thread, which does not hold the lock while it accepts."""
+        with self.lock:
+            self.nudged = True
+            self.lock.notify_all()
+
     def stopped(self, item: dict) -> bool:
         return item["at"] <= self.halted
 
-    def next(self) -> dict:
+    def next(self, idle: float | None = None) -> dict | None:
+        """The next clip; None after `idle` seconds without one, or when nudged."""
         with self.lock:
-            while not self.pending:
-                self.lock.wait()
+            self.lock.wait_for(lambda: self.pending or self.nudged, idle)
+            if not self.pending:
+                return None
             self.pending.sort(key=lambda i: (PRIORITY[i["kind"]], i["at"]))
             return self.pending.pop(0)
+
+    def stale(self, item: dict) -> bool:
+        """Whether a clip waited too long. Waiting for the server to start does not count."""
+        since = max(item["at"], self.engine.ready_at) if self.engine else item["at"]
+        return time.monotonic() - since > TTL[item["kind"]]
 
     def speak(self, item: dict) -> tuple[str, str]:
         """Synthesize and play one clip: (status, reason)."""
         kind = item["kind"]
         if self.stopped(item):
             return "failed", "stopped"
-        if time.monotonic() - item["at"] > TTL[kind]:
+        if self.engine and not self.engine.ready(item["at"]):
+            return "unavailable", "start"
+        if self.stale(item):
             return "failed", "stale"
         if muted():
             return "muted", "muted"
@@ -922,7 +1139,7 @@ class Receiver:
             return "failed", "audio"
         if self.stopped(item):
             return "failed", "stopped"
-        if time.monotonic() - item["at"] > TTL[kind]:
+        if self.stale(item):
             return "failed", "stale"
         if seconds_of(audio) > MAX_CLIP:
             return "failed", "long"
@@ -935,9 +1152,31 @@ class Receiver:
             return ("muted", "muted") if muted() else ("failed", "stopped")
         return ("played", "") if code == 0 else ("failed", "player")
 
+    def rest(self) -> bool:
+        """Nobody spoke for a while: free the server's memory and end, unless a voice tunnel is
+        open; then this small process stays to hear it. True when the receiver ends."""
+        self.engine.stop()
+        if tunnel_open():
+            return False
+        with self.lock:
+            self.closing = not self.pending
+        if self.closing:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return self.closing
+
     def work(self) -> None:
+        self.nudged = True  # the background server starts at once, before the first sentence
         while True:
-            item = self.next()
+            item = self.next(IDLE if self.engine else None)
+            if self.nudged:
+                self.nudged = False
+                if self.engine:
+                    self.engine.ready(time.monotonic())
+            elif item is None and self.engine:
+                if self.rest():
+                    return
+            if item is None:
+                continue
             self.speaking = True
             try:
                 status, reason = self.speak(item)
@@ -962,7 +1201,9 @@ class Receiver:
                 "counts": dict(self.counts),
                 "missing": sorted(self.missing),
             }
-        temporary = HOME / f".status-{os.getpid()}"
+            if self.engine:
+                state |= {"state": self.engine.state, "problem": self.engine.problem}
+        temporary = HOME / f".status-{os.getpid()}{threading.get_ident()}"
         with contextlib.suppress(OSError):
             temporary.write_text(json.dumps(state))
             os.replace(temporary, HOME / "status.json")
@@ -984,7 +1225,8 @@ class Receiver:
                         if item["done"].wait(TEST_WAIT):
                             status, reason = item["result"]
                         else:
-                            status, reason = "failed", "timeout"
+                            waits = self.engine and self.engine.state in ("starting", "downloading")
+                            status, reason = "failed", "starting" if waits else "timeout"
                 else:
                     status, reason = self.admit(item), ""
                     if status != "queued":
@@ -1019,8 +1261,9 @@ def parse(line: bytes | None) -> dict | None:
     return item
 
 
-def listen() -> int:
-    """`--listen`: run the receiver in the foreground until Ctrl+C."""
+def listen(service: bool = False) -> int:
+    """`--listen`: run the receiver in the foreground until Ctrl+C. With `--service` it runs in
+    the background with a server of its own, until nobody speaks for a while."""
     if not player():
         print("Wilga: no audio player found (afplay, paplay, aplay or ffplay).", flush=True)
         return 3
@@ -1034,11 +1277,19 @@ def listen() -> int:
         return 4
     os.umask(0o077)  # the lock, the status and the clips: this user only
     lock = open(HOME / "receiver.lock", "a+")  # noqa: SIM115 (held for the whole run)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print("Wilga: another receiver is already running.", flush=True)
-        return 2
+    began = time.monotonic()
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            # Without its socket the other one is ending, and a sentence may wait for this one.
+            # A status check holds the lock too, only for a moment.
+            patience = 15 if service and not own_socket(path) else 0.3
+            if time.monotonic() - began > patience:
+                print("Wilga: another receiver is already running.", flush=True)
+                return 2
+            time.sleep(0.1)
     lock.truncate(0)
     lock.write(str(os.getpid()))
     lock.flush()
@@ -1047,7 +1298,7 @@ def listen() -> int:
             print(f"Wilga: {path} is not a socket of this user; remove it first.", flush=True)
             return 4
         path.unlink()  # the lock is ours, so no receiver uses it
-    receiver = Receiver(url)
+    receiver = Receiver(url, service)
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     old = os.umask(0o177)
     try:
@@ -1057,11 +1308,13 @@ def listen() -> int:
     os.chmod(path, 0o600)
     server.listen(16)
     signal.signal(signal.SIGUSR1, lambda *_: receiver.flush())
+    signal.signal(signal.SIGUSR2, lambda *_: receiver.nudge())
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    threading.Thread(target=receiver.work, daemon=True).start()
     receiver.report()
-    state = "OK" if healthy(url) else "DOWN"
-    print(f"Wilga: listening on {path}, server {shown(url)} {state}. Ctrl+C stops.", flush=True)
+    threading.Thread(target=receiver.work, daemon=True).start()
+    if not service:
+        state = "OK" if healthy(url) else "DOWN"
+        print(f"Wilga: listening on {path}, server {shown(url)} {state}. Ctrl+C stops.", flush=True)
     try:
         while True:
             conn, _ = server.accept()
@@ -1072,13 +1325,25 @@ def listen() -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        for number in (signal.SIGTERM, signal.SIGUSR2):  # once is enough
+            signal.signal(number, signal.SIG_IGN)
+        with contextlib.suppress(OSError):
+            path.unlink()  # from now on a sender finds no receiver and starts a new one
+        with receiver.lock:
+            receiver.closing = True
+        server.settimeout(0)
+        with contextlib.suppress(OSError):  # those who connected just before
+            while True:
+                conn, _ = server.accept()
+                with conn:
+                    conn.sendall(b'{"status": "unavailable"}\n')
+        server.close()
         receiver.flush()  # no player outlives the receiver
+        if receiver.engine:
+            receiver.engine.stop()
         deadline = time.monotonic() + 2
         while receiver.speaking and time.monotonic() < deadline:
             time.sleep(0.02)
-        server.close()
-        with contextlib.suppress(OSError):
-            path.unlink()
         with contextlib.suppress(OSError):
             (HOME / "status.json").unlink()
 
@@ -1157,7 +1422,7 @@ def say_tool(text: str, meta: object = None, every_chat: bool = False) -> tuple[
         return SAID["muted"], False
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     spoken = spoken_language(text, session)
-    status = send(frame("say", text, cwd, source_of(session), spoken))["status"]
+    status = say_aloud(frame("say", text, cwd, source_of(session), spoken), session)["status"]
     return SAID.get(status, "Not spoken. Carry on without it."), False
 
 
@@ -1253,15 +1518,17 @@ def check(ticket: bool = False) -> str:
         if ticket:
             phrase = TEST_PHRASES[list(LANGUAGES).index(spoken)]
             note += f'\n{speech(cwd, spoken)} Test phrase for the tool: "{phrase}"'
-    if endpoints():
+    if endpoints() or current == "local":
         item = frame("test", TEST_SENTENCES[spoken], cwd, source_of(session), spoken)
-        answer = send(item, wait=TEST_WAIT)
+        answer = say_aloud(item, session, wait=TEST_WAIT)
+        if answer["status"] == "unavailable" and current == "local" and receiver_pid() is None:
+            return f"Silent: {asleep()}" + note
         where = "your computer, through SSH" if current == "remote" else "the receiver"
         return relayed(answer, where, spoken) + note
     if current == "remote":
         return (
-            "Silent: no voice connection reaches this machine. On your computer, start the "
-            "receiver (wilga start) and connect with wilga ssh <host>." + note
+            "Silent: no voice connection reaches this machine. On your computer, start Wilga "
+            "(/wilga:on there, or wilga start) and connect with wilga ssh <host>." + note
         )
     if not direct_allowed():
         return (
@@ -1297,6 +1564,19 @@ HTTP_REASON = {
 }
 
 
+def asleep() -> str:
+    """What to do when no receiver runs on this computer."""
+    if (HOME / "off").exists():
+        return (
+            "Wilga is shut down. /wilga:on or /wilga:quiet in a conversation starts it, or "
+            "wilga start in a terminal."
+        )
+    return (
+        "Wilga is not running. In a conversation with the voice on (/wilga:on) the next sentence "
+        "starts it in the background; wilga start runs it in a terminal."
+    )
+
+
 def no_voice(spoken: str) -> str:
     other = "pl" if spoken == "en" else "en"
     return (
@@ -1317,6 +1597,13 @@ def relayed(answer: dict, where: str, spoken: str = "pl") -> str:
         )
     if reason == "voice":
         return f"Silent: the wilga-tts-server of {where} {no_voice(spoken)}"
+    if reason == "start":
+        return f"Silent: {service_problem() or 'Wilga could not start its server.'}"
+    if reason == "starting":
+        return (
+            "Silent for now: Wilga is still starting. The first start downloads the voices, which "
+            "can take a few minutes; the test sentence plays when it is ready."
+        )
     if reason in REFUSED:
         return f"Silent: the wilga-tts-server of {where} {REFUSED[reason]}"
     if reason == "audio":
@@ -1409,6 +1696,15 @@ def refused(url: str, error: urllib.error.HTTPError) -> str:
     return f"{said}."
 
 
+STATES = {
+    "starting": "the server is starting.",
+    "downloading": "the server is starting and downloads the voices once.",
+    "ready": "ready to speak.",
+    "asleep": "the server is asleep, the next sentence starts it.",
+    "failed": "the server did not start.",
+}
+
+
 def status() -> str:
     """`--status`: where the voice goes and what the receiver did; counts only."""
     current = role()
@@ -1417,19 +1713,20 @@ def status() -> str:
         lines.append(f"Voice connections from your computer: {len(endpoints())}.")
     else:
         pid = receiver_pid()
-        try:
-            state = json.loads((HOME / "status.json").read_text()) if pid else {}
-        except (OSError, ValueError):
-            state = {}
+        state = service_state()
         if pid:
             counts = ", ".join(f"{k} {v}" for k, v in sorted(state.get("counts", {}).items()))
             lines.append(
                 f"Receiver: running (pid {pid}), server {state.get('server', '?')}, "
                 f"waiting {state.get('pending', 0)}" + (f", {counts}." if counts else ".")
             )
+            if state.get("state"):
+                lines.append(f"In the background: {STATES.get(state['state'], '?')}")
+            if problem := service_problem():
+                lines.append(problem)
             lines += [f"The server {no_voice(name)}" for name in state.get("missing", [])]
         else:
-            lines.append("Receiver: not running. Start it with wilga start.")
+            lines.append(f"Receiver: not running. {asleep()}")
     if problem := settings_problem():
         lines.append(problem)
     if session := session_id():
@@ -1459,7 +1756,7 @@ def deliver(kind: str, text: str, cwd: str, session: str | None) -> None:
     spoken = None  # Codex and manual use: as in v0.4, the fixed language or Polish
     if session:
         spoken = spoken_language("" if kind == "permission" else text, session)
-    sent = send(frame(kind, text, cwd, source_of(session), spoken))
+    sent = say_aloud(frame(kind, text, cwd, source_of(session), spoken), session)
     if sent["status"] == "unavailable" and session is None and direct_allowed():
         if is_wav(audio := fetch(text, voice(cwd))):
             play(audio)
@@ -1477,8 +1774,8 @@ def main(argv: list[str]) -> None:
     if len(argv) == 1 and argv[0] in commands:
         print(commands[argv[0]]())
         return
-    if argv == ["--listen"]:
-        sys.exit(listen())
+    if argv in (["--listen"], ["--listen", "--service"]):
+        sys.exit(listen(service=argv[1:] == ["--service"]))
     if argv in (["--mcp"], ["--mcp", "--every-chat"]):  # --every-chat: Codex, AGY (no gate)
         serve(sys.stdin, sys.stdout, every_chat=argv[1:] == ["--every-chat"])
         return
@@ -1518,6 +1815,8 @@ def main(argv: list[str]) -> None:
     if not found or not found[1] or not wanted(found[0]):
         return
     kind, text, cwd = found
+    if session and (problem := service_problem()):  # Claude Code shows it to the user
+        print(json.dumps({"systemMessage": problem}), flush=True)
     if detach():
         return
     try:
@@ -1530,7 +1829,7 @@ if __name__ == "__main__":
     with contextlib.suppress(Exception):
         sys.stdin.reconfigure(encoding="utf-8")
         sys.stdout.reconfigure(encoding="utf-8")
-    if sys.argv[1:] == ["--listen"]:
+    if sys.argv[1:2] == ["--listen"]:
         main(sys.argv[1:])  # the receiver says why it stops
     else:
         with contextlib.suppress(Exception):

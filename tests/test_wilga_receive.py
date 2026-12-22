@@ -244,7 +244,7 @@ def test_a_missing_language_is_said_once_and_shown_in_the_status(home, monkeypat
     assert out.count("has no English voice (404). Start it with LANGUAGES=pl,en") == 1
     assert "Secret" not in out
     receiver.report()
-    monkeypatch.setattr(say, "receiver_pid", lambda: 1)
+    monkeypatch.setattr(say, "receiver_pid", os.getpid)
     assert "The server has no English voice (404)." in say.status()
     assert "Polish voice (404)" not in say.status()
 

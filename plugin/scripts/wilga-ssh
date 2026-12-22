@@ -70,7 +70,12 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: wilga ssh HOST")
     try:
+        base = Path.home() / ".wilga"
+        if not (base / "play.sock").exists():
+            sys.exit("Wilga is not running here. Run wilga start, or /wilga:on in a conversation.")
         args = command(sys.argv[1])
+        # ssh keeps this process id: the background receiver stays while the tunnel is open.
+        (base / f"tunnel-{os.getpid()}").touch()
         print("Voice tunnel in the foreground. Test on the VPS. Ctrl+C disconnects.", flush=True)
         for key in ("API_KEY", "WILGA_API_KEY"):
             os.environ.pop(key, None)
