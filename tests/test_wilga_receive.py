@@ -395,6 +395,38 @@ def test_a_remote_machine_uses_its_newest_forward_and_clears_dead_ones(home):
         alive.close()
 
 
+def test_of_two_forwards_the_newest_speaks_and_only_one_gets_the_text(home, monkeypatch):
+    monkeypatch.setattr(say, "SEND_TIMEOUT", 1)
+    (home / "role").write_text("remote\n")
+    folder = home / "sock"
+    folder.mkdir(mode=0o700)
+    got = {"a": [], "b": []}
+
+    def answer(name, listener, greeting_after, reply):
+        with contextlib.suppress(OSError):
+            while True:
+                conn, _ = listener.accept()
+                with conn:
+                    time.sleep(greeting_after)
+                    conn.sendall(b" ")
+                    got[name].append(conn.recv(4096))
+                    conn.sendall(reply)
+
+    def forward(name, *how):
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(str(folder / f"live-0000000{name}.sock"))
+        listener.listen(4)
+        threading.Thread(target=answer, args=(name, listener, *how), daemon=True).start()
+        return listener
+
+    queued = b'{"status": "queued"}\n'
+    with forward("a", 0, queued), forward("b", 0.2, b""):  # the newest is slower, and then fails
+        os.utime(folder / "live-0000000b.sock", (time.time() + 5, time.time() + 5))
+        assert say.send(item())["status"] == "failed"
+        time.sleep(0.1)
+    assert len(got["b"]) == 1 and got["b"][0] and not any(got["a"])  # not said twice
+
+
 def test_a_folder_others_can_enter_is_not_used(home):
     (home / "role").write_text("remote")
     folder = home / "sock"

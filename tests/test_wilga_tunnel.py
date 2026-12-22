@@ -4,6 +4,7 @@ Where OpenSSH's server is installed these tests connect for real: an sshd of thi
 loopback interface, with keys and settings of its own. The uvx and the player are stand-ins."""
 
 import getpass
+import json
 import os
 import runpy
 import select
@@ -172,6 +173,26 @@ def test_a_sentence_for_a_stalled_connection_is_not_read_when_it_comes_back(vps,
     until(lambda: mac.lines("spoken"))
     time.sleep(0.5)
     assert mac.lines("spoken") == ["Nowe zdanie."]
+
+
+def test_a_stalled_new_connection_does_not_silence_the_old_one(vps, mac):  # noqa: F811
+    vps.connect()
+    until(vps.tunnels)
+    until(vps.sockets)
+    (old,) = vps.tunnels()
+    vps.connect()
+    until(lambda: len(vps.sockets()) == 2)
+    (new,) = set(vps.tunnels()) - {old}
+    os.kill(new, signal.SIGSTOP)
+    try:
+        assert vps.says("Starszym połączeniem.") < 1.5
+        until(lambda: mac.lines("spoken"))
+    finally:
+        os.kill(new, signal.SIGCONT)
+    time.sleep(1)
+    assert mac.lines("spoken") == ["Starszym połączeniem."]  # and once
+    counts = json.loads((mac.base / "status.json").read_text())["counts"]
+    assert counts == {"played": 1}  # a connection that was not used is no error
 
 
 def test_a_connection_is_not_held_up_and_a_short_one_gets_no_tunnel(vps, mac):  # noqa: F811

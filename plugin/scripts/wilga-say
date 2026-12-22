@@ -38,6 +38,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import socket
@@ -914,34 +915,44 @@ def send(item: dict, wait: float | None = None) -> dict:
     """The receiver's answer to one frame: {"status": …}; "unavailable" when none answers."""
     data = json.dumps(item, ensure_ascii=False).encode() + b"\n"
     remote = role() == "remote"
-    for path in endpoints():
-        if not own_socket(path):
-            continue
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+    deadline = time.monotonic() + SEND_TIMEOUT
+    with contextlib.ExitStack() as opened:
+        waiting = []
+        for path in endpoints():
+            sock = opened.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
             sock.settimeout(SEND_TIMEOUT)
             try:
                 sock.connect(str(path))
+                if peer_uid(sock) == os.getuid():
+                    waiting.append(sock)
             except (ConnectionRefusedError, FileNotFoundError):
                 if remote:  # a forward that died with its SSH connection
                     with contextlib.suppress(OSError):
                         path.unlink()
-                continue
             except OSError:
                 continue
-            try:
-                if peer_uid(sock) != os.getuid():
-                    continue
-                if not sock.recv(1):  # the receiver's space
-                    continue  # a forward with no receiver behind it
-                sock.sendall(data)
-                line = read_line(sock, 512, time.monotonic() + (wait or SEND_TIMEOUT))
-                answer = json.loads(line or b"")
-            except (OSError, ValueError):
+        while waiting:
+            # The receiver speaks first. For half of the time only the newest forward may, then any.
+            left = max(0, deadline - time.monotonic())
+            ready = select.select(waiting[:1], [], [], max(0, left - SEND_TIMEOUT / 2))[0]
+            left = max(0, deadline - time.monotonic())
+            if not (ready := ready or select.select(waiting, [], [], left)[0]):
                 return {"status": "failed"}
-            if isinstance(answer, dict) and answer.get("status") in STATUSES:
-                return answer
+            waiting.remove(sock := ready[0])
+            with contextlib.suppress(OSError):
+                if sock.recv(1):
+                    break
+        else:
+            return {"status": "unavailable"}  # no forward, or no receiver behind any
+        try:  # from here on only this one: another could say it twice
+            sock.sendall(data)
+            line = read_line(sock, 512, time.monotonic() + (wait or SEND_TIMEOUT))
+            answer = json.loads(line or b"")
+        except (OSError, ValueError):
             return {"status": "failed"}
-    return {"status": "unavailable"}
+    if isinstance(answer, dict) and answer.get("status") in STATUSES:
+        return answer
+    return {"status": "failed"}
 
 
 def say_aloud(item: dict, consent: bool, wait: float | None = None, by_user: bool = False) -> dict:
@@ -1301,6 +1312,8 @@ class Receiver:
                     return
                 conn.sendall(b" ")  # now the sender lets its text go
                 line = read_line(conn, MAX_FRAME, time.monotonic() + READ_DEADLINE)
+                if line == b"":  # the sender used another connection
+                    return
                 item = parse(line)
                 if item is None:
                     status, reason = "invalid", ""
