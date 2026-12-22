@@ -49,10 +49,10 @@ echo "${CLAUDE_CODE_EXECPATH:-$(command -v claude)}"
 
 Note the `name` of every marketplace whose `url` or `repo` is `Kamil-Krawiec/wilga-tts-server`. It is an older version or the stable plugin, and step 3 replaces it.
 
-**The VPS,** if there is one. `BatchMode` makes `ssh` fail instead of asking for a password.
+**The VPS,** if there is one. Run every command of yours there in the form below, in this and every later part: `BatchMode` makes `ssh` fail instead of asking for a password or passphrase, and `PermitLocalCommand=no` keeps it from opening a voice connection.
 
 ```sh
-ssh -o BatchMode=yes ALIAS sh -s <<'END'
+ssh -o BatchMode=yes -o PermitLocalCommand=no ALIAS sh -s <<'END'
 uname -sm; python3 --version; echo "HOME=$HOME"; ls -d ~/.wilga
 for name in claude git curl; do command -v $name; done
 ls -t ~/.local/bin/claude
@@ -66,7 +66,7 @@ If `ssh` fails, do not work around it. With `Permission denied` the key may have
 
 ## 2. Show the plan
 
-Download the scripts, here and on the VPS (there inside `ssh ALIAS sh -s <<'END'`). This writes only to a new temporary folder. Each machine has its own `DIR`.
+Download the scripts, here and on the VPS (there inside `ssh -o BatchMode=yes -o PermitLocalCommand=no ALIAS sh -s <<'END'`). This writes only to a new temporary folder. Each machine has its own `DIR`.
 
 ```sh
 dir=$(mktemp -d); for name in wilga-setup wilga-say wilga-ssh; do
@@ -176,7 +176,7 @@ It must show `permitlocalcommand yes` and the Wilga line, and no `controlpath` p
 It must say `Voice connection to ALIAS: open.` Otherwise it says why; after fixing that, they connect again. Then let the VPS speak:
 
 ```sh
-ssh ALIAS sh -s <<'END'
+ssh -o BatchMode=yes -o PermitLocalCommand=no ALIAS sh -s <<'END'
 python3 ~/.wilga/bin/wilga-say --check
 END
 ```
