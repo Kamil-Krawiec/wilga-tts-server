@@ -39,7 +39,7 @@ Now ask something, for example "Why does this test fail and what should I try ne
 | `/wilga:stop` | `wilga stop` | Cuts what you hear now and what waits |
 | `/wilga:mute` | `wilga mute` | Silences every conversation on this machine; run it again to undo |
 | `/wilga:status` | `wilga status` | Shows what runs and what is wrong |
-| `/wilga:test` | `wilga test` | Plays a test sentence or says why it is silent. In a conversation it also starts Wilga and tries the voice tool |
+| `/wilga:test` | `wilga test` | Starts Wilga and plays a test sentence, or says why it is silent. In a conversation it also tries the voice tool |
 | `/wilga:shutdown` | `wilga shutdown` | Stops Wilga and frees its memory |
 
 If the terminal does not find `wilga`, use `~/.local/bin/wilga`.
@@ -49,7 +49,7 @@ If the terminal does not find `wilga`, use `~/.local/bin/wilga`.
 `/wilga:test`, `/wilga:on` and `/wilga:quiet` start Wilga in the background on the Mac. All conversations share it. Nothing starts at login.
 
 - **It stops by itself** after 10 minutes without speech. The next sentence in a conversation with the voice on starts it again and comes a few seconds late.
-- **After `/wilga:shutdown`** it stays off until you run one of these commands or `wilga start`.
+- **After `/wilga:shutdown`** it stays off until you run one of these commands, `wilga test` or `wilga start`.
 
 | Memory it takes | |
 |---|---|
@@ -110,7 +110,7 @@ Wilga runs on the Mac. The VPS needs only Python 3.9 or newer: no models, no ser
 
 1. Set up the Mac as [above](#install-on-a-mac), or [without Claude](#mac-without-claude).
 2. In the VS Code window connected to the VPS, install the plugin the same way and run `/wilga:setup remote`. It prints the remote HOME, such as `/home/ada`.
-3. Start Wilga on the Mac: `/wilga:test` in a local conversation, or `wilga start` in a terminal. Commands on the VPS cannot start it.
+3. Start Wilga on the Mac: `/wilga:test` in a local conversation, or `wilga test` in a terminal. Commands on the VPS cannot start it.
 4. In a **Mac terminal**, run this with your SSH alias (not `user@host`) in place of `vps`, and leave it open. The first time it asks for the remote HOME; type `yes` to save it.
 
     ```sh
@@ -161,4 +161,4 @@ codex mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp --every-chat
 agy mcp add wilga -- python3 "$HOME/.wilga/bin/wilga-say" --mcp --every-chat
 ```
 
-They cannot start Wilga, so keep `wilga start` open. For spoken summaries in Codex without Live Voice, see [Codex](narrator.md#codex).
+Wilga then starts in the background when they speak, and stops as described [above](#what-runs-in-the-background). After `wilga shutdown`, `wilga test` starts it again. For spoken summaries in Codex without Live Voice, see [Codex](narrator.md#codex).

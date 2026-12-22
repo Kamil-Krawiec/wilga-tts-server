@@ -33,6 +33,7 @@ SERVER = "wilga-tts-server==0.4.1"
 OFF = BASE / "off"  # Wilga was shut down by hand: speech does not start it again
 MODELS = "models--lion-ai--wilga"  # the folder of Wilga's weights in the Hugging Face cache
 MARKETS = ("wilga-live-beta", "wilga-tts-server")  # where the plugin may be installed from
+STARTERS = "/wilga:test, /wilga:on, /wilga:quiet, wilga test or wilga start"
 TOOL = "mcp__plugin_wilga_live__wilga_say"
 
 
@@ -100,9 +101,10 @@ def install(mode, apply):
         print(f"Create {BASE / 'sock'}. No server or model here. Remote HOME: {Path.home()}")
     else:
         print(f"Link {LINK} to {BIN / 'wilga'}. No changes to PATH, SSH or login items.")
-        print("/wilga:test, /wilga:on and /wilga:quiet will start Wilga in the background. It")
-        print("downloads the voices once and takes about 0.5 GB of memory. It stops after a while")
-        print("without speech, or at once with wilga shutdown. Nothing starts at login.")
+        print("Wilga will start in the background when you test it, turn a voice on or an agent")
+        print("you allowed speaks. It downloads the voices once and takes about 0.5 GB of memory.")
+        print("It stops after a while without speech, or at once with wilga shutdown. Nothing")
+        print("starts at login.")
     print(f"To undo: {'/wilga:setup' if remote else 'wilga'} uninstall. It shows a plan first too.")
     if not apply:
         print("Review the plan, then repeat with --apply to install.")
@@ -139,8 +141,8 @@ def install(mode, apply):
     if not remote:
         if not LINK.is_symlink():
             LINK.symlink_to(BIN / "wilga")
-        print("Run /wilga:test in a conversation to start Wilga in the background.")
-        print(f"Or start it in a terminal: {shlex.quote(str(LINK))} start")
+        print("Run /wilga:test in a conversation to start Wilga and hear it.")
+        print(f"Or in a terminal: {shlex.quote(str(LINK))} test")
     write(ROLE, target.encode())
 
 
@@ -654,7 +656,7 @@ def shutdown():
     running = any(held(BASE / name) is not None for name in ("receiver.lock", "server.lock"))
     stop_wilga()
     print("Wilga is shut down and its memory is free." if running else "Wilga was not running.")
-    print("It stays off until /wilga:test, /wilga:on, /wilga:quiet or wilga start.")
+    print(f"It stays off until {STARTERS}.")
 
 
 def main():
@@ -669,7 +671,7 @@ def main():
     remove = commands.add_parser("uninstall")
     remove.add_argument("--apply", action="store_true")
     remove.add_argument("--models", action="store_true", help="also the downloaded voice models")
-    controls = {"test": "--check", "status": "--status", "mute": "--mute", "stop": "--stop"}
+    controls = {"test": "--try", "status": "--status", "mute": "--mute", "stop": "--stop"}
     for action in controls:
         commands.add_parser(action)
     args = parser.parse_args()
@@ -688,7 +690,7 @@ def main():
             start(args.existing)
         except KeyboardInterrupt:
             OFF.touch()
-            print("\nWilga stays off until /wilga:test, /wilga:on, /wilga:quiet or wilga start.")
+            print(f"\nWilga stays off until {STARTERS}.")
     elif "run" in args:
         args.run()
     elif args.action == "uninstall":

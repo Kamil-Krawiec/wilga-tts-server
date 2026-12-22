@@ -20,10 +20,11 @@ receiver answers.
 
 In Claude Code the receiver runs in the background when needed (`--listen --service`, started
 through ~/.wilga/bin/wilga): /wilga:test, /wilga:on and /wilga:quiet start it, so does the next
-sentence of a conversation with the voice on, and after IDLE seconds without speech it stops its
-server and itself. After /wilga:shutdown only the user starts it again.
+sentence of a conversation with the voice on or of a client registered with `--mcp --every-chat`,
+and after IDLE seconds without speech it stops its server and itself. After /wilga:shutdown only
+the user starts it again.
 
-Commands: --listen, --mcp, --check, --status, --mute, --stop, --on, --quiet,
+Commands: --listen, --mcp, --check, --try, --status, --mute, --stop, --on, --quiet,
 --off. As a hook it never fails and never blocks the agent: it returns at once and stays silent
 when anything goes wrong. Python 3.9+ standard library only.
 """
@@ -496,7 +497,7 @@ def start_for_user() -> str:
             return ""
         return (
             "this machine plays no sound. On the computer with the speakers start Wilga "
-            "(/wilga:test in a conversation there, or wilga start) and connect it with "
+            "(/wilga:test in a conversation there, or wilga test) and connect it with "
             "wilga ssh <host>."
         )
     if current != "local":
@@ -878,17 +879,16 @@ def send(item: dict, wait: float | None = None) -> dict:
     return {"status": "unavailable"}
 
 
-def say_aloud(
-    item: dict, session: str | None, wait: float | None = None, by_user: bool = False
-) -> dict:
-    """Send a sentence; start Wilga when it is asleep and the conversation has the voice on or
-    the user asks for it (/wilga:test)."""
+def say_aloud(item: dict, consent: bool, wait: float | None = None, by_user: bool = False) -> dict:
+    """Send a sentence; start Wilga when it is asleep and there is `consent` (the conversation has
+    the voice on, or the client was registered with --every-chat) or the user asks for it now
+    (/wilga:test, `wilga test`)."""
 
     def unheard() -> bool:  # with a reason a receiver did answer, only its server did not
         return answer["status"] == "unavailable" and "reason" not in answer
 
     answer = send(item, wait)
-    if not unheard() or not (by_user or level(session)) or not (started := wake(by_user)):
+    if not unheard() or not (by_user or consent) or not (started := wake(by_user)):
         return answer
     deadline = time.monotonic() + (LAUNCH_WAIT if by_user else START_WAIT)
     while unheard() and time.monotonic() < deadline:
@@ -1446,8 +1446,41 @@ def say_tool(text: str, meta: object = None, every_chat: bool = False) -> tuple[
         return SAID["muted"], False
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     spoken = spoken_language(text, session)
-    status = say_aloud(frame("say", text, cwd, source_of(session), spoken), session)["status"]
+    item = frame("say", text, cwd, source_of(session), spoken)
+    if session is None:  # only with --every-chat
+        return say_for_every_chat(item), False
+    status = say_aloud(item, bool(level(session)))["status"]
     return SAID.get(status, "Not spoken. Carry on without it."), False
+
+
+def say_for_every_chat(item: dict) -> str:
+    """No hook tells the user of such a client why a sentence is lost, so the answer does."""
+    earlier = service_problem()  # a start that failed after its answer, such as a download
+    status = say_aloud(item, True)["status"]
+    problem = ""
+    note = f" An earlier sentence was not spoken: {earlier}" if earlier else ""
+    if status == "unavailable":
+        current = role()
+        if current == "remote":
+            problem = (
+                "no voice connection reaches this machine. On the computer with the speakers "
+                "start Wilga (wilga test) and connect with wilga ssh <host>."
+            )
+        elif current != "local":
+            problem = "Wilga is not set up on this computer."
+        else:
+            problem = asleep() if (HOME / "off").exists() else not_started()
+    elif status == "queued" and service_state().get("state") not in (None, "ready"):
+        time.sleep(0.3)  # after a failure: until it says that it tries again
+        deadline = time.monotonic() + START_WAIT
+        while service_state().get("state") == "starting" and time.monotonic() < deadline:
+            time.sleep(0.1)
+        problem = service_problem()
+        if service_state().get("state") == "downloading":
+            note += " Wilga downloads the voices once and speaks when they are ready."
+    if problem:
+        return f"Not spoken: {problem} Tell the user once, then carry on without it."
+    return SAID.get(status, "Not spoken. Carry on without it.") + note
 
 
 def handle(method: str, params: dict, every_chat: bool = False) -> dict | None:
@@ -1506,12 +1539,12 @@ def control(action: str) -> str:
     return f"wilga {action}" if role() == "local" else f"{CONTROL_HINT} --{action}"
 
 
-def check(ticket: bool = False) -> str:
+def check(start: bool = False, ticket: bool = False) -> str:
     """Speak a test sentence and wait for it; "OK: …", or the reason the voice is silent.
 
-    With `ticket` (`--test`, only from /wilga:test, which the user starts) Wilga starts when it
-    does not run, and one wilga_say call with a test phrase may follow in this conversation even
-    while its voice is off."""
+    With `start` (`--test` from /wilga:test and `--try` from `wilga test`, which the user runs)
+    Wilga starts when it does not run. With `ticket` (`--test` only) one wilga_say call with a
+    test phrase may follow in this conversation even while its voice is off."""
 
     def allow_one_call() -> None:
         if session and ticket:
@@ -1549,16 +1582,16 @@ def check(ticket: bool = False) -> str:
             note += f'\n{speech(cwd, spoken)} Test phrase for the tool: "{phrase}"'
     if endpoints() or current == "local":
         item = frame("test", TEST_SENTENCES[spoken], cwd, source_of(session), spoken)
-        answer = say_aloud(item, session, TEST_WAIT + SEND_TIMEOUT, by_user=ticket)
+        answer = say_aloud(item, bool(level(session)), TEST_WAIT + SEND_TIMEOUT, start)
         allow_one_call()  # its time counts from now, not from before a long start
         if answer["status"] == "unavailable" and current == "local" and receiver_pid() is None:
-            return f"Silent: {not_started() if ticket else asleep()}" + note
+            return f"Silent: {not_started() if start else asleep()}" + note
         where = "your computer, through SSH" if current == "remote" else "the receiver"
         return relayed(answer, where, spoken) + note
     if current == "remote":
         return (
             "Silent: no voice connection reaches this machine. On your computer, start Wilga "
-            "(/wilga:test there, or wilga start) and connect with wilga ssh <host>." + note
+            "(/wilga:test or wilga test there) and connect with wilga ssh <host>." + note
         )
     if not direct_allowed():
         return (
@@ -1570,7 +1603,7 @@ def check(ticket: bool = False) -> str:
     if session:  # Claude Code speaks only through the receiver
         result += (
             "\nNo receiver is running, and conversations with /wilga:on speak only through it. "
-            "Start it with wilga start."
+            "Run /wilga:setup local first, then /wilga:test."
         )
     return result + note
 
@@ -1599,11 +1632,11 @@ def asleep() -> str:
     if (HOME / "off").exists():
         return (
             "Wilga is shut down. /wilga:test, /wilga:on or /wilga:quiet in a conversation starts "
-            "it, or wilga start in a terminal."
+            "it, or wilga test in a terminal."
         )
     return (
-        "Wilga is not running. /wilga:test starts it in the background, and so does the next "
-        "sentence in a conversation with the voice on; wilga start runs it in a terminal."
+        "Wilga is not running. /wilga:test, or wilga test in a terminal, starts it in the "
+        "background, and so does the next sentence in a conversation with the voice on."
     )
 
 
@@ -1644,7 +1677,7 @@ def relayed(answer: dict, where: str, spoken: str = "pl") -> str:
     if reason == "server" or status == "unavailable":
         return (
             f"Silent: {where} did not answer, or its wilga-tts-server is not running. "
-            "Check the receiver's terminal."
+            "Look at wilga status on the computer with the speakers."
         )
     if reason == "player":
         return f"Silent: the player on {where} failed. Check the sound output."
@@ -1787,7 +1820,7 @@ def deliver(kind: str, text: str, cwd: str, session: str | None) -> None:
     spoken = None  # Codex and manual use: as in v0.4, the fixed language or Polish
     if session:
         spoken = spoken_language("" if kind == "permission" else text, session)
-    sent = say_aloud(frame(kind, text, cwd, source_of(session), spoken), session)
+    sent = say_aloud(frame(kind, text, cwd, source_of(session), spoken), bool(level(session)))
     if sent["status"] == "unavailable" and session is None and direct_allowed():
         if is_wav(audio := fetch(text, voice(cwd))):
             play(audio)
@@ -1810,9 +1843,9 @@ def main(argv: list[str]) -> None:
     if argv in (["--mcp"], ["--mcp", "--every-chat"]):  # --every-chat: Codex, AGY (no gate)
         serve(sys.stdin, sys.stdout, every_chat=argv[1:] == ["--every-chat"])
         return
-    if argv in (["--check"], ["--test"]):  # --test: from /wilga:test only
+    if argv in (["--check"], ["--try"], ["--test"]):  # --test: from /wilga:test only
         try:
-            print(check(ticket=argv == ["--test"]))
+            print(check(start=argv != ["--check"], ticket=argv == ["--test"]))
         except Exception as error:  # never leave /wilga:test without an answer
             print(f"Silent: wilga-say --check failed: {error!r}")
         return

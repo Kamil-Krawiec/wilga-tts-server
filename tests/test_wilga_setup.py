@@ -165,7 +165,7 @@ def test_launcher_routes_only_fixed_commands(run, tmp_path, action):
     (tmp_path / ".wilga/bin/wilga-say").write_text("import sys; print(sys.argv[1:])")
     result = run(action)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == str(["--check" if action == "test" else "--" + action])
+    assert result.stdout.strip() == str(["--try" if action == "test" else "--" + action])
 
 
 def test_private_group_only(tmp_path, monkeypatch):
