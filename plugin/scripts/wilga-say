@@ -334,28 +334,30 @@ def last_language(session: str | None) -> str | None:
     return value if value in LANGUAGES else None
 
 
+def typed(prompt: object) -> str:
+    """The user's message without what an editor attaches to it; empty when Claude Code wrote it
+    itself: such a message starts with a tag."""
+    text = ATTACHED.sub("", prompt).strip() if isinstance(prompt, str) else ""
+    return "" if text.startswith("<") else text
+
+
 def note_language(stdin: str) -> None:
     """The UserPromptSubmit hook: remember the language of the user's message, never its text.
 
     A Polish line decides: Polish messages often carry English logs, seldom the other way round.
-    Messages Claude Code writes itself start with a tag. Nothing is written before the setup."""
+    Nothing is written before the setup."""
     payload = payload_of([], stdin) or {}
-    session, prompt = session_id(payload.get("session_id")), payload.get("prompt")
-    if not session or not isinstance(prompt, str) or prompt.lstrip().startswith("<"):
-        return
-    found = {detect(line) for line in outside_code(prompt)}
-    if found & set(LANGUAGES) and private_dir(HOME):
+    session = session_id(payload.get("session_id"))
+    found = {detect(line) for line in outside_code(typed(payload.get("prompt")))}
+    if session and found & set(LANGUAGES) and private_dir(HOME):
         keep("lang", session, "pl" if "pl" in found else "en")
 
 
 def hint(stdin: str) -> str:
     """The UserPromptSubmit hook: a command inside a message does not run, so say how it does.
     Not for a command that does run, one in code or a path, or text the user did not type."""
-    prompt = (payload_of([], stdin) or {}).get("prompt")
-    typed = ATTACHED.sub("", prompt).strip() if isinstance(prompt, str) else ""
-    if typed.startswith(("/", "<")):
-        return ""
-    for line in outside_code(typed):
+    text = typed((payload_of([], stdin) or {}).get("prompt"))
+    for line in [] if text.startswith("/") else outside_code(text):
         if found := COMMAND.search(re.sub(r"`[^`]*`", "", line)):
             return f"{found.group()} runs only as a message of its own. To run it, send it alone."
     return ""

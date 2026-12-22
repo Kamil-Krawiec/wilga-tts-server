@@ -410,6 +410,25 @@ def test_a_polish_message_with_an_english_log_is_polish(home):
     assert (home / "lang" / SESSION).read_text() == "pl"
 
 
+IDE = "<ide_opened_file>The user opened /a/b.py in the IDE. It is not related.</ide_opened_file>"
+PASTE = '<pasted_content id="a1">\nnie ma tego pliku\n</pasted_content id="a1">'
+
+
+@pytest.mark.parametrize(
+    ("before", "text", "language"),
+    [
+        ("What is this?", f"{IDE}\nNapraw ten test", "pl"),  # as claude 2.1.355 joins the blocks
+        ("Napraw to", f"{IDE}\nWhy does it fail?", "en"),
+        ("Napraw to", f"ok\n{IDE}", "pl"),  # what the editor attached is not the user's language
+        ("Napraw to", f"Why does it fail?\n{PASTE}", "en"),
+    ],
+)
+def test_what_an_editor_attaches_does_not_hide_or_set_the_language(home, before, text, language):
+    prompt(home, before)
+    prompt(home, text)
+    assert (home / "lang" / SESSION).read_text() == language
+
+
 def test_nothing_is_noted_before_the_setup(home):
     home.rmdir()
     prompt(home, "What is this?")
