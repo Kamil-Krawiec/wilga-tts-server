@@ -186,7 +186,7 @@ def mac():
 @pytest.mark.parametrize("name", ["on", "quiet"])
 def test_turning_the_voice_on_starts_wilga(mac, name):
     out = mac.command(name)
-    assert "in the background. It stops after 15 minutes without speech" in out
+    assert "in the background. It stops after 10 minutes without speech" in out
     assert "/wilga:shutdown" in out
     until(lambda: mac.state() == "ready")
     mac.answers("Gotowe.")
@@ -253,6 +253,18 @@ def test_silence_stops_everything_and_the_next_sentence_starts_it_again(mac):
     mac.answers("Znowu jestem.")
     until(lambda: mac.lines("played"))
     assert mac.lines("spoken") == ["Znowu jestem."] and len(mac.starts()) == 2
+
+
+def test_the_idle_time_counts_from_the_end_of_the_sound(mac):
+    mac.idle_after(2)
+    player = mac.home / "tools/afplay"
+    player.write_text(f"#!/bin/sh\nsleep 3\necho played >> {mac.home}/played\n")
+    mac.command("on")
+    mac.answers("Długie zdanie.")
+    until(lambda: mac.lines("played"))
+    time.sleep(1)
+    assert mac.state() == "ready"
+    until(lambda: not mac.processes())
 
 
 def test_an_update_wakes_wilga_too(mac):

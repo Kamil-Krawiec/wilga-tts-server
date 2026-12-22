@@ -48,8 +48,16 @@ If the terminal does not find `wilga`, use `~/.local/bin/wilga`.
 
 `/wilga:test`, `/wilga:on` and `/wilga:quiet` start Wilga in the background on the Mac. All conversations share it. Nothing starts at login.
 
-- **It stops by itself** after 15 minutes without speech. The next sentence in a conversation with the voice on starts it again and comes a few seconds late.
+- **It stops by itself** after 10 minutes without speech. The next sentence in a conversation with the voice on starts it again and comes a few seconds late.
 - **After `/wilga:shutdown`** it stays off until you run one of these commands or `wilga start`.
+
+| Memory it takes | |
+|---|---|
+| Speech server | about 360 MB on Linux, about 440 MB on a Mac |
+| Receiver and its helper | about 30 MB |
+| Voice tool, for each open Claude session | about 15 to 25 MB, also when Wilga is stopped |
+
+Between sentences it uses almost no CPU. Starting again takes about 5 seconds, 8 at worst. We measured this with `wilga start` on a Linux server with 2 CPUs; the Mac figure is a single measurement on an M1 Pro.
 
 ## Language and voice
 
