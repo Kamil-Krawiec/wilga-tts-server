@@ -340,8 +340,8 @@ NAMES = {  # ~/.wilga/<name>: what the name must look like
     r"|(follow|tunnel)-\d+|(home|ssh)-[A-Za-z0-9][A-Za-z0-9._-]*",
     "bin": r"wilga|wilga-(say|setup|ssh)",
     "sock": r"live-[0-9a-f]{8}\.sock",
-    "on": r"[A-Za-z0-9_-]{1,64}",
-    "lang": r"[A-Za-z0-9_-]{1,64}",
+    "on": r"[A-Za-z0-9_-]{1,64}|\.[A-Za-z0-9_-]+\.\d+",
+    "lang": r"[A-Za-z0-9_-]{1,64}|\.[A-Za-z0-9_-]+\.\d+",
     "test": r"[A-Za-z0-9_-]{1,64}|\.[A-Za-z0-9_-]+\.(taken\.)?[\d.]+",
     "grant": r"[A-Za-z0-9_-]{1,80}|\.[A-Za-z0-9_-]+\.(taken\.)?[\d.]+",
 }

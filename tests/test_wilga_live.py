@@ -153,6 +153,50 @@ def test_a_conversation_that_ends_is_silent_again_and_touches_no_other(home, rea
     hook(home, "SessionEnd", {"hook_event_name": "SessionEnd", "reason": reason})  # nothing left
 
 
+@pytest.mark.parametrize("linked", ["file", "folder", "root"])
+def test_no_note_is_written_or_removed_through_a_link(home, receiver, linked):
+    receiver.status = "played"
+    outside = home.parent / "outside"
+    names = ("on", "lang", "test")
+    for name in names:
+        (outside / name).mkdir(mode=0o700, parents=True)
+        (outside / name / SESSION).write_text("mine")
+        if linked == "file":
+            (home / name).mkdir(mode=0o700)
+            (home / name / SESSION).symlink_to(outside / name / SESSION)
+        elif linked == "folder":
+            (home / name).symlink_to(outside / name)
+    env = {}
+    if linked == "root":
+        outside.chmod(0o700)
+        (home.parent / "root").symlink_to(outside)
+        env["WILGA_HOME"] = str(home.parent / "root")
+
+    def untouched():
+        return all((outside / name / SESSION).read_text() == "mine" for name in names)
+
+    hook(home, "UserPromptSubmit", {"prompt": "Proszę pomóż mi"}, **env)
+    command(home, "test", **env)
+    command(home, "on", **env)
+    assert untouched()
+    if linked == "file":  # a note of our own took the place of the link
+        assert (home / "on" / SESSION).read_text() == "normal" and level_on(home)
+        assert (home / "lang" / SESSION).read_text() == "pl"
+    command(home, "off", **env)
+    hook(home, "SessionStart", {"source": "resume"}, **env)
+    hook(home, "SessionEnd", {"reason": "other"}, **env)
+    assert untouched()
+
+
+def test_voice_is_not_on_through_a_linked_folder(home, receiver):
+    """/wilga:off could not turn it off there."""
+    (home.parent / "outside").mkdir(mode=0o700)
+    (home.parent / "outside" / SESSION).write_text("normal")
+    (home / "on").symlink_to(home.parent / "outside")
+    assert command(home, "off").strip() == say.OFF
+    assert gate(home) == "deny"
+
+
 def test_a_compacted_conversation_gets_its_instruction_again(home):
     start = {"hook_event_name": "SessionStart", "source": "compact"}
     assert hook(home, "SessionStart", start) == ""

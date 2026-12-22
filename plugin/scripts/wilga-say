@@ -102,6 +102,7 @@ TUNNEL = re.compile(r"live-[0-9a-f]{8}\.sock")
 CONTROL_HINT = "python3 ~/.wilga/bin/wilga-say"  # the copy wilga-setup installs on each machine
 TOOL_USE = re.compile(r"[A-Za-z0-9_-]{1,80}")
 GRANT_TTL = 60  # seconds a call the hook allowed may take to reach the MCP server
+MONTH = 30 * 86400  # seconds the voice and language of a conversation stay noted
 TICKET_TTL = 120  # seconds /wilga:test lets one test call through in a silent conversation
 TEST_PHRASES = ("Test narzędzia głosu.", "Voice tool test.")  # Polish, English
 TEST_SENTENCES = {"pl": "Wilga działa.", "en": "I am working."}
@@ -353,7 +354,7 @@ def note_language(stdin: str) -> None:
     session = session_id(payload.get("session_id"))
     found = {detect(line) for line in outside_code(typed(payload.get("prompt")))}
     if session and found & set(LANGUAGES) and private_dir(HOME):
-        keep("lang", session, "pl" if "pl" in found else "en")
+        leave("lang", session, "pl" if "pl" in found else "en", MONTH)
 
 
 def hint(stdin: str) -> str:
@@ -435,10 +436,10 @@ def session_id(value: object = None) -> str | None:
 
 def level(session: str | None) -> str | None:
     """ "normal" or "quiet" when voice is on in the conversation, else None."""
-    if not session:
+    if not session or not (folder := notes("on")):
         return None
     try:
-        value = (HOME / "on" / session).read_text().strip()
+        value = (folder / session).read_text().strip()
     except OSError:
         return None
     return value if value in INSTRUCTION else None
@@ -446,22 +447,21 @@ def level(session: str | None) -> str | None:
 
 def turn(new: str | None, session: str | None) -> None:
     if new is None:
-        with contextlib.suppress(FileNotFoundError):
-            (HOME / "on" / session).unlink()
-        return
-    keep("on", session, new)
+        drop(session, "on")
+    else:
+        leave("on", session, new, MONTH)
 
 
-def keep(name: str, session: str, value: str) -> None:
-    """Write one word about a conversation in a private folder; drop those a month old."""
+def notes(name: str, create: bool = False) -> Path | None:
+    """~/.wilga/<name>, when both are private folders of this user and no links."""
     folder = HOME / name
-    if not (private_dir(HOME, create=True) and private_dir(folder, create=True)):
-        raise OSError(f"{folder} is not a private folder of this user")
-    (folder / session).write_text(value)
-    for old in folder.iterdir():
-        with contextlib.suppress(OSError):
-            if time.time() - old.stat().st_mtime > 30 * 86400:
-                old.unlink()
+    return folder if private_dir(HOME, create) and private_dir(folder, create) else None
+
+
+def drop(session: str, *names: str) -> None:
+    for folder in filter(None, map(notes, names)):
+        with contextlib.suppress(FileNotFoundError):
+            (folder / session).unlink()
 
 
 def switch(new: str | None) -> str:
@@ -703,9 +703,8 @@ def session_start(stdin: str) -> str:
     if payload.get("source") == "compact":
         current = level(session)
         return instruction(current, session) if current and not muted() else ""
-    for folder in ("on", "test"):
-        with contextlib.suppress(OSError):
-            (HOME / folder / session).unlink()
+    with contextlib.suppress(OSError):
+        drop(session, "on", "test")
     return ""
 
 
@@ -713,19 +712,18 @@ def session_end(stdin: str) -> None:
     """The SessionEnd hook: the voice is off again; after a crash session_start does it. The
     language stays noted: a resumed conversation goes on in it."""
     session = session_id((payload_of([], stdin) or {}).get("session_id"))
-    for folder in ("on", "test") if session else ():
-        with contextlib.suppress(OSError):
-            (HOME / folder / session).unlink()
+    if session:
+        drop(session, "on", "test")
 
 
-def leave(folder: str, name: str, value: str) -> None:
-    """Write a one-time note (a grant or a test ticket) in a private folder; drop stale ones."""
-    path = HOME / folder
-    if not (private_dir(HOME, create=True) and private_dir(path, create=True)):
-        raise OSError(f"{path} is not a private folder of this user")
+def leave(folder: str, name: str, value: str, ttl: float = max(GRANT_TTL, TICKET_TTL)) -> None:
+    """Write a note about a conversation (one word) or a one-time one (a grant, a test ticket) in a
+    private folder, never through a link; drop those older than `ttl` seconds."""
+    if not (path := notes(folder, create=True)):
+        raise OSError(f"{HOME / folder} is not a private folder of this user")
     for old in path.iterdir():
         with contextlib.suppress(OSError):
-            if time.time() - old.lstat().st_mtime > max(GRANT_TTL, TICKET_TTL):
+            if time.time() - old.lstat().st_mtime > ttl:
                 old.unlink()
     temporary = path / f".{name}.{os.getpid()}"
     with contextlib.suppress(FileNotFoundError):
@@ -738,7 +736,7 @@ def leave(folder: str, name: str, value: str) -> None:
 
 def take(folder: str, name: object, ttl: float) -> str | None:
     """Use up a one-time note: its value, or None when it is missing, stale or not ours."""
-    if not isinstance(name, str) or not TOOL_USE.fullmatch(name) or not private_dir(HOME / folder):
+    if not isinstance(name, str) or not TOOL_USE.fullmatch(name) or not notes(folder):
         return None
     path = HOME / folder / name
     claimed = path.with_name(f".{name}.taken.{os.getpid()}.{threading.get_ident()}")
