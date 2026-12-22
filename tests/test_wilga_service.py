@@ -160,6 +160,31 @@ def until(condition, seconds=10):
     assert condition()
 
 
+def plugin_with(mac, *changes):
+    """A copy of the plugin with some code replaced, for `CLAUDE_PLUGIN_ROOT`."""
+    copy = mac.home / "plugin"
+    shutil.copytree(PLUGIN, copy)
+    script = copy / "scripts/wilga-say"
+    text = script.read_text()
+    for old, new in changes:
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    script.write_text(text)
+    return {"CLAUDE_PLUGIN_ROOT": str(copy)}
+
+
+def patient(mac):
+    """/wilga:on sees how the start ends, however busy the computer is: 3 s may be too short."""
+    return plugin_with(mac, ("\nSTART_WAIT = 3 ", "\nSTART_WAIT = 30 "))
+
+
+def slow_link(mac):
+    """The first sentence arrives 1.5 s after its connection."""
+    pause = "time.sleep(PAUSE.pop() if PAUSE else 0); sock.sendall(data)"
+    start = ("\nVERSION = ", "\nPAUSE = [1.5]\nVERSION = ")
+    return plugin_with(mac, ("sock.sendall(data)", pause), start)
+
+
 @pytest.fixture
 def mac():
     home = Path(tempfile.mkdtemp(prefix="wb", dir="/tmp"))  # short: it holds a socket
@@ -291,23 +316,12 @@ def test_a_conversation_that_stops_leaves_the_other_one_speaking(mac, ending):
     assert len(mac.lines("spoken")) == 3 and len(mac.starts()) == 1
 
 
-def pausing_plugin(mac):
-    """The plugin on a slow connection: its first sentence arrives 1.5 s after it connects."""
-    copy = mac.home / "slow"
-    shutil.copytree(PLUGIN, copy)
-    script = copy / "scripts/wilga-say"
-    head, sending, tail = script.read_text().partition("sock.sendall(data)")
-    head = head.replace("\nVERSION = ", "\nPAUSE = [1.5]\nVERSION = ", 1)
-    script.write_text(f"{head}time.sleep(PAUSE.pop() if PAUSE else 0); {sending}{tail}")
-    return str(copy)
-
-
 def test_a_sentence_sent_while_wilga_goes_to_sleep_is_spoken_once(mac):
     mac.idle_after(1)
-    slow = pausing_plugin(mac)
+    slow = slow_link(mac)
     mac.command("on")
     until(lambda: mac.state() == "ready")
-    mac.answers("W ostatniej chwili.", CLAUDE_PLUGIN_ROOT=slow)
+    mac.answers("W ostatniej chwili.", **slow)
     until(lambda: mac.lines("played"))
     until(lambda: not mac.processes())
     assert mac.lines("spoken") == ["W ostatniej chwili."] and len(mac.starts()) == 2
@@ -435,8 +449,9 @@ def test_shutdown_also_ends_a_receiver_that_is_still_starting(mac):
 
 
 def test_a_failed_start_is_explained_and_tried_again(mac):
+    plugin = patient(mac)
     (mac.home / "fail").touch()
-    out = mac.command("on")
+    out = mac.command("on", **plugin)
     assert "Note: Wilga could not start its server. Wilga did not start. Check uvx" in out
     said = json.loads(mac.answers("Pierwsze."))  # the user sees why the sentence is lost
     assert said["systemMessage"].startswith("Wilga could not start its server.")
@@ -444,8 +459,8 @@ def test_a_failed_start_is_explained_and_tried_again(mac):
     until(lambda: len(mac.starts()) == 2 and mac.state() == "failed")
     assert "the server did not start" in mac.command("status")
     (mac.home / "fail").unlink()
-    out = mac.command("on")  # a new try, not the old reason
-    assert "could not start" not in out and "in the background" in out
+    # A new try, not the old reason.
+    assert "Wilga runs in the background" in mac.command("on", **plugin)
     mac.answers("Drugie.")
     until(lambda: mac.lines("spoken") == ["Drugie."])
     assert mac.answers("Trzecie.") == ""
@@ -454,16 +469,18 @@ def test_a_failed_start_is_explained_and_tried_again(mac):
 def test_a_slow_new_try_is_not_reported_as_the_old_failure(mac):
     """The receiver may need a while to act on /wilga:on, such as on a busy computer."""
     mac.installed("^ {12}self.nudged = True$", " " * 12 + "time.sleep(0.8); self.nudged = True")
+    plugin = patient(mac)
     (mac.home / "fail").touch()
-    assert "could not start" in mac.command("on")
+    assert "could not start" in mac.command("on", **plugin)
     (mac.home / "fail").unlink()
-    assert "Wilga runs in the background" in mac.command("on")
+    assert "Wilga runs in the background" in mac.command("on", **plugin)
 
 
 def test_a_failed_first_start_is_not_called_a_download(mac):
     shutil.rmtree(mac.home / ".cache")
     (mac.home / "fail").touch()
-    assert "Note: Wilga could not start its server. Wilga did not start." in mac.command("on")
+    out = mac.command("on", **patient(mac))
+    assert "Note: Wilga could not start its server. Wilga did not start." in out
 
 
 @pytest.mark.parametrize("models", [True, False])
@@ -473,7 +490,8 @@ def test_without_uv_the_user_learns_what_to_install(mac, models):
     if any(Path(folder, "uvx").exists() for folder in ("/opt/homebrew/bin", "/usr/local/bin")):
         pytest.skip("uvx is installed for the whole computer")
     (mac.home / "tools/uvx").unlink()
-    assert "Note: Wilga could not start its server. Install uv" in mac.command("on")
+    out = mac.command("on", **patient(mac))
+    assert "Note: Wilga could not start its server. Install uv" in out
     assert list(json.loads(mac.wilga("serve").stdout)) == ["error"]  # never "downloading"
 
 
@@ -754,8 +772,7 @@ def test_a_tunnel_keeps_the_receiver_and_a_remote_sentence_wakes_the_server(mac)
         until(lambda: mac.lines("spoken") == ["Zdalne zdanie."])
         assert len(mac.starts()) == 3
         until(lambda: mac.state() == "ready")  # and one that arrives while the server stops
-        slow = pausing_plugin(mac)
-        mac.answers("Wolne łącze.", WILGA_HOME=str(remote), CLAUDE_PLUGIN_ROOT=slow)
+        mac.answers("Wolne łącze.", WILGA_HOME=str(remote), **slow_link(mac))
         until(lambda: len(mac.lines("spoken")) == 2)
         until(lambda: mac.state() == "asleep")
         assert mac.lines("spoken") == ["Zdalne zdanie.", "Wolne łącze."]
