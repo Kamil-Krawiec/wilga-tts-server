@@ -3,12 +3,10 @@
 import fcntl
 import os
 import shutil
-import signal
 import socket
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 import pytest
@@ -16,26 +14,11 @@ import pytest
 SCRIPTS = Path(__file__).parents[1] / "plugin/scripts"
 SETUP = SCRIPTS / "wilga-setup"
 SESSION = "0d3c5a52-1f43-4c1f-9b8e-2f1c7a3e9b10"
-# Stands in for uvx: the server on the inherited socket, with a child that shares its group.
+# Stands in for uvx, which runs Hugging Face's tool. The processes are in test_wilga_service.py.
 UVX = f"""#!{sys.executable}
-import http.server, os, socket, sys
-if 'hf' in sys.argv:
-    open(os.environ['HOME'] + '/hf.log', 'w').write(' '.join(sys.argv[1:]))
-    sys.exit(int(os.environ.get('HF_EXIT', '0')))
-class Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b'{{"status":"ok"}}')
-    def log_message(self, *args):
-        pass
-if os.fork():
-    os.wait()
-    sys.exit()
-server = http.server.HTTPServer(('127.0.0.1', 0), Handler, bind_and_activate=False)
-server.socket.close()
-server.socket = socket.socket(fileno=3)
-server.serve_forever()
+import os, sys
+open(os.environ['HOME'] + '/hf.log', 'w').write(' '.join(sys.argv[1:]))
+sys.exit(int(os.environ.get('HF_EXIT', '0')))
 """
 
 
@@ -334,107 +317,6 @@ def test_steps_for_both_marketplaces_with_and_without_claude(home):
 
 
 # The processes.
-
-
-def port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-def answers(number):
-    with socket.socket() as sock:
-        return sock.connect_ex(("127.0.0.1", number)) == 0
-
-
-def until(condition, seconds=10):
-    deadline = time.monotonic() + seconds
-    while not condition() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert condition()
-
-
-@pytest.fixture
-def started(home):
-    """A running `wilga start` (receiver and server); (process, port)."""
-    assert wilga(home, "local", "--apply").returncode == 0
-    number = port()
-    process = subprocess.Popen(
-        [str(home / ".local/bin/wilga"), "start"],
-        env=environment(home, WILGA_URL=f"http://127.0.0.1:{number}"),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    until((home / ".wilga/play.sock").exists)
-    receiver = int((home / ".wilga/receiver.lock").read_text())
-    group = int((home / ".wilga/server.lock").read_text())
-    yield process, number
-    for stop, target in ((os.kill, process.pid), (os.kill, receiver), (os.killpg, group)):
-        try:
-            stop(target, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    process.wait()
-
-
-def test_uninstall_stops_wilga_start(home, started):
-    process, number = started
-    plan = wilga(home, "uninstall")
-    assert "Stop the receiver (process " in plan.stdout
-    assert "Stop Wilga's own server (process group " in plan.stdout
-    assert process.poll() is None and answers(number)  # only a plan
-    result = wilga(home, "uninstall", "--apply")
-    assert result.returncode == 0, result.stderr
-    process.wait(timeout=5)
-    assert not answers(number) and not (home / ".wilga").exists()
-
-
-def test_uninstall_stops_what_a_crash_left_behind(home, started):
-    process, number = started
-    process.kill()  # nothing is left to stop the receiver and the server
-    process.wait()
-    assert answers(number)
-    result = wilga(home, "uninstall", "--apply")
-    assert result.returncode == 0, result.stderr
-    assert not answers(number) and not (home / ".wilga").exists()
-
-
-def test_a_second_start_does_not_take_over_the_lock(home, started):
-    result = wilga(home, "start", WILGA_URL=f"http://127.0.0.1:{port()}")
-    assert result.returncode != 0 and "already runs in another terminal" in result.stderr
-    assert (home / ".wilga/server.lock").read_text().isdigit()
-
-
-def test_an_existing_server_keeps_running(home):
-    assert wilga(home, "local", "--apply").returncode == 0
-    listener = socket.create_server(("127.0.0.1", 0))
-    number = listener.getsockname()[1]
-
-    def own_server():
-        os.dup2(listener.fileno(), 3)
-
-    server = subprocess.Popen(
-        [str(home / "tools/uvx"), "wilga-tts-server==0.4.1"],
-        preexec_fn=own_server,
-        close_fds=False,
-        start_new_session=True,
-    )
-    listener.close()
-    receiver = subprocess.Popen(
-        [str(home / ".local/bin/wilga"), "start", "--existing"],
-        env=environment(home, WILGA_URL=f"http://127.0.0.1:{number}"),
-        stdout=subprocess.DEVNULL,
-    )
-    try:
-        until((home / ".wilga/play.sock").exists)
-        result = wilga(home, "uninstall", "--apply")
-        assert result.returncode == 0, result.stderr
-        receiver.wait(timeout=5)
-        assert server.poll() is None and answers(number)
-    finally:
-        os.killpg(server.pid, signal.SIGKILL)
-        server.wait()
 
 
 @pytest.mark.parametrize("args", [["uninstall", "--apply"], ["shutdown"]])

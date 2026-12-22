@@ -52,6 +52,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(WAV)
     def log_message(self, *args):
         pass
+if (home / 'child').exists() and os.fork():  # the real uvx has the server as a child
+    os.wait()
+    sys.exit()
 server = http.server.HTTPServer(('127.0.0.1', 0), Handler, bind_and_activate=False)
 server.socket.close()
 server.socket = socket.socket(fileno=3)
@@ -619,11 +622,13 @@ def test_an_existing_server_is_used_and_never_stopped(mac):
     listener = socket.create_server(("127.0.0.1", 0))
     port = listener.getsockname()[1]
     os.set_inheritable(listener.fileno(), True)
-    script = f"exec 3<&{listener.fileno()}; exec {sys.executable} {mac.home}/tools/uvx"
+    server = f"{mac.home}/tools/uvx wilga-tts-server==0.4.1"  # it looks like Wilga's own
+    script = f"exec 3<&{listener.fileno()}; exec {sys.executable} {server}"
     own = subprocess.Popen(
         ["bash", "-c", script],
         env=mac.env(API_KEY="mine"),
         close_fds=False,
+        start_new_session=True,
     )
     listener.close()
     env = {"WILGA_URL": f"http://127.0.0.1:{port}", "WILGA_API_KEY": "mine"}
@@ -642,6 +647,10 @@ def test_an_existing_server_is_used_and_never_stopped(mac):
         until(lambda: not any("--listen" in line for line in mac.processes().values()))
         assert mac.command("test").startswith("OK:")
         mac.command("shutdown")
+        assert own.poll() is None
+        process = foreground(mac, "--existing", **env)
+        assert mac.wilga("uninstall", "--apply").returncode == 0
+        process.wait(timeout=5)
         assert own.poll() is None
     finally:
         own.kill()
@@ -738,18 +747,34 @@ def test_a_second_wilga_start_leaves_the_first_alone(mac):
     first = foreground(mac, **env)
     second = foreground(mac, **env)
     assert "Wilga already runs in another terminal." in second.communicate(timeout=10)[0]
+    assert second.returncode != 0 and (mac.base / "server.lock").read_text().isdigit()
     assert mac.command("test").startswith("OK:") and first.poll() is None
     first.send_signal(signal.SIGINT)
     first.wait(timeout=10)
 
 
-def test_uninstall_stops_the_background(mac):
-    mac.command("on")
-    until(lambda: mac.state() == "ready")
-    plan = mac.wilga("uninstall")
-    assert "Stop the receiver" in plan.stdout and mac.state() == "ready"
+@pytest.mark.parametrize("how", ["background", "terminal", "crash"])
+def test_uninstall_stops_wilga(mac, how):
+    (mac.home / "child").touch()
+    if how == "background":
+        mac.command("on")
+        until(lambda: mac.state() == "ready")
+    else:
+        process = foreground(mac, WILGA_URL=f"http://127.0.0.1:{free_port()}")
+    before = mac.processes()
+    if how == "crash":  # nothing is left to stop the receiver and the server
+        process.kill()
+        process.wait()
+    else:
+        plan = mac.wilga("uninstall").stdout
+        assert "Stop the receiver (process " in plan
+        assert "Stop Wilga's own server (process group " in plan
+        assert mac.processes() == before  # only a plan
+    assert len([line for line in mac.processes().values() if "--sd-activate" in line]) == 2
     result = mac.wilga("uninstall", "--apply")
     assert result.returncode == 0, result.stderr
+    if how == "terminal":
+        process.wait(timeout=5)
     until(lambda: not mac.processes())
     assert not mac.base.exists()
     mac.answers("Nie.")
