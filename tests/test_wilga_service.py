@@ -375,6 +375,7 @@ def test_the_test_explains_a_failed_start_and_tries_again(mac):
     (mac.home / "fail").touch()
     assert mac.command("test").startswith("Silent: Wilga could not start its server. Wilga did")
     assert len(mac.starts()) <= 2  # the start itself and the sentence, no loop
+    assert not (mac.base / "test").exists()  # and no ticket for the tool
     (mac.home / "fail").unlink()
     assert mac.command("test").startswith("OK:")
 

@@ -214,7 +214,8 @@ def test_the_tool_is_denied_while_the_voice_is_off(home):
     assert oct((home / "grant").stat().st_mode & 0o777) == "0o700"
 
 
-def test_hook_and_command_notes_are_0600_under_umask_0002(home):
+def test_hook_and_command_notes_are_0600_under_umask_0002(home, receiver):
+    receiver.status = "played"  # only then does /wilga:test leave a ticket
     old = os.umask(0o002)
     try:
         command(home, "test")  # the ticket
@@ -723,8 +724,9 @@ def test_wilga_test_lets_one_test_phrase_through_in_a_silent_conversation(home, 
     assert not level_on(home)  # the conversation stays silent
 
 
-def test_only_the_slash_command_leaves_a_ticket(home):
+def test_only_the_slash_command_leaves_a_ticket(home, receiver):
     """`--check` (the setup skill, `wilga test`) checks playback only; /wilga:test runs --test."""
+    receiver.status = "played"
     subprocess.run(
         [sys.executable, str(SCRIPT), "--check"],
         env=environment(home, CLAUDE_CODE_SESSION_ID=SESSION),
@@ -736,7 +738,8 @@ def test_only_the_slash_command_leaves_a_ticket(home):
     assert gate(home, text="Voice tool test.") == "allow"
 
 
-def test_the_test_ticket_expires_and_belongs_to_its_conversation(home):
+def test_the_test_ticket_expires_and_belongs_to_its_conversation(home, receiver):
+    receiver.status = "played"
     command(home, "test")
     other = "9f1e2d3c-0000-4000-8000-000000000002"
     assert gate(home, text="Voice tool test.", session=other) == "deny"
@@ -744,6 +747,44 @@ def test_the_test_ticket_expires_and_belongs_to_its_conversation(home):
     old = time.time() - say.TICKET_TTL - 5
     os.utime(ticket, (old, old))
     assert gate(home, text="Voice tool test.") == "deny"
+
+
+@pytest.mark.parametrize(
+    ("env", "answer"),
+    [
+        ({"WILGA_MUTE": "1"}, None),
+        ({"WILGA_LANGUAGE": "polish"}, None),
+        ({"WILGA_VOICE": "bob"}, None),
+        ({}, {"status": "muted"}),
+        ({}, {"status": "unavailable", "reason": "start"}),
+        ({}, {"status": "failed", "reason": "player"}),
+    ],
+    ids=["muted", "language", "voice", "muted-receiver", "failed-start", "no-player"],
+)
+def test_a_silent_test_leaves_no_ticket(home, receiver, env, answer):
+    receiver.answer = answer or {"status": "played"}
+    out = command(home, "test", **env)
+    assert out.startswith("Silent") and "Test phrase" not in out
+    assert not (home / "test").exists()
+    assert gate(home, text="Test narzędzia głosu.") == "deny"
+
+
+@pytest.mark.parametrize("muted", [False, True])
+def test_a_test_before_the_setup_leaves_nothing(home, muted):
+    home.rmdir()  # no ~/.wilga yet
+    env = {"WILGA_URL": "http://127.0.0.1:9", "PATH": "/usr/bin:/bin"}
+    if muted:
+        env["WILGA_MUTE"] = "1"
+    out = command(home, "test", **env)
+    assert out.startswith("Silent") and "Test phrase" not in out
+    assert not home.exists()
+
+
+@pytest.mark.parametrize("reason", ["starting", "timeout"])
+def test_a_sentence_that_still_waits_to_play_lets_the_test_call_through(home, receiver, reason):
+    receiver.answer = {"status": "failed", "reason": reason}
+    assert 'Test phrase for the tool: "Test narzędzia' in command(home, "test")
+    assert gate(home, text="Test narzędzia głosu.") == "allow"
 
 
 def test_wilga_say_refuses_a_bad_call(home):
@@ -786,6 +827,7 @@ def test_the_test_command_offers_consent_for_the_tool_only_and_how_to_undo_it():
     assert say.FULL_TOOL in text and "/permissions" in text
     assert all(phrase in text for phrase in say.TEST_PHRASES)
     assert "/wilga:on" in text
+    assert "If they name no test phrase for the tool, stop here: do not call the tool" in text
 
 
 def test_check_reports_the_conversation(home, receiver):

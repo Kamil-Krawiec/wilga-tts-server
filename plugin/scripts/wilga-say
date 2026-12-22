@@ -1582,17 +1582,12 @@ def check(start: bool = False, ticket: bool = False) -> str:
 
     With `start` (`--test` from /wilga:test and `--try` from `wilga test`, which the user runs)
     Wilga starts when it does not run. With `ticket` (`--test` only) one wilga_say call with a
-    test phrase may follow in this conversation even while its voice is off."""
-
-    def allow_one_call() -> None:
-        if session and ticket:
-            with contextlib.suppress(OSError):
-                leave("test", session, str(os.getpid()))
+    test phrase may follow in this conversation even while its voice is off, but only when the
+    sentence played or still waits to play; only then the answer names the phrase."""
 
     if sys.version_info < (3, 9):  # noqa: UP036 (it runs on 3.8; older stop at parsing)
         return f"Silent: wilga-say needs Python 3.9 or newer, this is {sys.version.split()[0]}."
     session = session_id()
-    allow_one_call()
     if os.environ.get("WILGA_MUTE") == "1":
         return "Silent: WILGA_MUTE=1 is set. Remove it to hear the voice."
     if muted():
@@ -1616,12 +1611,16 @@ def check(start: bool = False, ticket: bool = False) -> str:
             else "\nVoice in this conversation: off. /wilga:on turns it on."
         )
         if ticket:
-            phrase = TEST_PHRASES[list(LANGUAGES).index(spoken)]
-            note += f'\n{speech(cwd, spoken)} Test phrase for the tool: "{phrase}"'
+            note += f"\n{speech(cwd, spoken)}"
     if endpoints() or current == "local":
         item = frame("test", TEST_SENTENCES[spoken], cwd, source_of(session), spoken)
         answer = say_aloud(item, bool(level(session)), TEST_WAIT + SEND_TIMEOUT, start)
-        allow_one_call()  # its time counts from now, not from before a long start
+        waits = answer.get("reason") in ("starting", "timeout")
+        if session and ticket and (answer["status"] == "played" or waits):
+            with contextlib.suppress(OSError):  # written now, so its time counts from the answer
+                leave("test", session, str(os.getpid()))
+                phrase = TEST_PHRASES[list(LANGUAGES).index(spoken)]
+                note += f' Test phrase for the tool: "{phrase}"'
         if answer["status"] == "unavailable" and current == "local" and receiver_pid() is None:
             return f"Silent: {not_started() if start else asleep()}" + note
         where = "your computer, through SSH" if current == "remote" else "the receiver"
