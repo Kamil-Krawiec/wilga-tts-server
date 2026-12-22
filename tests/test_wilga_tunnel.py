@@ -3,6 +3,7 @@
 Where OpenSSH's server is installed these tests connect for real: an sshd of this user, on the
 loopback interface, with keys and settings of its own. The uvx and the player are stand-ins."""
 
+import functools
 import getpass
 import json
 import os
@@ -230,6 +231,70 @@ def test_a_shutdown_holds_while_connected_until_the_user_starts_wilga(vps, mac):
     until(lambda: len(vps.sockets()) == 2)
     vps.says("Znowu działa.")
     until(lambda: mac.lines("spoken") == ["Wilga działa.", "shop api: Znowu działa."])
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "StdinNull yes",
+        "ForkAfterAuthentication yes",
+        "SessionType none",
+        "SessionType subsystem",
+        "ClearAllForwardings yes",
+        "RequestTTY force",
+        "RemoteCommand sleep 1",
+    ],
+)
+def test_settings_of_the_user_do_not_break_the_tunnel(vps, mac, setting):  # noqa: F811
+    """The user's own ssh may need them; here only the voice connection reads them."""
+    probe = ["ssh", "-F", "none", "-o", setting.replace(" ", "=", 1), "-G", "x"]
+    if b"Bad configuration" in subprocess.run(probe, capture_output=True).stderr:
+        pytest.skip("this OpenSSH does not know the setting")
+    ssh = vps.connect()  # it has read its settings when it runs LocalCommand
+    until(vps.followers)
+    vps.config.write_text(f"{setting}\n" + vps.config.read_text())
+    until(vps.sockets)
+    time.sleep(1.5)
+    assert len(vps.sockets()) == len(vps.tunnels()) == 1
+    ssh.kill()
+    until(lambda: not vps.followers() and not vps.tunnels() and not vps.sockets(), seconds=5)
+
+
+def test_the_tunnel_asks_nothing_about_the_agent(vps, mac):  # noqa: F811
+    ask, agent = mac.home / "ask", mac.home / "agent"
+    ask.write_text(f"#!/bin/sh\necho asked >> {mac.home}/asked\n")
+    ask.chmod(0o755)
+    vps.open.append(subprocess.Popen(["ssh-agent", "-D", "-a", agent], stdout=subprocess.PIPE))
+    until(agent.exists)
+    settings = vps.config.read_text().replace("IdentityAgent none", f"IdentityAgent {agent}")
+    vps.config.write_text(settings)
+    mac.env = functools.partial(mac.env, SSH_ASKPASS=str(ask), SSH_ASKPASS_REQUIRE="force")
+    vps.connect()
+    until(vps.followers)
+    vps.config.write_text("AddKeysToAgent ask\n" + settings)
+    until(vps.sockets)
+    assert not mac.lines("asked")
+
+
+@pidfd
+def test_an_old_openssh_gets_no_settings_it_does_not_know(mac):  # noqa: F811
+    """A stand-in for OpenSSH before 8.7: there an unknown setting is an error."""
+    fake = mac.home / "tools/ssh"
+    fake.write_text(
+        f'#!/bin/sh\ncase "$*" in *StdinNull*) exit 255;; esac\necho "$@" >> {mac.home}/ran\n'
+    )
+    fake.chmod(0o755)
+    script = mac.base / "bin/wilga-ssh"
+    text = script.read_text().replace('"/usr/bin/ssh"', f'"{fake}"')
+    script.write_text(text.replace("SETTLE = 3 ", "SETTLE = 0 "))
+    (mac.base / "home-vps").write_text(str(mac.home))
+    (mac.base / "home-vps").chmod(0o600)
+    ssh = subprocess.Popen(["ssh", "-c", "read x"], executable="/bin/sh", stdin=subprocess.PIPE)
+    follow = [str(mac.base / "bin/wilga"), "ssh", "--follow", str(ssh.pid), "vps"]
+    subprocess.run(follow, env=mac.env(), timeout=15)
+    ssh.communicate()
+    (ran,) = mac.lines("ran")
+    assert "BatchMode=yes" in ran and "cat >/dev/null" in ran
 
 
 def crash(mac):  # noqa: F811

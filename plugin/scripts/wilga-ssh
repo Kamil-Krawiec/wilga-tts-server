@@ -22,7 +22,8 @@ SETTLE = 3  # seconds; git and rsync are done by then and need no voice
 WORKED = 20  # a tunnel that lasted this long did connect
 RETRY = 10  # seconds between attempts, once a tunnel did connect
 CALM = 60  # seconds a receiver started after a crash must last to be started once more
-QUIET = "-o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR".split()
+QUIET = "-o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR -o AddKeysToAgent=no".split()
+PLAIN = "-o StdinNull=no -o ForkAfterAuthentication=no -o SessionType=default".split()
 
 
 def command(host):
@@ -68,6 +69,8 @@ def command(host):
         "PermitLocalCommand=no",
         "-o",
         "RemoteCommand=none",
+        "-o",
+        "ClearAllForwardings=no",
         "-o",
         "ExitOnForwardFailure=yes",
         "-o",
@@ -133,6 +136,9 @@ def follow(pid, host):
         return
     if found[1] != "1":
         ended = watch(pid, int(found[1]))
+    # Settings of the user that would end the tunnel; before OpenSSH 8.7 they are an error.
+    known = ["/usr/bin/ssh", "-F", "/dev/null", *PLAIN, "-G", "x"]
+    plain = [] if subprocess.run(known, capture_output=True).returncode else PLAIN
     worked, revived = False, float("-inf")
     if ended(SETTLE):
         return
@@ -145,7 +151,7 @@ def follow(pid, host):
         args = command(host)
         remote = args[args.index("-R") + 1].split(":")[0]
         # Not -N but a command that ends with our end of its stdin, even when we are killed.
-        args[1:2] = QUIET
+        args[1:2] = QUIET + plain
         args.append(f"cat >/dev/null; rm -f {remote}")
         began = time.monotonic()
         tunnel = subprocess.Popen(args, stdin=subprocess.PIPE)
