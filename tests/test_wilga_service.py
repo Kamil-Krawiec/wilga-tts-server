@@ -737,6 +737,18 @@ def test_wilga_ssh_says_when_wilga_does_not_run(mac):
     assert result.returncode != 0 and "Wilga is not running here." in result.stderr
 
 
+def test_wilga_ssh_opens_no_tunnel_to_a_crashed_receiver(mac):
+    mac.command("on")
+    until(lambda: mac.state() == "ready")
+    assert "Remote HOME" in mac.wilga("ssh", "vps").stdout  # it runs: the next step
+    os.kill(int((mac.base / "receiver.lock").read_text()), signal.SIGKILL)
+    until(lambda: not mac.processes())
+    assert (mac.base / "play.sock").exists()  # stale
+    result = mac.wilga("ssh", "vps")
+    assert result.returncode != 0 and "Wilga is not running here." in result.stderr
+    assert result.stdout == "" and not list(mac.base.glob("tunnel-*"))
+
+
 def test_the_docs_name_the_idle_time():
     text = (PLUGIN / "scripts/wilga-say").read_text()
     (minutes,) = re.findall(r"^IDLE = (\d+) \* 60", text, flags=re.M)
