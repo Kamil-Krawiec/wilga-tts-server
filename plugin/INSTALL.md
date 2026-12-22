@@ -138,11 +138,11 @@ Go on when the first prints nothing (`controlpath none` is fine) and the second 
 (umask 077; printf %s REMOTE_HOME > ~/.wilga/home-ALIAS)
 ```
 
-**Show the difference.** Keep a copy of the config, and make the change in a second copy:
+**Show the difference.** `~/.ssh/config.before-wilga` keeps the config as it was before Wilga's first change: the first line never overwrites it. Make each change in a copy, `NEW`; `OLD` is the config right before this change.
 
 ```sh
-cp -p ~/.ssh/config ~/.ssh/config.before-wilga
-new=$(mktemp -d)/config; cp ~/.ssh/config "$new"; echo "NEW=$new"
+[ -e ~/.ssh/config.before-wilga ] || cp -p ~/.ssh/config ~/.ssh/config.before-wilga
+dir=$(mktemp -d); cp ~/.ssh/config "$dir/old"; cp ~/.ssh/config "$dir/new"; echo "OLD=$dir/old NEW=$dir/new"
 ```
 
 In `NEW`, add these two lines at the end of the block of `ALIAS`, together and in this order. If there is no such block, make one with the user.
@@ -165,7 +165,7 @@ cp NEW ~/.ssh/config
 ssh -G -T ALIAS | grep -iE '^(permitlocalcommand|localcommand|controlpath) '
 ```
 
-It must show `permitlocalcommand yes` and the Wilga line, and no `controlpath` path. If not, an earlier block wins: tell the user and offer `cp ~/.ssh/config.before-wilga ~/.ssh/config`.
+It must show `permitlocalcommand yes` and the Wilga line, and no `controlpath` path. If not, an earlier block wins: tell the user and offer `cp OLD ~/.ssh/config`, which undoes this change and nothing else.
 
 **Connect again.** The user closes every VS Code window of `ALIAS` and connects again (without VS Code: a new `ssh ALIAS`). A few seconds later:
 
@@ -204,7 +204,7 @@ The voice connection runs in the background and cannot ask for a passphrase. You
 - **On the VPS** it is the same, in a new conversation there. With the two lines of step 5, the voice works while their SSH connection is open and comes back when it does; without them, while the terminal with `wilga ssh` is open. What is said while there is no connection is not read later.
 - More is on the [user page](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/REF/docs/live-voice.md).
 
-Delete the temporary folders you made. If you changed `~/.ssh/config`, say where the copy `~/.ssh/config.before-wilga` is.
+Delete the temporary folders you made. If you changed `~/.ssh/config`, say that `~/.ssh/config.before-wilga` holds it as it was before Wilga's first change.
 
 ## Update
 
@@ -233,7 +233,7 @@ Do steps 1 to 3 again with the new guide, **first on the computer with the speak
     After the yes: `cp NEW ~/.ssh/config`. The plan does not look into files that the config includes: check them with `grep -n 'wilga ssh --follow'`. Other lines from step 5, such as `ControlPath none`, go only if the user wants that.
 4. Run the plans again with `--apply`, first on the VPS. On the computer with the speakers this also closes the voice connections.
 5. Remove the plugin: `CLAUDE plugin marketplace remove NAME`, with the name from step 1, on each machine.
-6. Pass on what is left for the user, such as the saved permission in `/permissions` and the copy `~/.ssh/config.before-wilga`. Open conversations keep a small `wilga-say --mcp` process until they are closed. Do not delete anything else.
+6. Pass on what is left for the user, such as the saved permission in `/permissions` and the copy `~/.ssh/config.before-wilga` (copying it back would also drop what was added to the config since). Open conversations keep a small `wilga-say --mcp` process until they are closed. Do not delete anything else.
 
 ## Only the VPS
 
