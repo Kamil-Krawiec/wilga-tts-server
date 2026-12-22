@@ -5,28 +5,22 @@ Hooks and commands run as Claude Code runs them, from hooks.json and the command
 plays the receiver, so nothing plays and no server is needed.
 """
 
-import importlib.machinery
-import importlib.util
 import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
 
 import pytest
+from test_wilga_receive import serve_unix
+from test_wilga_say import say
 
 PLUGIN = Path(__file__).parent.parent / "plugin"
 SCRIPT = PLUGIN / "scripts" / "wilga-say"
-loader = importlib.machinery.SourceFileLoader("wilga_say_live", str(SCRIPT))
-spec = importlib.util.spec_from_loader("wilga_say_live", loader)
-say = importlib.util.module_from_spec(spec)
-loader.exec_module(say)
 
 SESSION = "0d3c5a52-1f43-4c1f-9b8e-2f1c7a3e9b10"
 HOOKS = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]
@@ -44,23 +38,9 @@ def home():
 @pytest.fixture
 def receiver(home):
     """A stand-in receiver at ~/.wilga/play.sock: the frames it got; it answers `status`."""
-    frames, server = Frames(), socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(str(home / "play.sock"))
-    server.listen(8)
-
-    def run():
-        while True:
-            try:
-                conn, _ = server.accept()
-            except OSError:
-                return
-            with conn:
-                conn.sendall(b" ")
-                frames.append(json.loads(conn.recv(4096)))
-                answer = frames.answer or {"status": frames.status}
-                conn.sendall(json.dumps(answer).encode() + b"\n")
-
-    threading.Thread(target=run, daemon=True).start()
+    frames = Frames()
+    answer = lambda: frames.answer or {"status": frames.status}  # noqa: E731
+    server = serve_unix(home / "play.sock", frames, answer)
     yield frames
     server.close()
 

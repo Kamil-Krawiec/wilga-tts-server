@@ -179,6 +179,7 @@ def test_mute_toggles_for_every_session():
 class FakeServer(BaseHTTPRequestHandler):
     requests: list = []
     delay = 0.0
+    answer = WAV
     status, detail = 200, ""  # an error status answers {"detail": detail} as the server does
 
     def do_POST(self):  # noqa: N802
@@ -193,7 +194,11 @@ class FakeServer(BaseHTTPRequestHandler):
             return
         self.send_header("Content-Type", "audio/wav")
         self.end_headers()
-        self.wfile.write(WAV)
+        self.wfile.write(self.answer)
+
+    def do_GET(self):  # noqa: N802
+        self.send_response(200)
+        self.end_headers()
 
     def log_message(self, *args):
         pass
@@ -202,7 +207,7 @@ class FakeServer(BaseHTTPRequestHandler):
 @pytest.fixture
 def server():
     FakeServer.requests, FakeServer.delay = [], 0.0
-    FakeServer.status, FakeServer.detail = 200, ""
+    FakeServer.status, FakeServer.detail, FakeServer.answer = 200, "", WAV
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), FakeServer)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_port}"

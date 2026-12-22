@@ -5,37 +5,25 @@ server and a fake player, and a thread plays sshd's part for a remote forward. N
 no Wilga, no TCP listener.
 """
 
+# ruff: noqa: F811 (the `server` fixture)
 import contextlib
 import fcntl
-import importlib.machinery
-import importlib.util
 import json
 import os
 import shutil
 import signal
 import socket
-import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from test_wilga_say import WAV, FakeServer, say, server  # noqa: F401
 
 SCRIPT = Path(__file__).parent.parent / "plugin" / "scripts" / "wilga-say"
-loader = importlib.machinery.SourceFileLoader("wilga_say_receive", str(SCRIPT))
-spec = importlib.util.spec_from_loader("wilga_say_receive", loader)
-say = importlib.util.module_from_spec(spec)
-loader.exec_module(say)
-
-WAV = (
-    struct.pack("<4sI4s4sIHHI", b"RIFF", 2**32 - 1, b"WAVE", b"fmt ", 16, 1, 1, 24000)
-    + struct.pack("<IHH4sI", 48000, 2, 16, b"data", 2**32 - 1)
-    + bytes(200)
-)
 
 
 @pytest.fixture
@@ -351,7 +339,7 @@ def test_no_signal_goes_to_a_stranger(home, stranger):
 # The client side: which socket, and when it may play itself.
 
 
-def serve_unix(path, answer=b'{"status": "queued"}\n', frames=None):
+def serve_unix(path, frames=None, answer=lambda: {"status": "queued"}):
     """A stand-in receiver at `path` that records frames; returns the listening socket."""
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(path))
@@ -368,7 +356,7 @@ def serve_unix(path, answer=b'{"status": "queued"}\n', frames=None):
                 data = conn.recv(4096)
                 if frames is not None:
                     frames.append(json.loads(data))
-                conn.sendall(answer)
+                conn.sendall(json.dumps(answer()).encode() + b"\n")
 
     threading.Thread(target=run, daemon=True).start()
     return server
@@ -470,7 +458,7 @@ def test_text_that_comes_after_the_deadline_is_not_played(receiver, home):
             sock.sendall(json.dumps(item()).encode() + b"\n")
     assert say.send(item(text="Świeże.", source="b"))["status"] == "queued"
     assert lines(receiver[1], 1) == ["played"]
-    assert [body["input"] for _, body in FakeServer.requests] == ["Świeże."]
+    assert [body["input"] for *_, body in FakeServer.requests] == ["Świeże."]
 
 
 def test_a_silent_receiver_costs_at_most_the_send_timeout(home, monkeypatch):
@@ -581,40 +569,6 @@ def test_printed_urls_keep_no_credentials():
 # The real receiver, end to end.
 
 
-class FakeServer(BaseHTTPRequestHandler):
-    requests: list = []
-    delay = 0.0
-    code = 200
-    answer = WAV
-
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        FakeServer.requests.append((self.headers.get("Authorization"), body))
-        time.sleep(FakeServer.delay)
-        self.send_response(FakeServer.code)
-        self.send_header("Content-Type", "audio/wav")
-        self.send_header("Content-Length", str(len(FakeServer.answer)))
-        self.end_headers()
-        self.wfile.write(FakeServer.answer)
-
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-
-    def log_message(self, *args):
-        pass
-
-
-@pytest.fixture
-def server():
-    FakeServer.requests, FakeServer.delay = [], 0.0
-    FakeServer.code, FakeServer.answer = 200, WAV
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), FakeServer)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{httpd.server_port}"
-    httpd.shutdown()
-
-
 @pytest.fixture
 def receiver(home, server):
     """The real `--listen` with a fake player that logs what it played; (process, log)."""
@@ -683,7 +637,7 @@ def test_text_goes_in_and_the_receiver_holds_the_key(receiver, home):
     _, log, _ = receiver
     assert say.send(item(text="Mam przyczynę."))["status"] == "queued"
     assert lines(log, 1) == ["played"]
-    auth, body = FakeServer.requests[0]
+    _, auth, body = FakeServer.requests[0]
     assert auth == "Bearer server-key"
     assert (body["input"], body["voice"]) == ("Mam przyczynę.", "marta")
 
@@ -725,7 +679,7 @@ def test_a_broken_answer_does_not_stop_the_receiver(receiver):
 
 
 def test_a_refused_key_is_named_in_the_test(receiver):
-    FakeServer.code, FakeServer.answer = 401, b'{"detail": "Invalid API key"}'
+    FakeServer.status, FakeServer.detail = 401, "Invalid API key"
     answer = say.send(item("test", "Wilga działa."), wait=10)
     assert answer == {"status": "unavailable", "reason": "auth"}
     assert "server-key" not in json.dumps(answer)
@@ -880,7 +834,7 @@ def test_a_remote_session_reaches_the_receiver_through_a_forward(receiver, home,
         say.HOME = home
         forward.close()
     assert lines(log, 1) == ["played"]
-    body = FakeServer.requests[0][1]
+    body = FakeServer.requests[0][2]
     assert (body["input"], body["voice"]) == (line, voice)
 
 
