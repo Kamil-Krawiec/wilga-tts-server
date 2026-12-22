@@ -5,7 +5,7 @@ You are a coding agent. Your user asked you to install, update, reconnect or uni
 ## Rules
 
 - Talk in the user's language. Say in one sentence what you are about to do. Do not make them run commands you can run yourself.
-- Show a plan and wait for a clear yes before you change anything, on any machine. The checks in step 1 change nothing.
+- Show a plan and wait for a clear yes before you change anything, on any machine. The checks in step 1 change nothing. Only a reconnection needs no plan: the request is the yes.
 - Never give yourself permissions, never edit permission or SSH settings, never turn off a sandbox for good. If your client asks to approve a command, let the user decide.
 - Never ask for a password or key in the chat, and never print keys or whole environments.
 - If something is not covered here or fails twice, stop and tell the user what you saw.
@@ -80,7 +80,7 @@ python3 -I DIR/wilga-setup local     # on the computer with the speakers
 python3 -I DIR/wilga-setup remote    # on the VPS
 ```
 
-Tell the user in a few lines, for each machine: what you install and where, what step 3 replaces, the downloads (about 270 MB, only on the computer with the speakers), and that it runs in the background only while needed. Add:
+Tell the user in a few lines, for each machine: what you install and where, what step 3 replaces, the downloads (about 270 MB for the server and the voices, only on the computer with the speakers), and that it runs in the background only while needed. Add:
 
 - The Wilga voices are for **non-commercial use only** (CC BY-NC 4.0).
 - Claude Code stays silent in every conversation until the user types `/wilga:on` in it. During the installation it warns that a hook reads every prompt: the hook notes only whether you write in Polish or English, never the text.
@@ -169,7 +169,7 @@ Do the installation again with the new guide. Setup replaces its own files. Afte
 
 ## Reconnect the VPS
 
-Run `~/.wilga/bin/wilga test`, then step 5. The address of the VPS and its `HOME` are saved in `~/.wilga/home-ALIAS`.
+`ALIAS` is in the name of the file `~/.wilga/home-ALIAS`, and `REMOTE_HOME` is its content. Run `~/.wilga/bin/wilga test`, then step 5.
 
 ## Uninstall
 
@@ -184,7 +184,7 @@ Run `~/.wilga/bin/wilga test`, then step 5. The address of the VPS and its `HOME
 3. Close the connections. For each file `~/.wilga/tunnel-NUMBER`, check with `ps -o command= -p NUMBER` that it is `ssh` with `.wilga/play.sock`, then `kill NUMBER`.
 4. Run the plans again with `--apply`, first on the VPS.
 5. Remove the plugin: `CLAUDE plugin marketplace remove NAME`, with the name from step 1, on each machine. In Codex or Antigravity: `codex mcp remove wilga` or `agy mcp remove wilga`, and delete the "Wilga voice" section you find in the file from step 3.
-6. Pass on what is left for the user, such as the saved permission in `/permissions`. Do not delete anything else.
+6. Pass on what is left for the user, such as the saved permission in `/permissions`. Open conversations keep a small `wilga-say --mcp` process until they are closed. Do not delete anything else.
 
 ## Only the VPS
 

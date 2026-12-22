@@ -62,9 +62,16 @@ You can ask your agent to change this. These variables go where the agent runs, 
 
 `WILGA_LANGUAGE` decides first. Without it, a single voice also sets the language: `emma` alone means English only. A very short or mixed sentence can get the wrong voice; a fixed language prevents that.
 
-## Update or uninstall
+## Update, reconnect or uninstall
 
 **Update:** paste the installation prompt of the new version.
+
+**Reconnect a VPS** after sleep, a restart or a network failure. Paste this on the computer with the speakers:
+
+```text
+Reconnect Wilga to my VPS. Download this guide with curl, read all of it and follow its part about reconnecting:
+https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/v0.5.0-beta.1/plugin/INSTALL.md
+```
 
 **Uninstall:** paste this on the computer with the speakers:
 
@@ -83,7 +90,7 @@ Start with `/wilga:test` and `/wilga:status`. They usually name the reason.
 |---|---|
 | No `/wilga:` commands | Open a new conversation. The plugin must be installed on the machine where the agent runs. A company policy can block plugins. |
 | Wilga does not start | `/wilga:status` shows why. The log is `~/.wilga/service.log`; it holds no spoken text and no keys. |
-| Silence from a VPS | The connection ends after sleep, a restart or a network failure. Ask the agent on your computer: "Reconnect Wilga to my VPS", with the address of the guide above. |
+| Silence from a VPS | [Reconnect it](#update-reconnect-or-uninstall). |
 | You declined the permission | Type `/wilga:test`. If you saved a rule that denies the tool, first remove it in `/permissions`. |
 | "Not spoken" although `/wilga:status` says "This conversation: on" | The plugin's hooks do not run (check `/hooks`), or the app does not identify the tool call. Wilga then stays silent on purpose. |
 | `/wilga:status` has no "This conversation" line | The app does not tell the plugin which conversation it is, so Wilga stays silent. Please report the app and its version. |
