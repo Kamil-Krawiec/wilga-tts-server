@@ -375,8 +375,13 @@ def recognised(path):
     if not mine(path):
         return False
     content = CONTENT.get(f"{folder}/{path.name}") or CONTENT.get(folder)
-    with path.open("rb") as file:
-        return content is None or re.match(content, file.read(4096)) is not None
+    if content is None:  # known by its name, so it is not opened
+        return True
+    try:
+        with path.open("rb") as file:
+            return re.match(content, file.read(4096)) is not None
+    except OSError:  # it cannot be read, so it cannot be recognised: it stays
+        return False
 
 
 def wilga_files():
@@ -386,8 +391,13 @@ def wilga_files():
         return files, folders, other
     for path in sorted(BASE.iterdir()):
         if path.name in NAMES and mine(path, stat.S_ISDIR):
+            try:
+                inside = sorted(path.iterdir())
+            except OSError:  # it cannot be listed: it stays whole
+                other.append(path)
+                continue
             folders.append(path)
-            for inner in sorted(path.iterdir()):
+            for inner in inside:
                 (files if recognised(inner) else other).append(inner)
         elif path.name == "play.sock" and mine(path, stat.S_ISSOCK) or recognised(path):
             files.append(path)
@@ -408,7 +418,8 @@ def state_files():
     clips = [p for p in sorted(folder.glob("tmp*.wav")) if mine(p)]
     lock = folder / "lock"
     if mine(lock):
-        if held(lock) is not None:  # a narrator speaks right now
+        # No narrator can open a lock nobody can read, so none takes it.
+        if os.access(lock, os.R_OK) and held(lock) is not None:  # a narrator speaks right now
             return folder, [], None
         clips.append(lock)
     return folder, clips, folder / "muted" if mine(folder / "muted") else None
@@ -555,8 +566,16 @@ def uninstall(apply, models):
         sys.exit("HOME must be your own home folder. Nothing was changed.")
     if os.path.lexists(BASE) and not mine(BASE, stat.S_ISDIR):
         sys.exit(f"{BASE} is not a folder of yours (a link?). Nothing was changed.")
-    remote = mine(ROLE) and ROLE.read_text(errors="replace").strip() == "remote"
+    remote = False
+    with contextlib.suppress(OSError):
+        remote = mine(ROLE) and ROLE.read_text(errors="replace").strip() == "remote"
+    # A lock nobody can read cannot be asked whether its process runs.
+    paths = [BASE / name for name in LOCKS]
+    blind = [path for path in paths if mine(path) and not os.access(path, os.R_OK)]
+    unknown = [f"Cannot read {path}, so cannot tell whether Wilga runs." for path in blind]
     if apply and mine(BASE, stat.S_ISDIR):
+        if blind:
+            sys.exit(f"{unknown[0]} Nothing was changed. Run chmod u+r on it, then repeat.")
         stop_for_good()
     files, folders, other = wilga_files()
     state, clips, mute = state_files()
@@ -567,7 +586,9 @@ def uninstall(apply, models):
     removable = [*files, *clips, *([LINK] if link else [])]
 
     if not apply:
-        pid, group = held(BASE / "receiver.lock"), held(BASE / "server.lock")
+        for line in unknown:
+            print(f"{line} Run chmod u+r on it before --apply.")
+        pid, group = (None if path in blind else held(path) for path in paths)
         if pid is not None:
             print(f"Stop the receiver (process {pid}).")
         if group is not None:

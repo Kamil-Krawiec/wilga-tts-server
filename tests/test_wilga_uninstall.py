@@ -193,6 +193,49 @@ def test_unknown_files_and_links_stay_and_are_listed(home):
     assert not (base / "role").exists() and not (base / "bin/wilga").exists()
 
 
+ROOT = pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file, so chmod 0000 hides none")
+
+
+@ROOT
+def test_unreadable_files_do_not_stop_the_uninstall(home):
+    """A file known by its content stays and is listed; one known by its name goes."""
+    base = used(home)
+    checked = [base / "on" / SESSION, base / "lang" / SESSION, base / "bin/wilga-say"]
+    named = [base / name for name in ("status.json", "role", "home-vps", "play.sock")]
+    named.append(home / ".local/state/wilga-say/lock")
+    folder = base / "grant"
+    for path in [*checked, *named, folder]:
+        path.chmod(0)
+    try:
+        plan = wilga(home, "uninstall")
+        assert plan.returncode == 0, plan.stderr
+        for path in [*checked, folder]:
+            assert f"Keep {path}: not recognised as Wilga's." in plan.stdout
+        for path in named:
+            assert f"Remove {path}\n" in plan.stdout
+        result = wilga(home, "uninstall", "--apply")
+        assert result.returncode == 0, result.stderr
+        assert all(os.path.lexists(path) for path in [*checked, folder])
+        assert not any(os.path.lexists(path) for path in named)
+    finally:
+        folder.chmod(0o700)
+
+
+@ROOT
+@pytest.mark.parametrize("name", ["receiver.lock", "server.lock"])
+def test_an_unreadable_lock_stops_apply_before_it_changes_anything(home, name):
+    """Without the lock nobody can tell whether Wilga runs, so nothing is removed."""
+    base = used(home)
+    (base / name).chmod(0)
+    plan = wilga(home, "uninstall")
+    assert plan.returncode == 0, plan.stderr
+    assert f"Cannot read {base / name}" in plan.stdout and "repeat with --apply" in plan.stdout
+    before = tree(home)
+    result = wilga(home, "uninstall", "--apply")
+    assert result.returncode == 1 and tree(home) == before
+    assert f"Cannot read {base / name}" in result.stderr and "Nothing was changed" in result.stderr
+
+
 @pytest.mark.parametrize("target", ["elsewhere", None])
 def test_a_launcher_that_is_not_ours_stays(home, target):
     used(home)
