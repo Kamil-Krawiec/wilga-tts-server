@@ -1779,12 +1779,12 @@ def detach() -> bool:
 
 def deliver(kind: str, text: str, cwd: str, session: str | None) -> None:
     """Send to the receiver; outside Claude Code's per-conversation voice, play here when no
-    receiver answers and this machine may play."""
+    receiver answers, as in v0.4 also over SSH, unless this machine is set up as remote."""
     spoken = None  # Codex and manual use: as in v0.4, the fixed language or Polish
     if session:
         spoken = spoken_language("" if kind == "permission" else text, session)
     sent = say_aloud(frame(kind, text, cwd, source_of(session), spoken), bool(level(session)))
-    if sent["status"] == "unavailable" and session is None and direct_allowed():
+    if sent["status"] == "unavailable" and session is None and role() in ("local", None):
         if is_wav(audio := fetch(text, voice(cwd))):
             play(audio)
 

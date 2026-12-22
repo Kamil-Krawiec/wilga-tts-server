@@ -341,6 +341,26 @@ def test_muted_says_nothing(tmp_path, server, player):
     assert code == 0 and not FakeServer.requests and not log.exists()
 
 
+@pytest.mark.parametrize("args", [[json.dumps(CODEX)], ["Gotowe."]], ids=["notify", "text"])
+@pytest.mark.parametrize(("role", "plays"), [(None, True), ("remote", False), ("speakers", False)])
+def test_over_ssh_notify_and_text_play_unless_set_up_as_remote(
+    tmp_path, server, player, args, role, plays
+):
+    """As in v0.4 they play where the script runs; a remote or unreadable role stays silent."""
+    bin_dir, log = player
+    if role:
+        (tmp_path / ".wilga").mkdir(mode=0o700)
+        (tmp_path / ".wilga/role").write_text(role)
+    ssh = "10.0.0.1 5000 10.0.0.2 22"
+    code, _ = run(tmp_path, args, PATH=str(bin_dir), WILGA_URL=server, SSH_CONNECTION=ssh)
+    assert code == 0
+    if plays:
+        wait_for(log, 1)
+    else:
+        time.sleep(1)
+        assert not FakeServer.requests and not log.exists()
+
+
 def closed_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
