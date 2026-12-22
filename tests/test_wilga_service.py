@@ -112,15 +112,17 @@ class Computer:
         }
         return self.sh(HOOKS["Stop"][0]["hooks"][0]["command"], payload, session=session, **env)
 
-    def tool(self, text):
+    def tool(self, text, **env):
         """The agent calls wilga_say, through the PreToolUse hook; returns the tool's answer."""
         (gate,) = [hook["command"] for hook in HOOKS["PreToolUse"][0]["hooks"]]
         call = {"text": text}
-        self.sh(gate, {"session_id": SESSION, "tool_use_id": "toolu_01A", "tool_input": call})
+        self.sh(
+            gate, {"session_id": SESSION, "tool_use_id": "toolu_01A", "tool_input": call}, **env
+        )
         request = {"name": "wilga_say", "arguments": call}
         request["_meta"] = {"claudecode/toolUseId": "toolu_01A"}
         line = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": request}
-        return self.sh(f"python3 {PLUGIN}/scripts/wilga-say --mcp", line)
+        return self.sh(f"python3 {PLUGIN}/scripts/wilga-say --mcp", line, **env)
 
     def lines(self, name):
         path = self.home / name

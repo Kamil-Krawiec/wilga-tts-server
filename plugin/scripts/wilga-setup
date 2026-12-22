@@ -337,7 +337,7 @@ LOCKS = {  # what the process named in each lock file must look like
 }
 NAMES = {  # ~/.wilga/<name>: what the name must look like
     "": r"role|off|(receiver|server)\.lock|status\.json|\.status-\d+|service\.log|tunnel-\d+"
-    r"|home-[A-Za-z0-9][A-Za-z0-9._-]*",
+    r"|(home|ssh)-[A-Za-z0-9][A-Za-z0-9._-]*",
     "bin": r"wilga|wilga-(say|setup|ssh)",
     "sock": r"live-[0-9a-f]{8}\.sock",
     "on": r"[A-Za-z0-9_-]{1,64}",
@@ -647,15 +647,16 @@ SECRET = re.compile(r"CLAUDE|ANTHROPIC|KEY|TOKEN|SECRET|PASSW|CREDENTIAL")
 PER_CHAT = {f"WILGA_{name}" for name in ("HOME", "URL", "VOICE", "LANGUAGE", "MUTE", "EVENTS")}
 
 
-def service():
+def service(light):
     """Become the background receiver, without the secrets and settings of the conversation that
-    happened to start it: it serves every conversation."""
+    happened to start it: it serves every conversation. `light`: no server before a sentence."""
     private_dir(BASE)
     if role() != "local":
         sys.exit("Run setup local or both on the listening computer first.")
     dropped = {name for name in os.environ if SECRET.search(name.upper())} | PER_CHAT
     env = {name: value for name, value in os.environ.items() if name not in dropped}
     command = [sys.executable, "-I", str(BIN / "wilga-say"), "--listen", "--service"]
+    command += ["--light"] if light else []
     os.execve(sys.executable, command, env)
 
 
@@ -702,9 +703,12 @@ def main():
     for mode in ("local", "remote", "both"):
         commands.add_parser(mode).add_argument("--apply", action="store_true")
     commands.add_parser("start").add_argument("--existing", action="store_true")
-    for action in (shutdown, service, serve):
+    for action in (shutdown, serve):
         commands.add_parser(action.__name__).set_defaults(run=action)
-    commands.add_parser("ssh").add_argument("host")
+    commands.add_parser("service").add_argument("--light", action="store_true")
+    connect = commands.add_parser("ssh")
+    connect.add_argument("host")
+    connect.add_argument("--follow", metavar="PID", help="for LocalCommand in ~/.ssh/config")
     remove = commands.add_parser("uninstall")
     remove.add_argument("--apply", action="store_true")
     remove.add_argument("--models", action="store_true", help="also the downloaded voice models")
@@ -721,7 +725,10 @@ def main():
     if args.action == "ssh":
         private_dir(BASE)
         private_dir(BIN)
-        os.execv(sys.executable, [sys.executable, "-I", str(BIN / "wilga-ssh"), args.host])
+        follow = ["--follow", args.follow] if args.follow else []
+        os.execv(sys.executable, [sys.executable, "-I", str(BIN / "wilga-ssh"), *follow, args.host])
+    elif args.action == "service":
+        service(args.light)
     elif args.action == "start":
         try:
             start(args.existing)

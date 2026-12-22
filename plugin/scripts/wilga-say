@@ -588,10 +588,11 @@ def service_problem() -> str:
     return f"Wilga could not start its server. {state.get('problem') or last_log_line()}".strip()
 
 
-def last_log_line() -> str:
-    """Why the background receiver ended; its log never holds spoken text or keys."""
+def last_log_line(name: str = "service.log") -> str:
+    """Why the background receiver, or the ssh of a voice connection, ended; these logs never hold
+    spoken text or keys."""
     with contextlib.suppress(OSError):
-        opened = os.open(HOME / "service.log", os.O_RDONLY | os.O_NOFOLLOW)
+        opened = os.open(HOME / name, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(opened, errors="replace") as log:
             lines = log.read().split("\n")
         text = next((line for line in reversed(lines) if line.strip()), "")
@@ -610,15 +611,15 @@ def command_of(pid: int | str) -> str | None:
         return None
 
 
-def tunnel_open() -> bool:
-    """Whether a `wilga ssh` started on this computer still runs."""
+def tunnel_open(host: str = "") -> bool:
+    """Whether a voice connection (to `host`) that `wilga ssh` opened here still runs."""
     found = False
     for path in HOME.glob("tunnel-*"):
         command = command_of(path.name[7:])
         if command is None:
             return True  # cannot tell: stay, the server is stopped anyway
         if f":{HOME / 'play.sock'}" in command:
-            found = True
+            found = found or not host or f" -- {host} " in command.replace("\n", " ")
         else:
             with contextlib.suppress(OSError):
                 path.unlink()
@@ -1090,10 +1091,11 @@ class Receiver:
     """One queue for every agent: one clip plays, at most MAX_PENDING wait, newest first within
     a kind, urgent kinds first. Text stays in memory only."""
 
-    def __init__(self, url: str, service: bool = False) -> None:
+    def __init__(self, url: str, service: bool = False, light: bool = False) -> None:
         self.url = url
         self.engine = Engine(self.report) if service else None
-        self.closing = self.nudged = False
+        self.closing = False
+        self.nudged = not light  # else its server starts at once, before the first sentence
         self.lock = threading.Condition()
         self.reporting = threading.Lock()
         self.pending: list[dict] = []
@@ -1239,7 +1241,6 @@ class Receiver:
         return self.closing
 
     def work(self) -> None:
-        self.nudged = True  # the background server starts at once, before the first sentence
         while True:
             item = self.next(IDLE if self.engine else None)
             if self.nudged:
@@ -1341,10 +1342,11 @@ def parse(line: bytes | None) -> dict | None:
     return item
 
 
-def listen(service: bool = False, child: bool = False) -> int:
+def listen(service: bool = False, child: bool = False, light: bool = False) -> int:
     """`--listen`: run the receiver in the foreground until Ctrl+C. With `--service` it runs in
-    the background with a server of its own, until nobody speaks for a while. With `--child` it
-    ends when its stdin closes: then `wilga start`, which holds the other end, is gone."""
+    the background with a server of its own, until nobody speaks for a while; `--light` leaves
+    that server to the first sentence. With `--child` it ends when its stdin closes: then
+    `wilga start`, which holds the other end, is gone."""
     if not player():
         print("Wilga: no audio player found (afplay, paplay, aplay or ffplay).", flush=True)
         return 3
@@ -1382,7 +1384,7 @@ def listen(service: bool = False, child: bool = False) -> int:
             print(f"Wilga: {path} is not a socket of this user; remove it first.", flush=True)
             return 4
         path.unlink()  # the lock is ours, so no receiver uses it
-    receiver = Receiver(url, service)
+    receiver = Receiver(url, service, light)
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     old = os.umask(0o177)
     try:
@@ -1832,6 +1834,13 @@ def status() -> str:
             lines += [f"The server {no_voice(name)}" for name in state.get("missing", [])]
         else:
             lines.append(f"Receiver: not running. {asleep()}")
+        known = [*HOME.glob("home-*"), *HOME.glob("ssh-*")]  # what `wilga ssh` knows
+        for host in sorted({path.name.split("-", 1)[1] for path in known}):
+            why = "" if (up := tunnel_open(host)) else last_log_line(f"ssh-{host}")
+            lines.append(
+                f"Voice connection to {host}: {'open' if up else 'none'}."
+                + (f" {why} Check: ssh -o BatchMode=yes {host} true" if why else "")
+            )
     if problem := settings_problem():
         lines.append(problem)
     if session := session_id():
@@ -1879,8 +1888,8 @@ def main(argv: list[str]) -> None:
     if len(argv) == 1 and argv[0] in commands:
         print(commands[argv[0]]())
         return
-    if argv in (["--listen"], ["--listen", "--service"], ["--listen", "--child"]):
-        sys.exit(listen(service="--service" in argv, child="--child" in argv))
+    if argv[:1] == ["--listen"] and set(argv[1:]) <= {"--service", "--light", "--child"}:
+        sys.exit(listen("--service" in argv, "--child" in argv, "--light" in argv))
     if argv[:1] == ["--mcp"]:  # whatever follows: a registration's arguments are never spoken
         serve(sys.stdin, sys.stdout)
         return
