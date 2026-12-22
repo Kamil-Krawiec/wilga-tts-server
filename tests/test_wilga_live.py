@@ -140,15 +140,16 @@ def test_new_resumed_and_cleared_conversations_start_silent(home):
 
 
 @pytest.mark.parametrize("reason", ["clear", "resume", "logout", "prompt_input_exit", "other"])
-def test_a_conversation_that_ends_leaves_nothing_and_touches_no_other(home, reason):
-    folders = ("on", "lang", "test")
-    for folder in folders:
+def test_a_conversation_that_ends_is_silent_again_and_touches_no_other(home, reason):
+    folders = ("on", "test")
+    for folder in (*folders, "lang"):
         (home / folder).mkdir(mode=0o700)
         for session in (SESSION, "other"):
             (home / folder / session).write_text("normal")
     assert hook(home, "SessionEnd", {"hook_event_name": "SessionEnd", "reason": reason}) == ""
     for folder in folders:
         assert [path.name for path in (home / folder).iterdir()] == ["other"]
+    assert (home / "lang" / SESSION).exists()  # for when it is resumed
     hook(home, "SessionEnd", {"hook_event_name": "SessionEnd", "reason": reason})  # nothing left
 
 
@@ -476,6 +477,52 @@ def test_one_voice_keeps_a_polish_conversation_polish(home, receiver):
         ("Release 0.5.0.", POLISH_VOICE),
         ("Wilga działa.", say.voice(os.getcwd())),
     ]
+
+
+def test_two_conversations_at_once_keep_their_languages(home, receiver, monkeypatch):
+    """Messages take turns; each conversation also ends and is resumed with /wilga:on."""
+    env = {"WILGA_VOICE": "emma"}
+    chats = {
+        "polish": ("Dlaczego test nie przechodzi?", "dobra", "Potrzebuję Twojej", POLISH_VOICE),
+        "english": ("Why does the test fail?", "yes", "I need your permission", "emma"),
+    }
+
+    def each(step):
+        for chat, (question, short, request, voice) in chats.items():
+            monkeypatch.setattr(sys.modules[__name__], "SESSION", chat)
+            step(question, short, request, voice)
+
+    def speaks(question, short, request, voice):
+        for text in ("/wilga:on", "ok", short):
+            prompt(home, text, **env)
+        count = len(receiver)
+        ask_permission(home, **env)
+        receiver.wait(count + 1)
+        hook(home, "Stop", stop("🔊 Release 0.5.0."), **env)
+        first, last = receiver.wait(count + 2)[count:]
+        assert first["text"].startswith(request)
+        assert (first["voice"], last["voice"]) == (voice, voice)
+
+    each(lambda *_: command(home, "on", **env))
+    each(lambda question, *_: prompt(home, question, **env))
+    each(speaks)
+    each(lambda *_: hook(home, "SessionEnd", {"hook_event_name": "SessionEnd"}))
+    each(lambda *_: hook(home, "SessionStart", {"source": "resume"}))
+    each(lambda *_: command(home, "on", **env))
+    each(speaks)
+
+
+@pytest.mark.parametrize(
+    ("text", "language"), [("Napraw to", "Polish"), ("Why does it fail?", "English")]
+)
+def test_the_instruction_names_the_language_so_far(home, text, language):
+    """/wilga:on is English text: without this, agents answered it in English in a Polish chat."""
+    known = f"{say.FOLLOW} Until now they wrote in {language}."
+    assert "Until now" not in command(home, "on")
+    prompt(home, text)
+    assert known in command(home, "on")
+    assert known in hook(home, "SessionStart", {"source": "compact"})
+    assert "Until now" not in command(home, "on", WILGA_LANGUAGE="pl")
 
 
 def test_a_fixed_language_also_sets_the_permission_request(home, receiver):

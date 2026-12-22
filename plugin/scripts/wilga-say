@@ -138,8 +138,8 @@ the user. Then carry on with what you can do.
 }
 FOLLOW = (
     "Speak the language the user writes in now: Polish if their latest message is in Polish, "
-    "otherwise English. When they switch, switch with them. Keep one language per sentence you "
-    "speak: the voice follows the text."
+    "otherwise English. When they switch, switch with them; a command, a notice or a word such as "
+    '"ok" is no switch. Keep one language per sentence you speak: the voice follows the text.'
 )
 ALWAYS = "Speak in {language}, whatever language the user writes in."
 EAR = (
@@ -253,8 +253,8 @@ def context(cwd: str) -> str:
     return SUMMARY.format(language=LANGUAGES[default_language()])
 
 
-def instruction(level: str) -> str:
-    text = INSTRUCTION[level].format(language=language_rule(), tool=TOOL)
+def instruction(level: str, session: str) -> str:
+    text = INSTRUCTION[level].format(language=language_rule(session), tool=TOOL)
     return text + "\n" + EAR.format(tool=TOOL)
 
 
@@ -319,9 +319,11 @@ def spoken_language(text: str, session: str | None) -> str:
     return fixed_language() or detect(text) or last_language(session) or default_language()
 
 
-def language_rule() -> str:
-    fixed = fixed_language()
-    return ALWAYS.format(language=LANGUAGES[fixed]) if fixed else FOLLOW
+def language_rule(session: str | None = None) -> str:
+    if fixed := fixed_language():
+        return ALWAYS.format(language=LANGUAGES[fixed])
+    last = last_language(session)  # /wilga:on is English text and says nothing about the user
+    return FOLLOW + (f" Until now they wrote in {LANGUAGES[last]}." if last else "")
 
 
 def last_language(session: str | None) -> str | None:
@@ -478,7 +480,7 @@ def switch(new: str | None) -> str:
         lines.append("Note: the voice is muted for every session; /wilga:mute turns it back on.")
     elif note := start_for_user():
         lines.append(f"Note: {note}")
-    return "\n".join(lines) + "\n\n" + instruction(new)
+    return "\n".join(lines) + "\n\n" + instruction(new, session)
 
 
 # Wilga in the background.
@@ -699,16 +701,17 @@ def session_start(stdin: str) -> str:
         return ""
     if payload.get("source") == "compact":
         current = level(session)
-        return instruction(current) if current and not muted() else ""
+        return instruction(current, session) if current and not muted() else ""
     with contextlib.suppress(OSError):
         turn(None, session)
     return ""
 
 
 def session_end(stdin: str) -> None:
-    """The SessionEnd hook: forget this conversation. After a crash session_start does it."""
+    """The SessionEnd hook: the voice is off again; after a crash session_start does it. The
+    language stays noted: a resumed conversation goes on in it."""
     session = session_id((payload_of([], stdin) or {}).get("session_id"))
-    for folder in ("on", "lang", "test") if session else ():
+    for folder in ("on", "test") if session else ():
         with contextlib.suppress(OSError):
             (HOME / folder / session).unlink()
 
