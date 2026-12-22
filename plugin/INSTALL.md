@@ -249,13 +249,13 @@ For an agent on the VPS, when no agent on the user's own computer can reach it.
 
 1. Do steps 1 to 3 here with `remote`.
 2. Tell the user that their computer needs Wilga too. If an agent runs there, they paste the same prompt to it, with the SSH alias of this machine and its `HOME`, which you know. It installs that computer and does step 5; the part for the VPS is done here.
-3. If there is no agent on their computer, give them these lines for a terminal there instead, with `REF` filled in, and explain them. The last one asks for the `HOME` of the VPS and stays open:
+3. If there is no agent on their computer, give them these lines for a terminal there instead, with `REF` filled in, and explain them. The first `wilga-setup` line only shows the plan. The last line asks for the `HOME` of the VPS and stays open:
 
     ```sh
     cd "$(mktemp -d)" && for name in wilga-setup wilga-say wilga-ssh; do
       curl -fsSLO "https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/REF/plugin/scripts/$name"
     done
-    python3 -I wilga-setup local            # shows the plan
+    python3 -I wilga-setup local
     python3 -I wilga-setup local --apply
     ~/.wilga/bin/wilga test
     ~/.wilga/bin/wilga ssh ALIAS
