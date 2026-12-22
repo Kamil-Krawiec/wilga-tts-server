@@ -21,6 +21,8 @@ The agent checks your computer, shows you a plan and waits for your yes. Then it
 
 **Do you work on a VPS over SSH?** Paste the prompt only once, on your own computer, and give the agent the SSH alias of the VPS. It prepares both. The VPS gets only a small plugin that sends text to your computer: no voices and no server. If your agent cannot log in there by itself, paste the same prompt to the agent on the VPS too.
 
+Its voice works while your SSH connection is open and comes back with it. What is said during a break is lost. This takes two lines in `~/.ssh/config`, added only with your yes.
+
 It works on macOS and Linux, not on native Windows. So far only Claude Desktop on one Mac (M1 Pro) has been tried with real speakers, before the latest changes; everything else was tested on Linux without sound. The prompt works once the `v0.5.0-beta.1` tag is released.
 
 ## Everyday commands
@@ -60,16 +62,9 @@ You can ask your agent to change this. These variables go where the agent runs, 
 
 `WILGA_LANGUAGE` decides first. Without it, a single voice also sets the language: `emma` alone means English only. A very short or mixed sentence can get the wrong voice; a fixed language prevents that.
 
-## Update, reconnect or uninstall
+## Update or uninstall
 
 **Update:** paste the installation prompt of the new version.
-
-**Reconnect a VPS** after sleep, a restart or a network failure. Paste this on the computer with the speakers:
-
-```text
-Reconnect Wilga to my VPS. Download this guide with curl, read all of it and follow its part about reconnecting:
-https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/v0.5.0-beta.1/plugin/INSTALL.md
-```
 
 **Uninstall:** paste this on the computer with the speakers:
 
@@ -88,7 +83,8 @@ Start with `/wilga:test` and `/wilga:status`. They usually name the reason.
 |---|---|
 | No `/wilga:` commands | Open a new conversation. The plugin must be installed on the machine where the agent runs. A company policy can block plugins. |
 | Wilga does not start | `/wilga:status` shows why. The log is `~/.wilga/service.log`; it holds no spoken text and no keys. |
-| Silence from a VPS | [Reconnect it](#update-reconnect-or-uninstall). |
+| Silence from a VPS | Connect again. `~/.wilga/bin/wilga status` on your computer says why. |
+| Your SSH key has a passphrase | Ask your agent to set up `ssh-agent`. Never give it the passphrase. |
 | You declined the permission | Type `/wilga:test`. If you saved a rule that denies the tool, first remove it in `/permissions`. |
 | "Not spoken" although `/wilga:status` says "This conversation: on" | The plugin's hooks do not run (check `/hooks`), or the app does not identify the tool call. Wilga then stays silent on purpose. |
 | `/wilga:status` has no "This conversation" line | The app does not tell the plugin which conversation it is, so Wilga stays silent. Please report the app and its version. |

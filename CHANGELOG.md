@@ -10,7 +10,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Voice per conversation: `/wilga:on`, `/wilga:quiet` (only what needs you) and `/wilga:off`. The agent speaks through one MCP tool, `wilga_say`, which stays silent unless the voice is on in that conversation. A command typed inside a longer message does not run and gets a hint.
 - Polish or English, as you write, also when you switch in the middle of a conversation. `WILGA_LANGUAGE` (`auto`, `pl`, `en`) fixes the language; `WILGA_VOICE` also takes one voice for each language (`tomasz,james`).
 - Wilga starts in the background with `/wilga:test`, `/wilga:on` or `/wilga:quiet`, without a terminal or a login item, and stops after 10 minutes without speech. `/wilga:shutdown` stops it at once. `wilga start` runs it in a terminal, and `wilga start --existing` uses your own server.
-- Remote SSH: `wilga ssh HOST` brings the voice of an agent on a VPS to your computer. Only text travels, over a private Unix socket; the VPS needs no model, server or player.
+- Remote SSH: the voice of an agent on a VPS comes to your computer while your SSH connection to it is open. That takes two lines in `~/.ssh/config`, added only with your yes, or `wilga ssh HOST` in a terminal. Only text travels, over a private Unix socket; the VPS needs no model, server or player.
 - Installation by prompt: the agent follows `plugin/INSTALL.md`, shows a plan and waits for your yes, on your computer and, over SSH, on your VPS. The same guide updates and uninstalls; `/wilga:setup` follows it too.
 - `/wilga:status` and `/wilga:stop`. `/wilga:test` now also makes one test call of the voice tool, so you can approve it before you turn the voice on, and names more reasons for silence.
 
