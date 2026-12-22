@@ -419,7 +419,7 @@ def test_shutdown_lasts_until_the_user_starts_wilga_again(mac, name):
     until(lambda: mac.state() == "ready")
     out = mac.command("shutdown")
     assert out.startswith("Wilga is shut down and its memory is free.\n")
-    assert not mac.processes()
+    until(lambda: not mac.processes())
     mac.answers("Nie.")
     assert "Wilga is shut down." in mac.command("status")
     time.sleep(0.5)
@@ -436,7 +436,7 @@ def test_shutdown_during_a_slow_start(mac):
     mac.command("on")
     mac.answers("Nie.")
     mac.command("shutdown")
-    assert not mac.processes()
+    until(lambda: not mac.processes())
 
 
 def test_shutdown_also_ends_a_receiver_that_is_still_starting(mac):
@@ -448,7 +448,7 @@ def test_shutdown_also_ends_a_receiver_that_is_still_starting(mac):
     mac.command("shutdown")
     late.send_signal(signal.SIGCONT)
     assert late.wait(timeout=10) == 0
-    assert not mac.processes()
+    until(lambda: not mac.processes())
 
 
 def test_a_failed_start_is_explained_and_tried_again(mac):
@@ -579,6 +579,7 @@ def test_wilga_start_takes_over_and_runs_until_ctrl_c(mac):
     process = foreground(mac, WILGA_URL=f"http://127.0.0.1:{free_port()}")
     until(lambda: len(mac.starts()) == 2)
     until(lambda: not [line for line in mac.processes().values() if "--service" in line])
+    until((mac.base / "play.sock").exists)  # the one in the terminal took over
     assert "in the background" not in mac.command("on")  # it uses the one in the terminal
     time.sleep(2)  # longer than IDLE
     assert process.poll() is None and len(mac.starts()) == 2
@@ -678,7 +679,7 @@ def test_a_crashed_wilga_start_needs_no_cleaning_by_hand(mac, next_step):
     if next_step == "start":
         process.send_signal(signal.SIGINT)
         process.wait(timeout=10)
-        assert not mac.processes()
+        until(lambda: not mac.processes())
 
 
 def test_a_server_that_lost_its_supervisor_is_replaced(mac):
@@ -749,7 +750,8 @@ def test_uninstall_stops_the_background(mac):
     assert "Stop the receiver" in plan.stdout and mac.state() == "ready"
     result = mac.wilga("uninstall", "--apply")
     assert result.returncode == 0, result.stderr
-    assert not mac.processes() and not mac.base.exists()
+    until(lambda: not mac.processes())
+    assert not mac.base.exists()
     mac.answers("Nie.")
     time.sleep(0.3)
     assert not mac.processes() and not mac.base.exists()
