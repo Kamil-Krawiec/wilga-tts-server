@@ -947,6 +947,8 @@ def send(item: dict, wait: float | None = None, consent=lambda: True) -> dict:
                     break
         else:
             return {"status": "unavailable"}  # no forward, or no receiver behind any
+        for unused in waiting:  # else its receiver waits for a frame and counts an invalid one
+            unused.close()
         if not consent():
             return {"status": "off"}
         try:  # from here on only this one: another could say it twice

@@ -14,11 +14,12 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
-from test_wilga_service import SESSION, mac, until  # noqa: F401 (mac is a fixture)
+from test_wilga_service import PLUGIN, SESSION, mac, until  # noqa: F401 (mac is a fixture)
 
 SCRIPT = Path(__file__).parents[1] / "plugin/scripts/wilga-ssh"
 SSHD = shutil.which("sshd", path="/usr/sbin:/usr/bin")
@@ -194,6 +195,21 @@ def test_a_stalled_new_connection_does_not_silence_the_old_one(vps, mac):  # noq
     assert mac.lines("spoken") == ["Starszym połączeniem."]  # and once
     counts = json.loads((mac.base / "status.json").read_text())["counts"]
     assert counts == {"played": 1}  # a connection that was not used is no error
+
+
+def test_a_slow_test_leaves_nothing_invalid_on_the_other_connection(vps, mac):  # noqa: F811
+    for number in (1, 2):
+        vps.connect()
+        until(lambda number=number: len(vps.sockets()) == number)
+    (mac.home / "hold").touch()  # the server starts for longer than a receiver waits for a frame
+    release = threading.Timer(3, (mac.home / "hold").unlink)
+    release.start()
+    out = mac.sh(f"python3 {PLUGIN}/scripts/wilga-say --check", WILGA_HOME=str(vps.base))
+    release.join()
+    assert out.startswith("OK:") and mac.lines("spoken") == ["Wilga działa."]
+    until(lambda: json.loads((mac.base / "status.json").read_text())["counts"])
+    time.sleep(0.5)
+    assert json.loads((mac.base / "status.json").read_text())["counts"] == {"played": 1}
 
 
 def test_a_connection_is_not_held_up_and_a_short_one_gets_no_tunnel(vps, mac):  # noqa: F811
