@@ -504,6 +504,13 @@ def test_an_existing_server_is_used_and_never_stopped(mac):
         mac.command("shutdown")
         process.wait(timeout=5)
         assert own.poll() is None
+        process = foreground(mac, "--existing", **env)  # after a crash as well
+        process.kill()
+        process.wait()
+        until(lambda: not any("--listen" in line for line in mac.processes().values()))
+        assert mac.command("test").startswith("OK:")
+        mac.command("shutdown")
+        assert own.poll() is None
     finally:
         own.kill()
         own.wait()
@@ -518,6 +525,71 @@ def test_a_crashed_receiver_takes_its_server_along_and_is_replaced(mac):
     until(lambda: mac.lines("spoken") == ["Po awarii."])
     servers = [line for line in mac.processes().values() if "--sd-activate" in line]
     assert len(servers) == 1
+
+
+@pytest.mark.parametrize("next_step", ["on", "test", "start"])
+def test_a_crashed_wilga_start_needs_no_cleaning_by_hand(mac, next_step):
+    env = {"WILGA_URL": f"http://127.0.0.1:{free_port()}"}
+    process = foreground(mac, **env)
+    process.kill()
+    process.wait()
+    if next_step == "start":
+        old = (mac.base / "receiver.lock").read_text()
+        process = foreground(mac, **env)
+        until(lambda: (mac.base / "receiver.lock").read_text() not in ("", old))
+    else:
+        until(lambda: not any("--listen" in line for line in mac.processes().values()))
+        mac.command(next_step)
+        until(lambda: mac.state() == "ready")  # in the background, so it also stops by itself
+    assert mac.command("test").startswith("OK:")
+    servers = [line for line in mac.processes().values() if "--sd-activate" in line]
+    assert len(servers) == 1 and len(mac.starts()) == 2
+    if next_step == "start":
+        process.send_signal(signal.SIGINT)
+        process.wait(timeout=10)
+        assert not mac.processes()
+
+
+def test_a_server_that_lost_its_supervisor_is_replaced(mac):
+    mac.command("on")
+    until(lambda: mac.state() == "ready")
+    (supervisor,) = [pid for pid, line in mac.processes().items() if "wilga-setup serve" in line]
+    os.kill(supervisor, signal.SIGKILL)
+    mac.answers("Po awarii.")
+    until(lambda: mac.lines("spoken") == ["Po awarii."])
+    servers = [line for line in mac.processes().values() if "--sd-activate" in line]
+    assert len(servers) == 1
+
+
+def test_speech_during_a_wilga_start_does_not_get_in_its_way(mac):
+    mac.command("on")
+    until(lambda: mac.state() == "ready")
+    mac.command("shutdown")
+    (mac.home / "hold").touch()
+    launcher = [str(mac.home / ".local/bin/wilga"), "start"]
+    env = mac.env(WILGA_URL=f"http://127.0.0.1:{free_port()}")
+    process = subprocess.Popen(launcher, env=env, stdout=subprocess.DEVNULL)
+    until(lambda: len(mac.starts()) == 2)
+    mac.answers("Za wcześnie.")
+    until(lambda: (mac.base / "play.sock").exists())
+    (mac.home / "hold").unlink()
+    until(lambda: mac.state() is None and (mac.base / "status.json").exists())  # not --service
+    assert process.poll() is None
+    assert mac.command("test").startswith("OK:")
+    servers = [line for line in mac.processes().values() if "--sd-activate" in line]
+    assert len(servers) == 1
+    process.send_signal(signal.SIGINT)
+    process.wait(timeout=10)
+
+
+def test_a_second_wilga_start_leaves_the_first_alone(mac):
+    env = {"WILGA_URL": f"http://127.0.0.1:{free_port()}"}
+    first = foreground(mac, **env)
+    second = foreground(mac, **env)
+    assert "Wilga already runs in another terminal." in second.communicate(timeout=10)[0]
+    assert mac.command("test").startswith("OK:") and first.poll() is None
+    first.send_signal(signal.SIGINT)
+    first.wait(timeout=10)
 
 
 def test_uninstall_stops_the_background(mac):

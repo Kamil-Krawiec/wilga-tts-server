@@ -360,7 +360,7 @@ def test_uninstall_stops_what_a_crash_left_behind(home, started):
 
 def test_a_second_start_does_not_take_over_the_lock(home, started):
     result = wilga(home, "start", WILGA_URL=f"http://127.0.0.1:{port()}")
-    assert result.returncode != 0 and "Stop it with wilga shutdown" in result.stderr
+    assert result.returncode != 0 and "already runs in another terminal" in result.stderr
     assert (home / ".wilga/server.lock").read_text().isdigit()
 
 

@@ -158,11 +158,12 @@ def healthy(host, port):
 
 
 @contextlib.contextmanager
-def server_lock(patience=0):
+def server_lock(patience=0, wanted=lambda: True):
     """Hold ~/.wilga/server.lock; wait `patience` seconds for a server that is just ending.
 
     The server inherits it, so the lock is held as long as the server lives, even when wilga
-    start crashed; the server's process group is written inside."""
+    start crashed; the server's process group is written inside. A server left by such a crash is
+    stopped: nobody knows its key any more."""
     flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
     opened = os.open(BASE / "server.lock", flags, 0o600)
     lock = fcntl.fcntl(opened, fcntl.F_DUPFD_CLOEXEC, 10)  # never 3, the server's socket
@@ -174,7 +175,9 @@ def server_lock(patience=0):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                if time.monotonic() >= deadline:
+                if orphaned("server.lock"):
+                    stop_server()
+                elif time.monotonic() >= deadline or not wanted():
                     sys.exit("Another Wilga server still runs. Stop it with wilga shutdown.")
                 time.sleep(0.1)
         os.ftruncate(lock, 0)
@@ -229,7 +232,7 @@ def launch(host, port, env, wanted=lambda: True, out=None, patience=0):
         sys.exit("Install uv, or use wilga start --existing with your running server.")
     # Keep the listening socket bound even if uvx exits. The 0.4.1 server accepts fd 3.
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    with server_lock(patience) as lock, socket.socket(family) as listener:
+    with server_lock(patience, wanted) as lock, socket.socket(family) as listener:
         # SO_REUSEADDR: the ended connections of the last run hold the port for a minute. It also
         # lets macOS bind next to a server on every address, so look for a living one first.
         if port and taken(family, host, port):
@@ -292,15 +295,20 @@ def start(existing):
     if role() != "local":
         sys.exit("Run setup local or both on the listening computer first.")
     private_dir(BIN)
-    if (pid := held(BASE / "receiver.lock")) and runs("pid", pid, "--listen --service"):
+    if orphaned("receiver.lock") or orphaned("server.lock"):  # or left by a crash
         print("Stopping Wilga in the background. From now on it runs here.", flush=True)
         stop_wilga()
+    elif (pid := held(BASE / "receiver.lock")) and runs("pid", pid, "wilga-say --listen"):
+        sys.exit("Wilga already runs in another terminal. Stop it there, or with wilga shutdown.")
     OFF.unlink(missing_ok=True)
     env = os.environ.copy()
     env.pop("WILGA_HOME", None)
     with server(existing, env) as child:
+        if orphaned("receiver.lock"):  # a conversation spoke while our server was starting
+            stop_receiver()
         receiver = subprocess.Popen(
-            [sys.executable, "-I", str(BIN / "wilga-say"), "--listen"],
+            [sys.executable, "-I", str(BIN / "wilga-say"), "--listen", "--child"],
+            stdin=subprocess.PIPE,  # it closes when we end, even by a crash, and ends the receiver
             cwd=BASE,
             env=env,
             start_new_session=True,
@@ -319,6 +327,10 @@ def start(existing):
 # Uninstall. It removes only files it recognises as Wilga's and never follows a link.
 
 
+LOCKS = {  # what the process named in each lock file must look like
+    "receiver.lock": ("pid", "wilga-say --listen"),  # also with --service
+    "server.lock": ("pgid", "wilga-tts-server"),
+}
 NAMES = {  # ~/.wilga/<name>: what the name must look like
     "": r"role|off|(receiver|server)\.lock|status\.json|\.status-\d+|service\.log|tunnel-\d+"
     r"|home-[A-Za-z0-9][A-Za-z0-9._-]*",
@@ -430,38 +442,63 @@ def runs(column, number, words):
     return any(len(row) == 2 and row[0] == str(number) and words in row[1] for row in rows)
 
 
+def orphaned(lock):
+    """Whether our receiver or server runs without the wilga that started it: the receiver in the
+    background always does, anything else since a crash."""
+    pid = held(BASE / lock)
+    column, words = LOCKS[lock]
+    if not pid or not runs(column, pid, words):
+        return False
+    ps = ["ps", "-o", "ppid=", "-p", str(pid)]
+    parent = subprocess.run(ps, capture_output=True, text=True).stdout.strip()
+    return not parent or not runs("pid", parent, "wilga-setup")
+
+
 def stop_wilga():
     """Stop Wilga's receiver and its own server, in the background or in a terminal.
 
     A held lock names a living process of ours; ps confirms it before any signal. A server used
     with --existing holds no lock, so it is never stopped."""
-    receiver, server = BASE / "receiver.lock", BASE / "server.lock"
+    if stop_receiver():
+        released(BASE / "server.lock", seconds=8)  # the receiver or wilga start now stops it
+    stop_server()
 
-    def stopped(*locks, seconds):
-        deadline = time.monotonic() + seconds
-        while busy := any(held(lock) is not None for lock in locks):
-            if time.monotonic() > deadline:
-                break
-            time.sleep(0.1)
-        return not busy
 
-    unknown = "Cannot tell which process to stop. Wait a moment and repeat."
-    if (pid := held(receiver)) is not None:
-        if not pid or not runs("pid", pid, "wilga-say --listen"):  # also with --service
-            sys.exit(unknown)
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGTERM)
-        if not stopped(receiver, seconds=15):
-            sys.exit(f"The receiver (process {pid}) did not stop.")
-        stopped(server, seconds=8)  # the receiver or wilga start now stops the server itself
+UNKNOWN = "Cannot tell which process to stop. Wait a moment and repeat."
+
+
+def released(lock, seconds):
+    deadline = time.monotonic() + seconds
+    while (busy := held(lock) is not None) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return not busy
+
+
+def stop_receiver():
+    receiver = BASE / "receiver.lock"
+    if (pid := held(receiver)) is None:
+        return False
+    if not pid or not runs("pid", pid, LOCKS["receiver.lock"][1]):
+        sys.exit(UNKNOWN)
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)
+    if not released(receiver, seconds=15):
+        sys.exit(f"The receiver (process {pid}) did not stop.")
+    return True
+
+
+def stop_server():
+    server = BASE / "server.lock"
     for sig in (signal.SIGTERM, signal.SIGKILL):  # a server left by a crash, or still starting
         if (group := held(server)) is None:
             return
-        if not group or not runs("pgid", group, "wilga-tts-server"):
-            sys.exit(unknown)
+        if not group or not runs("pgid", group, LOCKS["server.lock"][1]):
+            if released(server, seconds=1):  # it was just ending
+                return
+            sys.exit(UNKNOWN)
         with contextlib.suppress(ProcessLookupError):
             os.killpg(group, sig)
-        if stopped(server, seconds=5):
+        if released(server, seconds=5):
             return
     sys.exit(f"The server (process group {group}) did not stop.")
 

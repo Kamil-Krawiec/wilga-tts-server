@@ -102,7 +102,7 @@ server.serve_forever()
     assert run("both", "--apply").returncode == 0
     (tmp_path / ".wilga/bin/wilga-say").write_text("""
 import http.client, os, sys
-assert sys.argv[1:] == ['--listen']
+assert sys.argv[1:] == ['--listen', '--child']
 conn = http.client.HTTPConnection('127.0.0.1', int(os.environ['WILGA_URL'].split(':')[-1]))
 conn.request('GET', '/voices', headers={'Authorization': 'Bearer ' + os.environ['WILGA_API_KEY']})
 assert conn.getresponse().status == 200
