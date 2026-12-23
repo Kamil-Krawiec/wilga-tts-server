@@ -13,8 +13,13 @@ Polish and English voices for your AI agents and your apps, running on your own 
 
 > **Non-commercial use only.** The Wilga voices are CC BY-NC 4.0, so the Docker image, the model weights and the audio you make are for non-commercial use. Our code is MIT. See [License](#license).
 
-<!-- DEMO VIDEO PLACEHOLDER (owner): replace the quote below with the demo video. -->
-> **Demo video: coming soon.** Until then, [listen to the voices](https://kamil-krawiec.github.io/wilga-tts-server/samples/) or to a [two-voice podcast](https://kamil-krawiec.github.io/wilga-tts-server/podcast/) made by this server.
+## Demo
+
+<video controls playsinline preload="none" width="100%" aria-label="Wilga demo in Polish" src="media/wilga-demo.mp4">
+  <track kind="captions" src="media/wilga-demo.pl.vtt" srclang="pl" label="Polski" default>
+</video>
+
+[Watch the demo](docs/media/wilga-demo.mp4) (Polish, 1:25) · [Polish captions](docs/media/wilga-demo.pl.vtt) · [Walkthrough and podcast](docs/live-voice.md#demo-walkthrough)
 
 ## Live Voice (beta)
 
