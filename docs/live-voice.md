@@ -8,13 +8,13 @@ Your coding agent talks to you while you work. You type a question and hear a sh
 
 **Non-commercial use only.** The Wilga voices are [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), and this project treats the audio the same way. See [credits](../NOTICE.md).
 
-## Try it with two agents
+## Demo walkthrough
 
-After [installation](#install-on-your-machine), open two Claude Code conversations. In the first, send `/wilga:on` on its own. Ask that agent to run the tests and tell you aloud if any fail. Approve `wilga_say` if prompted. In the second conversation, ask another agent to review the docs. Leave voice off there. You can read both reports, but only the first agent can speak.
+1. **Hear a sample.** Check that `/healthz` returns `{"status":"ok"}`. Point an [app](clients.md) at `http://127.0.0.1:8000/v1` and try a voice in the server’s `/playground`.
+2. **Turn a code review into a podcast.** [Connect Claude Code over MCP](mcp.md#connect). Ask the agent to write a two-voice review and call [`speak_dialogue`](podcast.md#the-tool). Wilga renders one MP3 and a separate subtitle file.
+3. **Hear a test result as you work (Live Voice beta).** After [installation](#install-on-your-machine), send `/wilga:on` on its own in a new conversation. Ask the agent to fix a failing test and tell you when it passes. In the demo, the agent fixes the calculation of an average and checks the result. Wilga reads the short update aloud.
 
-**Polish podcast (56 seconds)** · [Listen to Marta and Tomasz](samples/podcast-live-pl.mp3) · [Transcript](#transcript-polish) · [Subtitles](samples/podcast-live-pl.srt) · [Script](samples/podcast-live-pl.json)
-
-This [podcast](podcast.md) uses two Wilga voices to explain the beta. The speakers illustrate the workflow. Live Voice uses one Polish voice per project folder by default.
+**Polish podcast (57 seconds)** · [Listen to Marta and Tomasz](samples/podcast-demo-pl.mp3) · [Transcript](#transcript-polish) · [Subtitles](samples/podcast-demo-pl.srt) · [Script](samples/podcast-demo-pl.json)
 
 ## Install on your machine
 
@@ -114,24 +114,22 @@ Every command behind the prompt is in the [guide for the agent](../plugin/INSTAL
 
 ## Transcript (Polish)
 
-**Marta:** Dzień dobry, tu Marta i Tomasz. Czy mogę odejść od ekranu i usłyszeć, kiedy agent skończy sprawdzać kod?
+**Marta:** Dzień dobry, tu Marta i Tomasz. Czy z przeglądu kodu da się zrobić podcast?
 
-**Tomasz:** Tak. Właśnie po to powstała funkcja Live Voice. Jest jeszcze w wersji beta. Korzysta z serwera Wilga, który zamienia tekst na mowę po polsku i po angielsku.
+**Tomasz:** Tak. Agent czyta kod i pisze scenariusz. Serwer Wilga zamienia tekst na mowę po polsku i po angielsku. Głos powstaje na twoim komputerze.
 
-**Marta:** A kto decyduje, co usłyszę?
+**Marta:** Jak to wygląda w praktyce?
 
-**Tomasz:** Agent wybiera krótką wiadomość. Wilga czyta ją na twoim komputerze. Szczegóły zostają w rozmowie.
+**Tomasz:** Na nagraniu najpierw sprawdzamy, czy serwer działa. Potem w ustawieniach aplikacji zmieniamy adres usługi na lokalny. W przeglądarce wybieramy głos i słuchamy próbki.
 
-**Marta:** Pokażmy to na przykładzie. Mam już wtyczkę. Co dalej?
+**Marta:** A jak podłączyć agenta?
 
-**Tomasz:** Otwórz nową rozmowę w Claude Code. Włącz głos w tej rozmowie. Jeśli program zapyta o zgodę na użycie narzędzia do mówienia, zezwól na to.
+**Tomasz:** W Claude Code dodajemy serwer przez MCP. Agent przekazuje mu tekst i wskazuje, kto czyta każdą kwestię. Tak z przeglądu kodu powstaje jeden plik z dwoma głosami i osobny plik z napisami.
 
-**Marta:** Teraz piszę do agenta. Uruchom testy i powiedz mi, jeśli coś pójdzie nie tak.
+**Marta:** A pod koniec filmu słyszę, że test już przechodzi. Kto naprawił błąd?
 
-**Tomasz:** Możesz wtedy usłyszeć na przykład takie zdanie. Jeden test się nie udał. Czy mam sprawdzić dlaczego?
+**Tomasz:** Agent poprawił funkcję, która liczy średnią, i uruchomił test. Wilga przeczytała krótki komunikat. To już funkcja Live Voice, dostępna w wersji beta.
 
-**Marta:** A jeśli drugi agent w tym czasie przegląda dokumentację?
+**Marta:** Czyli mogę posłuchać całego przeglądu później albo usłyszeć wynik testu w trakcie pracy.
 
-**Tomasz:** Tamta rozmowa pozostaje cicha, dopóki sama nie włączysz w niej głosu.
-
-**Marta:** Dziękujemy za uwagę. Pod nagraniem znajdziesz instrukcję, jak to wypróbować.
+**Tomasz:** Właśnie tak. Dziękujemy za uwagę.

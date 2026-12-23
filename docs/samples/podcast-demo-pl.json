@@ -1,0 +1,46 @@
+{
+  "lines": [
+    {
+      "voice": "marta",
+      "text": "Dzień dobry, tu Marta i Tomasz. Czy z przeglądu kodu da się zrobić podcast?"
+    },
+    {
+      "voice": "tomasz",
+      "text": "Tak. Agent czyta kod i pisze scenariusz. Serwer Wilga zamienia tekst na mowę po polsku i po angielsku. Głos powstaje na twoim komputerze."
+    },
+    {
+      "voice": "marta",
+      "text": "Jak to wygląda w praktyce?"
+    },
+    {
+      "voice": "tomasz",
+      "text": "Na nagraniu najpierw sprawdzamy, czy serwer działa. Potem w ustawieniach aplikacji zmieniamy adres usługi na lokalny. W przeglądarce wybieramy głos i słuchamy próbki."
+    },
+    {
+      "voice": "marta",
+      "text": "A jak podłączyć agenta?"
+    },
+    {
+      "voice": "tomasz",
+      "text": "W Claude Code dodajemy serwer przez MCP. Agent przekazuje mu tekst i wskazuje, kto czyta każdą kwestię. Tak z przeglądu kodu powstaje jeden plik z dwoma głosami i osobny plik z napisami."
+    },
+    {
+      "voice": "marta",
+      "text": "A pod koniec filmu słyszę, że test już przechodzi. Kto naprawił błąd?"
+    },
+    {
+      "voice": "tomasz",
+      "text": "Agent poprawił funkcję, która liczy średnią, i uruchomił test. Wilga przeczytała krótki komunikat. To już funkcja Live Voice, dostępna w wersji beta."
+    },
+    {
+      "voice": "marta",
+      "text": "Czyli mogę posłuchać całego przeglądu później albo usłyszeć wynik testu w trakcie pracy."
+    },
+    {
+      "voice": "tomasz",
+      "text": "Właśnie tak. Dziękujemy za uwagę."
+    }
+  ],
+  "format": "mp3",
+  "filename": "podcast-demo-pl"
+}

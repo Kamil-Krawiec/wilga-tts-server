@@ -8,7 +8,7 @@ Listen first, all made with the tool below:
 |---|---|---|---|
 | Polish | `marta`, `tomasz` | [podcast-pl.mp3](samples/podcast-pl.mp3) | [podcast-pl.srt](samples/podcast-pl.srt) |
 | English | `emma`, `james` | [podcast-en.mp3](samples/podcast-en.mp3) | [podcast-en.srt](samples/podcast-en.srt) |
-| Polish · [Live Voice beta](live-voice.md#transcript-polish) | `marta`, `tomasz` | [podcast-live-pl.mp3](samples/podcast-live-pl.mp3) | [podcast-live-pl.srt](samples/podcast-live-pl.srt) |
+| Polish · [Wilga demo](live-voice.md#transcript-polish) | `marta`, `tomasz` | [podcast-demo-pl.mp3](samples/podcast-demo-pl.mp3) | [podcast-demo-pl.srt](samples/podcast-demo-pl.srt) |
 
 ## Make one
 

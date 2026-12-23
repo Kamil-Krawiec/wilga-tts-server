@@ -1,0 +1,87 @@
+1
+00:00:00,000 --> 00:00:01,680
+[marta] Dzień dobry, tu Marta i Tomasz.
+
+2
+00:00:01,830 --> 00:00:03,898
+[marta] Czy z przeglądu kodu da się zrobić podcast?
+
+3
+00:00:04,198 --> 00:00:04,638
+[tomasz] Tak.
+
+4
+00:00:04,788 --> 00:00:06,958
+[tomasz] Agent czyta kod i pisze scenariusz.
+
+5
+00:00:07,108 --> 00:00:10,578
+[tomasz] Serwer Wilga zamienia tekst na mowę po polsku i po angielsku.
+
+6
+00:00:10,728 --> 00:00:12,708
+[tomasz] Głos powstaje na twoim komputerze.
+
+7
+00:00:13,008 --> 00:00:14,428
+[marta] Jak to wygląda w praktyce?
+
+8
+00:00:14,728 --> 00:00:17,418
+[tomasz] Na nagraniu najpierw sprawdzamy, czy serwer działa.
+
+9
+00:00:17,568 --> 00:00:21,138
+[tomasz] Potem w ustawieniach aplikacji zmieniamy adres usługi na lokalny.
+
+10
+00:00:21,288 --> 00:00:24,018
+[tomasz] W przeglądarce wybieramy głos i słuchamy próbki.
+
+11
+00:00:24,318 --> 00:00:25,538
+[marta] A jak podłączyć agenta?
+
+12
+00:00:25,838 --> 00:00:28,228
+[tomasz] W Claude Code dodajemy serwer przez MCP.
+
+13
+00:00:28,378 --> 00:00:32,048
+[tomasz] Agent przekazuje mu tekst i wskazuje, kto czyta każdą kwestię.
+
+14
+00:00:32,198 --> 00:00:36,798
+[tomasz] Tak z przeglądu kodu powstaje jeden plik z dwoma głosami i osobny plik z napisami.
+
+15
+00:00:37,098 --> 00:00:39,428
+[marta] A pod koniec filmu słyszę, że test już przechodzi.
+
+16
+00:00:39,578 --> 00:00:40,568
+[marta] Kto naprawił błąd?
+
+17
+00:00:40,868 --> 00:00:44,448
+[tomasz] Agent poprawił funkcję, która liczy średnią, i uruchomił test.
+
+18
+00:00:44,598 --> 00:00:46,698
+[tomasz] Wilga przeczytała krótki komunikat.
+
+19
+00:00:46,848 --> 00:00:50,038
+[tomasz] To już funkcja Live Voice, dostępna w wersji beta.
+
+20
+00:00:50,338 --> 00:00:54,698
+[marta] Czyli mogę posłuchać całego przeglądu później albo usłyszeć wynik testu w trakcie pracy.
+
+21
+00:00:54,998 --> 00:00:55,848
+[tomasz] Właśnie tak.
+
+22
+00:00:55,998 --> 00:00:57,191
+[tomasz] Dziękujemy za uwagę.

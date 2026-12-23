@@ -102,10 +102,10 @@ Three short podcasts made with the MCP tool `speak_dialogue` (see [podcast.md](.
 |---|---|---|---|---|
 | Polish | `marta`, `tomasz` | [podcast-pl.mp3](podcast-pl.mp3) | [podcast-pl.srt](podcast-pl.srt) | [podcast-pl.json](podcast-pl.json) |
 | English | `emma`, `james` | [podcast-en.mp3](podcast-en.mp3) | [podcast-en.srt](podcast-en.srt) | [podcast-en.json](podcast-en.json) |
-| Polish · [Live Voice beta](../live-voice.md#transcript-polish) | `marta`, `tomasz` | [podcast-live-pl.mp3](podcast-live-pl.mp3) | [podcast-live-pl.srt](podcast-live-pl.srt) | [podcast-live-pl.json](podcast-live-pl.json) |
+| Polish · [Wilga demo](../live-voice.md#transcript-polish) | `marta`, `tomasz` | [podcast-demo-pl.mp3](podcast-demo-pl.mp3) | [podcast-demo-pl.srt](podcast-demo-pl.srt) | [podcast-demo-pl.json](podcast-demo-pl.json) |
 
-- Server: for Live Voice, commit [`f4e6edd`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/f4e6edd) over MCP stdio. For the first two recordings, the Docker image built from commit [`9702ecb`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/9702ecb), started with [`compose.yaml`](../../compose.yaml) and no settings other than `API_KEY`.
-- Engine: `wilga` 0.3.0, model `lion-ai/wilga` at revision `21dc156`, onnxruntime 1.32.0; ffmpeg 9.0.2 for Live Voice and Debian ffmpeg 7.1 for the first two, `mp3` at 64 kbit/s, mono, 24 kHz.
+- Server: for the demo, commit [`f4e6edd`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/f4e6edd) over MCP stdio. For the first two recordings, the Docker image built from commit [`9702ecb`](https://github.com/Kamil-Krawiec/wilga-tts-server/tree/9702ecb), started with [`compose.yaml`](../../compose.yaml) and no settings other than `API_KEY`.
+- Engine: `wilga` 0.3.0, model `lion-ai/wilga` at revision `21dc156`, onnxruntime 1.32.0; ffmpeg 9.0.2 for the demo and Debian ffmpeg 7.1 for the first two, `mp3` at 64 kbit/s, mono, 24 kHz.
 - Request: each `.json` file holds the exact arguments of the `speak_dialogue` call; `pause_ms` and `speed` left at their defaults (300 ms, 1.1). The files are renamed from `wilga-podcast-*` and not edited otherwise.
 
 To make them again, pass a script file's arguments to `speak_dialogue` from any MCP client, for example by asking Claude Code: *"Call the wilga-tts tool speak_dialogue with exactly the arguments in docs/samples/podcast-pl.json."*
