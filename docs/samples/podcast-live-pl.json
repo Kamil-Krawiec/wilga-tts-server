@@ -1,0 +1,50 @@
+{
+  "lines": [
+    {
+      "voice": "marta",
+      "text": "Dzień dobry, tu Marta i Tomasz. Czy mogę odejść od ekranu i usłyszeć, kiedy agent skończy sprawdzać kod?"
+    },
+    {
+      "voice": "tomasz",
+      "text": "Tak. Właśnie po to powstała funkcja Live Voice. Jest jeszcze w wersji beta. Korzysta z serwera Wilga, który zamienia tekst na mowę po polsku i po angielsku."
+    },
+    {
+      "voice": "marta",
+      "text": "A kto decyduje, co usłyszę?"
+    },
+    {
+      "voice": "tomasz",
+      "text": "Agent wybiera krótką wiadomość. Wilga czyta ją na twoim komputerze. Szczegóły zostają w rozmowie."
+    },
+    {
+      "voice": "marta",
+      "text": "Pokażmy to na przykładzie. Mam już wtyczkę. Co dalej?"
+    },
+    {
+      "voice": "tomasz",
+      "text": "Otwórz nową rozmowę w Claude Code. Włącz głos w tej rozmowie. Jeśli program zapyta o zgodę na użycie narzędzia do mówienia, zezwól na to."
+    },
+    {
+      "voice": "marta",
+      "text": "Teraz piszę do agenta. Uruchom testy i powiedz mi, jeśli coś pójdzie nie tak."
+    },
+    {
+      "voice": "tomasz",
+      "text": "Możesz wtedy usłyszeć na przykład takie zdanie. Jeden test się nie udał. Czy mam sprawdzić dlaczego?"
+    },
+    {
+      "voice": "marta",
+      "text": "A jeśli drugi agent w tym czasie przegląda dokumentację?"
+    },
+    {
+      "voice": "tomasz",
+      "text": "Tamta rozmowa pozostaje cicha, dopóki sama nie włączysz w niej głosu."
+    },
+    {
+      "voice": "marta",
+      "text": "Dziękujemy za uwagę. Pod nagraniem znajdziesz instrukcję, jak to wypróbować."
+    }
+  ],
+  "format": "mp3",
+  "filename": "podcast-live-pl"
+}

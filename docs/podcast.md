@@ -2,12 +2,13 @@
 
 Your agent writes a script, and the server reads it with several voices into one audio file with subtitles, in Polish or English. The agent can work from anything it can read: a PDF, a README, a folder of code or a topic. The server only renders; it never writes or changes the script. The audio is made offline on your machine, but the script is not: it is written by your agent, so with a cloud agent (Claude Code, Codex, Cursor) the source and the script go to that agent's provider. An agent that runs a local model keeps everything on your machine.
 
-Listen first, both made with the tool below:
+Listen first, all made with the tool below:
 
 | Sample | Voices | Audio | Subtitles |
 |---|---|---|---|
 | Polish | `marta`, `tomasz` | [podcast-pl.mp3](samples/podcast-pl.mp3) | [podcast-pl.srt](samples/podcast-pl.srt) |
 | English | `emma`, `james` | [podcast-en.mp3](samples/podcast-en.mp3) | [podcast-en.srt](samples/podcast-en.srt) |
+| Polish · [Live Voice beta](live-voice.md#transcript-polish) | `marta`, `tomasz` | [podcast-live-pl.mp3](samples/podcast-live-pl.mp3) | [podcast-live-pl.srt](samples/podcast-live-pl.srt) |
 
 ## Make one
 

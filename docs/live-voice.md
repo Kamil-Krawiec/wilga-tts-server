@@ -8,6 +8,14 @@ Your coding agent talks to you while you work. You type a question and hear a sh
 
 **Non-commercial use only.** The Wilga voices are [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), and this project treats the audio the same way. See [credits](../NOTICE.md).
 
+## Try it with two agents
+
+After [installation](#install-on-your-machine), open two Claude Code conversations. In the first, send `/wilga:on` on its own. Ask that agent to run the tests and tell you aloud if any fail. Approve `wilga_say` if prompted. In the second conversation, ask another agent to review the docs. Leave voice off there. You can read both reports, but only the first agent can speak.
+
+**Polish podcast (56 seconds)** · [Listen to Marta and Tomasz](samples/podcast-live-pl.mp3) · [Transcript](#transcript-polish) · [Subtitles](samples/podcast-live-pl.srt) · [Script](samples/podcast-live-pl.json)
+
+This [podcast](podcast.md) uses two Wilga voices to explain the beta. The speakers illustrate the workflow. Live Voice uses one Polish voice per project folder by default.
+
 ## Install on your machine
 
 Paste this to your agent on the computer with the speakers. It is the same for Claude Desktop (Code tab) and Claude Code in VS Code or a terminal:
@@ -103,3 +111,27 @@ Start with `/wilga:test` and `/wilga:status`. They usually name the reason.
 | Some updates are not spoken | Repeated and too frequent updates are skipped on purpose. |
 
 Every command behind the prompt is in the [guide for the agent](../plugin/INSTALL.md).
+
+## Transcript (Polish)
+
+**Marta:** Dzień dobry, tu Marta i Tomasz. Czy mogę odejść od ekranu i usłyszeć, kiedy agent skończy sprawdzać kod?
+
+**Tomasz:** Tak. Właśnie po to powstała funkcja Live Voice. Jest jeszcze w wersji beta. Korzysta z serwera Wilga, który zamienia tekst na mowę po polsku i po angielsku.
+
+**Marta:** A kto decyduje, co usłyszę?
+
+**Tomasz:** Agent wybiera krótką wiadomość. Wilga czyta ją na twoim komputerze. Szczegóły zostają w rozmowie.
+
+**Marta:** Pokażmy to na przykładzie. Mam już wtyczkę. Co dalej?
+
+**Tomasz:** Otwórz nową rozmowę w Claude Code. Włącz głos w tej rozmowie. Jeśli program zapyta o zgodę na użycie narzędzia do mówienia, zezwól na to.
+
+**Marta:** Teraz piszę do agenta. Uruchom testy i powiedz mi, jeśli coś pójdzie nie tak.
+
+**Tomasz:** Możesz wtedy usłyszeć na przykład takie zdanie. Jeden test się nie udał. Czy mam sprawdzić dlaczego?
+
+**Marta:** A jeśli drugi agent w tym czasie przegląda dokumentację?
+
+**Tomasz:** Tamta rozmowa pozostaje cicha, dopóki sama nie włączysz w niej głosu.
+
+**Marta:** Dziękujemy za uwagę. Pod nagraniem znajdziesz instrukcję, jak to wypróbować.
