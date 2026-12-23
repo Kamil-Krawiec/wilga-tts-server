@@ -11,8 +11,8 @@ Your coding agent talks to you while you work. You type a question and hear a sh
 ## Demo walkthrough
 
 1. **Hear a sample.** Check that `/healthz` returns `{"status":"ok"}`. Point an [app](clients.md) at `http://127.0.0.1:8000/v1` and try a voice in the server’s `/playground`.
-2. **Turn a code review into a podcast.** [Connect Claude Code over MCP](mcp.md#connect). Ask the agent to write a two-voice review and call [`speak_dialogue`](podcast.md#the-tool). Wilga renders one MP3 and a separate subtitle file.
-3. **Hear a test result as you work (Live Voice beta).** After [installation](#install-on-your-machine), send `/wilga:on` on its own in a new conversation. Ask the agent to fix a failing test and tell you when it passes. In the demo, the agent fixes the calculation of an average and checks the result. Wilga reads the short update aloud.
+2. **Turn a code review into a podcast.** [Connect Claude Code over MCP](mcp.md#connect). Ask the agent to write a two-voice review and call [`speak_dialogue`](podcast.md#the-tool). In the demo, Wilga reads the review with `nela` and `kuba`, producing one MP3 and a separate subtitle file.
+3. **Hear a test result as you work (Live Voice beta).** After [installation](#install-on-your-machine), send `/wilga:on` on its own in a new conversation. Ask the agent to fix the code behind a failing test and tell you when it passes. In the demo, the agent divides the sum by the number of items instead of one fewer and reruns the test. Wilga reads the short update aloud.
 
 **Polish podcast (57 seconds)** · [Listen to Marta and Tomasz](samples/podcast-demo-pl.mp3) · [Transcript](#transcript-polish) · [Subtitles](samples/podcast-demo-pl.srt) · [Script](samples/podcast-demo-pl.json)
 
