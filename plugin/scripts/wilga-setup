@@ -1,0 +1,797 @@
+#!/usr/bin/env python3
+"""Install the Live client, run one foreground listener with a local TTS server, or uninstall."""
+
+import argparse
+import contextlib
+import errno
+import fcntl
+import grp
+import http.client
+import json
+import os
+import pwd
+import re
+import secrets
+import select
+import shlex
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BASE = Path.home() / ".wilga"
+BIN = BASE / "bin"
+LINK = Path.home() / ".local/bin/wilga"
+ROLE = BASE / "role"
+SERVER = "wilga-tts-server==0.4.1"
+OFF = BASE / "off"  # Wilga was shut down by hand: speech does not start it again
+MODELS = "models--lion-ai--wilga"  # the folder of Wilga's weights in the Hugging Face cache
+MARKETS = ("wilga-live-beta", "wilga-tts-server")  # where the plugin may be installed from
+STARTERS = "/wilga:test, /wilga:on, /wilga:quiet, wilga test or wilga start"
+TOOL = "mcp__plugin_wilga_live__wilga_say"
+
+
+def private_dir(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        sys.exit(f"Expected a private directory owned by you: {path} (0700).")
+
+
+def safe_launcher_dir(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o002:
+        return False
+    if not info.st_mode & 0o020:
+        return True
+    # Ubuntu user-private groups often have g+w. Primary members need not be in gr_mem.
+    try:
+        # On Linux g+w can also be the mask for a named ACL entry.
+        if hasattr(os, "listxattr") and "system.posix_acl_access" in os.listxattr(path):
+            return False
+        user = pwd.getpwuid(info.st_uid)
+        group = grp.getgrgid(info.st_gid)
+        return (
+            info.st_gid == os.getgid() == user.pw_gid
+            and group.gr_name == user.pw_name
+            and not set(group.gr_mem) - {user.pw_name}
+            and {u.pw_uid for u in pwd.getpwall() if u.pw_gid == info.st_gid} == {info.st_uid}
+        )
+    except (KeyError, OSError):
+        return False
+
+
+def role():
+    try:
+        info = ROLE.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        sys.exit("Unsafe role file.")
+    return ROLE.read_text().removesuffix("\n")
+
+
+def write(path, data, executable=False):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        sys.exit(f"Unsafe destination: {path}")
+    if path.is_file() and path.read_bytes() == data:
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        file.write(data)
+    try:
+        if executable:
+            os.chmod(file.name, 0o700)
+        os.replace(file.name, path)
+    finally:
+        Path(file.name).unlink(missing_ok=True)
+
+
+def install(mode, apply):
+    remote = mode == "remote"
+    target = "remote" if remote else "local"
+    scripts = ["wilga-say"] if remote else ["wilga-say", "wilga-setup", "wilga-ssh"]
+    print(f"Set {ROLE} to {target}. Copy {', '.join(scripts)} to {BIN}.")
+    if remote:
+        print(f"Create {BASE / 'sock'}. No server or model here. Remote HOME: {Path.home()}")
+    else:
+        print(f"Link {LINK} to {BIN / 'wilga'}. No changes to PATH, SSH or login items.")
+        print("Wilga will start in the background when you test it, turn a voice on or an agent")
+        print("you allowed speaks. It downloads the voices once and takes about 0.5 GB of memory.")
+        print("It stops after a while without speech, or at once with wilga shutdown. Nothing")
+        print("starts at login.")
+    print(f"To undo: {'/wilga:setup' if remote else 'wilga'} uninstall. It shows a plan first too.")
+    if not apply:
+        print("Review the plan, then repeat with --apply to install.")
+        return
+    private_dir(BASE)
+    previous = role()
+    if previous not in (None, target):
+        sys.exit("Different role already set. Review and remove it before switching computers.")
+    private_dir(BIN)
+    if remote:
+        private_dir(BASE / "sock")
+    else:
+        for directory in (LINK.parent.parent, LINK.parent):
+            directory.mkdir(exist_ok=True)
+            if not safe_launcher_dir(directory):
+                sys.exit(f"Unsafe launcher directory: {directory}")
+        if (
+            LINK.is_symlink()
+            and os.readlink(LINK) != str(BIN / "wilga")
+            or (not LINK.is_symlink() and LINK.exists())
+        ):
+            sys.exit(f"Refusing to overwrite {LINK}.")
+    files = {name: (HERE / name).read_bytes() for name in scripts}
+    if not remote:
+        cmd = shlex.join([sys.executable, "-I", str(BIN / "wilga-setup")])
+        files["wilga"] = f'#!/bin/sh\nexec {cmd} "$@"\n'.encode()
+    if previous is None:
+        for name, data in files.items():
+            dest = BIN / name
+            if dest.is_symlink() or (dest.exists() and dest.read_bytes() != data):
+                sys.exit(f"Refusing to overwrite {dest}.")
+    for name, data in files.items():
+        write(BIN / name, data, executable=True)
+    if not remote:
+        if not LINK.is_symlink():
+            LINK.symlink_to(BIN / "wilga")
+        print("Run /wilga:test in a conversation to start Wilga and hear it.")
+        print(f"Or in a terminal: {shlex.quote(str(LINK))} test")
+    write(ROLE, target.encode())
+
+
+def healthy(host, port):
+    # Direct connection, no credentials, proxy, redirects or unbounded response body.
+    conn = http.client.HTTPConnection(host, port, timeout=1)
+    try:
+        conn.request("GET", "/healthz")
+        response = conn.getresponse()
+        return response.status == 200 and json.loads(response.read(256)) == {"status": "ok"}
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+@contextlib.contextmanager
+def server_lock(patience=0, wanted=lambda: True):
+    """Hold ~/.wilga/server.lock; wait `patience` seconds for a server that is just ending.
+
+    The server inherits it, so the lock is held as long as the server lives, even when wilga
+    start crashed; the server's process group is written inside. A server left by such a crash is
+    stopped: nobody knows its key any more."""
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+    opened = os.open(BASE / "server.lock", flags, 0o600)
+    lock = fcntl.fcntl(opened, fcntl.F_DUPFD_CLOEXEC, 10)  # never 3, the server's socket
+    os.close(opened)
+    try:
+        deadline = time.monotonic() + patience
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if orphaned("server.lock"):
+                    stop_server()
+                elif not wanted() or (
+                    time.monotonic() >= deadline and held(BASE / "server.lock") is not None
+                ):  # not when only a check holds the lock, for a moment
+                    sys.exit("Another Wilga server still runs. Stop it with wilga shutdown.")
+                time.sleep(0.1)
+        os.ftruncate(lock, 0)
+        yield lock
+    finally:
+        os.close(lock)
+
+
+@contextlib.contextmanager
+def server(existing, env):
+    url = env.get("WILGA_URL", "http://127.0.0.1:8000").rstrip("/")
+    match = re.fullmatch(r"http://(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})", url)
+    if not match or not 1 <= int(match[2]) <= 65535:
+        sys.exit("Expected HTTP on 127.0.0.1, localhost or [::1] with a port.")
+    # Pin localhost to a numeric loopback address, including in the receiver.
+    ipv6 = match[1] == "[::1]"
+    host = "::1" if ipv6 else "127.0.0.1"
+    port = int(match[2])
+    env["WILGA_URL"] = f"http://{'[::1]' if ipv6 else host}:{port}"
+    if existing:
+        if not healthy(host, port):
+            sys.exit("Existing server unavailable. Check /healthz on loopback.")
+        yield None
+        return
+    if healthy(host, port):
+        sys.exit("Server found. If you trust it, run wilga start --existing.")
+    if env.get("WILGA_API_KEY"):
+        sys.exit("For a keyed server use wilga start --existing.")
+    with launch(host, port, env) as child:
+        yield child
+
+
+def taken(family, host, port):
+    """Whether a program listens there now. Connections that just ended do not count."""
+    with socket.socket(family) as probe:
+        probe.settimeout(1)
+        return probe.connect_ex((host, port)) != errno.ECONNREFUSED
+
+
+def find_uvx():
+    """uvx on PATH or where installers put it: an app started from the Dock has a short PATH."""
+    places = [Path.home() / ".local/bin", Path.home() / ".cargo/bin"]
+    places += [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    return shutil.which("uvx") or shutil.which("uvx", path=os.pathsep.join(map(str, places)))
+
+
+@contextlib.contextmanager
+def launch(host, port, env, wanted=lambda: True, out=None, patience=0):
+    """Our own server on a loopback port (0: any free one), with a fresh key in `env`."""
+    uvx = find_uvx()
+    if not uvx:
+        sys.exit("Install uv, or use wilga start --existing with your running server.")
+    # Keep the listening socket bound even if uvx exits. The 0.4.1 server accepts fd 3.
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with server_lock(patience, wanted) as lock, socket.socket(family) as listener:
+        # SO_REUSEADDR: the ended connections of the last run hold the port for a minute. It also
+        # lets macOS bind next to a server on every address, so look for a living one first.
+        if port and taken(family, host, port):
+            sys.exit(
+                f"Another program uses port {port}. Stop it, or choose another port: "
+                f"WILGA_URL=http://127.0.0.1:{8001 if port == 8000 else 8000} wilga start"
+            )
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((host, port))
+        listener.listen()
+        port = listener.getsockname()[1]
+        env["WILGA_URL"] = f"http://{'[::1]' if ':' in host else host}:{port}"
+        env["WILGA_API_KEY"] = secrets.token_hex(32)
+        if out is None:
+            print("Starting Wilga 0.4.1 with uvx. The first run downloads models.", flush=True)
+        fd = listener.fileno()
+        command = [uvx, "--python", "3.12", SERVER, "--sd-activate"]
+        if fd != 3:
+            # Remap only in the child, leaving the terminal's inherited descriptors alone.
+            remap = (
+                "import os,sys; fd=int(sys.argv[1]); os.dup2(fd,3); "
+                "os.close(fd); os.execv(sys.argv[2],sys.argv[2:])"
+            )
+            command = [sys.executable, "-I", "-c", remap, str(fd), *command]
+        child = subprocess.Popen(
+            command,
+            pass_fds=(fd, lock),
+            start_new_session=True,
+            cwd=BASE,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            env=dict(os.environ, API_KEY=env["WILGA_API_KEY"], HOST=host, PORT=str(port)),
+        )
+        limit = 300 if models_folder() else 1800  # the first download can take long
+        try:
+            os.write(lock, str(child.pid).encode())
+            deadline = time.monotonic() + limit
+            while child.poll() is None and time.monotonic() < deadline and wanted():
+                if healthy(host, port):
+                    yield child
+                    return
+                time.sleep(0.25)
+            sys.exit("Wilga did not start. Check uvx, model downloads and the port.")
+        finally:
+            stop(child)
+
+
+def stop(child):
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(child.pid, signal.SIGTERM)
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+
+
+def start(existing):
+    private_dir(BASE)
+    if role() != "local":
+        sys.exit("Run setup local or both on the listening computer first.")
+    private_dir(BIN)
+    if orphaned("receiver.lock") or orphaned("server.lock"):  # or left by a crash
+        print("Stopping Wilga in the background. From now on it runs here.", flush=True)
+        stop_wilga()
+    elif (pid := held(BASE / "receiver.lock")) and runs("pid", pid, "wilga-say --listen"):
+        sys.exit("Wilga already runs in another terminal. Stop it there, or with wilga shutdown.")
+    OFF.unlink(missing_ok=True)
+    env = os.environ.copy()
+    env.pop("WILGA_HOME", None)
+    with server(existing, env) as child:
+        if orphaned("receiver.lock"):  # a conversation spoke while our server was starting
+            stop_receiver()
+        receiver = subprocess.Popen(
+            [sys.executable, "-I", str(BIN / "wilga-say"), "--listen", "--child"],
+            stdin=subprocess.PIPE,  # it closes when we end, even by a crash, and ends the receiver
+            cwd=BASE,
+            env=env,
+            start_new_session=True,
+        )
+        try:
+            while receiver.poll() is None:
+                if child and child.poll() is not None:
+                    sys.exit("Wilga server stopped.")
+                time.sleep(0.2)
+            sys.exit(receiver.returncode)
+        finally:
+            if receiver.poll() is None:
+                stop(receiver)
+
+
+# Uninstall. It removes only files it recognises as Wilga's and never follows a link.
+
+
+LOCKS = {  # what the process named in each lock file must look like
+    "receiver.lock": ("pid", "wilga-say --listen"),  # also with --service
+    "server.lock": ("pgid", "wilga-tts-server"),
+}
+NAMES = {  # ~/.wilga/<name>: what the name must look like
+    "": r"role|off|(receiver|server)\.lock|status\.json|\.status-\d+|service\.log"
+    r"|(follow|tunnel)-\d+|(home|ssh)-[A-Za-z0-9][A-Za-z0-9._-]*",
+    "bin": r"wilga|wilga-(say|setup|ssh)",
+    "sock": r"live-[0-9a-f]{8}\.sock",
+    "on": r"[A-Za-z0-9_-]{1,64}|\.[A-Za-z0-9_-]+\.\d+",
+    "lang": r"[A-Za-z0-9_-]{1,64}|\.[A-Za-z0-9_-]+\.\d+",
+    "test": r"[A-Za-z0-9_-]{1,64}|\.[A-Za-z0-9_-]+\.(taken\.)?[\d.]+",
+    "grant": r"[A-Za-z0-9_-]{1,80}|\.[A-Za-z0-9_-]+\.(taken\.)?[\d.]+",
+}
+CONTENT = {  # and what the file must start with
+    "bin/wilga": rb"#!/bin/sh\nexec .*/wilga-setup",
+    "bin/wilga-say": rb"#!/usr/bin/env python3\n\"\"\"wilga-say: ",
+    "bin/wilga-setup": rb"#!/usr/bin/env python3\n\"\"\"Install the Live client",
+    "bin/wilga-ssh": rb"#!/usr/bin/env python3\n\"\"\"One foreground OpenSSH",
+    "on": rb"(normal|quiet)( [0-9a-f]{16})?\Z",
+    "lang": rb"(pl|en)\Z",
+    "test": rb"\d*\Z",
+    "grant": rb"[A-Za-z0-9_-]{0,64}( test)?\Z",
+}
+
+
+def mine(path, kind=stat.S_ISREG):
+    """Whether `path` itself, not what a link points to, is such a file of this user."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return kind(info.st_mode) and info.st_uid == os.getuid()
+
+
+def recognised(path):
+    folder = "" if path.parent == BASE else path.parent.name
+    if not re.fullmatch(NAMES[folder], path.name):
+        return False
+    if path.suffix == ".sock":
+        return mine(path, stat.S_ISSOCK)
+    if not mine(path):
+        return False
+    content = CONTENT.get(f"{folder}/{path.name}") or CONTENT.get(folder)
+    if content is None:  # known by its name, so it is not opened
+        return True
+    try:
+        with path.open("rb") as file:
+            return re.match(content, file.read(4096)) is not None
+    except OSError:  # it cannot be read, so it cannot be recognised: it stays
+        return False
+
+
+def wilga_files():
+    """What ~/.wilga holds: Wilga's files, its folders, and everything else."""
+    files, folders, other = [], [], []
+    if not mine(BASE, stat.S_ISDIR):
+        return files, folders, other
+    for path in sorted(BASE.iterdir()):
+        if path.name in NAMES and mine(path, stat.S_ISDIR):
+            try:
+                inside = sorted(path.iterdir())
+            except OSError:  # it cannot be listed: it stays whole
+                other.append(path)
+                continue
+            folders.append(path)
+            for inner in inside:
+                (files if recognised(inner) else other).append(inner)
+        elif path.name == "play.sock" and mine(path, stat.S_ISSOCK) or recognised(path):
+            files.append(path)
+        else:
+            other.append(path)
+    # First the role, so that no conversation starts Wilga again. The commands go last, so that
+    # an interrupted uninstall can be repeated.
+    files.sort(key=lambda path: (path.parent == BIN, path != ROLE))
+    return files, [*folders, BASE], other
+
+
+def state_files():
+    """The narrator's folder, shared with the stable plugin: (removable files, the mute)."""
+    root = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+    folder = Path(root) / "wilga-say"
+    if not mine(folder, stat.S_ISDIR):
+        return folder, [], None
+    clips = [p for p in (*sorted(folder.glob("tmp*.wav")), folder / "welcomed") if mine(p)]
+    lock = folder / "lock"
+    if mine(lock):
+        # No narrator can open a lock nobody can read, so none takes it.
+        if os.access(lock, os.R_OK) and held(lock) is not None:  # a narrator speaks right now
+            return folder, [], None
+        clips.append(lock)
+    return folder, clips, folder / "muted" if mine(folder / "muted") else None
+
+
+def models_folder():
+    env = os.environ.get
+    cache = env("HF_HUB_CACHE") or env("HUGGINGFACE_HUB_CACHE")
+    if not cache:
+        home = env("HF_HOME")
+        cache = Path(home or Path(env("XDG_CACHE_HOME") or "~/.cache") / "huggingface") / "hub"
+    folder = Path(cache).expanduser() / MODELS
+    return folder if mine(folder, stat.S_ISDIR) else None
+
+
+def held(path):
+    """The number in a lock file while its process runs (0 when not written yet), else None."""
+    if not mine(path):
+        return None
+    with path.open() as file:
+        try:
+            # Shared, so that two checks at once do not take each other for that process.
+            fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            text = file.read().strip()
+            return int(text) if text.isdigit() else 0
+    return None
+
+
+def runs(column, number, words):
+    """Whether a process with this pid or pgid has `words` in its command."""
+    listing = subprocess.run(
+        ["ps", "-wwaxo", f"{column}=,command="], capture_output=True, text=True, errors="replace"
+    ).stdout
+    rows = (line.split(None, 1) for line in listing.splitlines())
+    return any(len(row) == 2 and row[0] == str(number) and words in row[1] for row in rows)
+
+
+def orphaned(lock):
+    """Whether our receiver or server runs without a `wilga start`: the ones in the background
+    always do, anything else since a crash."""
+    pid = held(BASE / lock)
+    column, words = LOCKS[lock]
+    if not pid or not runs(column, pid, words):
+        return False
+    ps = ["ps", "-o", "ppid=", "-p", str(pid)]
+    parent = subprocess.run(ps, capture_output=True, text=True).stdout.strip()
+    return not parent or not runs("pid", parent, "wilga-setup start")
+
+
+def stop_wilga():
+    """Stop Wilga's receiver and its own server, in the background or in a terminal.
+
+    A held lock names a living process of ours; ps confirms it before any signal. A server used
+    with --existing holds no lock, so it is never stopped."""
+    if stop_receiver():
+        released(BASE / "server.lock", seconds=8)  # the receiver or wilga start now stops it
+    stop_server()
+
+
+def stop_for_good():
+    """Stop Wilga and leave OFF, so that no conversation starts it again; only the user does.
+
+    OFF comes first, for what is said meanwhile, and goes again when Wilga did not stop."""
+    try:
+        os.close(os.open(OFF, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))  # follows no link
+        new = True
+    except FileExistsError:
+        new = False
+        if not mine(OFF):
+            sys.exit(f"{OFF} is not a file of yours (a link?). Remove it, then repeat.")
+    try:
+        stop_wilga()
+    except BaseException:
+        if new:
+            OFF.unlink(missing_ok=True)
+        raise
+
+
+UNKNOWN = "Cannot tell which process to stop. Wait a moment and repeat."
+
+
+def released(lock, seconds):
+    deadline = time.monotonic() + seconds
+    while (busy := held(lock) is not None) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return not busy
+
+
+def stop_receiver():
+    receiver = BASE / "receiver.lock"
+    if (pid := held(receiver)) is None:
+        return False
+    if not pid or not runs("pid", pid, LOCKS["receiver.lock"][1]):
+        sys.exit(UNKNOWN)
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)
+    if not released(receiver, seconds=15):
+        sys.exit(f"The receiver (process {pid}) did not stop.")
+    return True
+
+
+def stop_server():
+    server = BASE / "server.lock"
+    for sig in (signal.SIGTERM, signal.SIGKILL):  # a server left by a crash, or still starting
+        if (group := held(server)) is None:
+            return
+        if not group or not runs("pgid", group, LOCKS["server.lock"][1]):
+            if released(server, seconds=1):  # it was just ending
+                return
+            sys.exit(UNKNOWN)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(group, sig)
+        if released(server, seconds=5):
+            return
+    sys.exit(f"The server (process group {group}) did not stop.")
+
+
+def connections():
+    """The process ids of our voice connections: what follows an ssh holds a lock on its file and
+    closes its own tunnel; the ssh of `wilga ssh` runs that very command, from start to end."""
+    ours = [path for path in BASE.glob("follow-*") if held(path) is not None]
+    command = r"/usr/bin/ssh -N -T -a -x -S none (-o \S+ )+-R \S+:%s/play\.sock -- \S+\s*"
+    for path in BASE.glob("tunnel-*"):
+        ps = ["ps", "-ww", "-o", "command=", "-p", path.name[7:]]
+        shown = subprocess.run(ps, capture_output=True, text=True, errors="replace").stdout
+        if re.fullmatch(command % re.escape(str(BASE)), shown):
+            ours.append(path)
+    return {int(path.name[7:]) for path in ours if path.name[7:].isdigit()}
+
+
+def stop_connections():
+    deadline = time.monotonic() + 10
+    while (left := connections()) and time.monotonic() < deadline:
+        for pid in left:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+        time.sleep(0.2)
+    if left:
+        sys.exit(f"The voice connection (process {min(left)}) did not stop.")
+
+
+def ssh_lines():
+    """The numbered lines that start voice connections in ~/.ssh/config; only the user edits it."""
+    with contextlib.suppress(OSError):
+        text = (Path.home() / ".ssh/config").read_text(errors="replace")
+        rows = [f"{number}: {line.strip()}" for number, line in enumerate(text.split("\n"), 1)]
+        ours = [number for number, row in enumerate(rows) if "wilga ssh --follow" in row]
+        permits = [n - 1 for n in ours if n and "permitlocalcommand" in rows[n - 1].lower()]
+        return [rows[number] for number in sorted(ours + permits)]
+    return []
+
+
+def by_hand(remote):
+    """What only the user or another program can remove."""
+    claude = "claude" if shutil.which("claude") else '"$CLAUDE_CODE_EXECPATH"'
+    print("\nThe rest is yours to remove:")
+    print("- The plugin and its marketplace, in /plugins or with the commands for yours:")
+    for market in MARKETS:
+        print(f"    {claude} plugin uninstall wilga@{market}")
+        print(f"    {claude} plugin marketplace remove {market}")
+    if claude != "claude":
+        print("  There is no claude command here. In Claude Desktop ask Claude to run them.")
+    print(f"- The saved approval of the tool: delete {TOOL} in /permissions.")
+    if remote:
+        print("- On the computer with the speakers: wilga uninstall.")
+        return
+    if lines := ssh_lines():
+        print("- These lines in ~/.ssh/config, a file Wilga never changes:")
+        print("    " + "\n    ".join(lines))
+    print("- The server's Python environment in uv's cache (about 180 MB): uv cache prune.")
+    print("  It clears unused entries of every project; uv downloads them again when needed.")
+
+
+def uninstall(apply, models):
+    home = os.environ.get("HOME", "")
+    try:
+        known = os.path.isabs(home) and os.stat(home).st_uid == os.getuid()
+    except OSError:
+        known = False
+    if not known:
+        sys.exit("HOME must be your own home folder. Nothing was changed.")
+    if os.path.lexists(BASE) and not mine(BASE, stat.S_ISDIR):
+        sys.exit(f"{BASE} is not a folder of yours (a link?). Nothing was changed.")
+    remote = False
+    with contextlib.suppress(OSError):
+        remote = mine(ROLE) and ROLE.read_text(errors="replace").strip() == "remote"
+    # A lock nobody can read cannot be asked whether its process runs.
+    paths = [BASE / name for name in LOCKS]
+    blind = [path for path in paths if mine(path) and not os.access(path, os.R_OK)]
+    unknown = [f"Cannot read {path}, so cannot tell whether Wilga runs." for path in blind]
+    if apply and mine(BASE, stat.S_ISDIR):
+        if blind:
+            sys.exit(f"{unknown[0]} Nothing was changed. Run chmod u+r on it, then repeat.")
+        stop_for_good()
+        stop_connections()
+    files, folders, other = wilga_files()
+    state, clips, mute = state_files()
+    link = LINK.is_symlink() and os.readlink(LINK) == str(BIN / "wilga")
+    weights = models_folder()
+    uvx = find_uvx()
+    hosts = [path.name[5:] for path in files if path.name.startswith("home-")]
+    removable = [*files, *clips, *([LINK] if link else [])]
+
+    if not apply:
+        for line in unknown:
+            print(f"{line} Run chmod u+r on it before --apply.")
+        pid, group = (None if path in blind else held(path) for path in paths)
+        if pid is not None:
+            print(f"Stop the receiver (process {pid}).")
+        if group is not None:
+            print(f"Stop Wilga's own server (process group {group}).")
+        for number in sorted(connections()):
+            print(f"Close the voice connection (process {number}).")
+    verb = "Removed" if apply else "Remove"
+    failed = []
+    if weights and models and uvx:
+        # Hugging Face's own tool: it knows which files another model shares.
+        command = [uvx, "--python", "3.12", "--from", SERVER]
+        command += ["hf", "cache", "rm", "model/lion-ai/wilga", "--yes"]
+        if apply and subprocess.run(command, stdin=subprocess.DEVNULL).returncode:
+            print("Wilga is stopped, its files stay. Repeat, or leave out --models.")  # first these
+            sys.exit(f"The models in {weights} were not removed.")
+        print(f"{verb} the Wilga models in {weights.parent}")
+    for path in removable:
+        if apply:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                failed.append(f"{path}: {error.strerror}")
+                continue
+        print(f"{verb} {path}")
+    if apply:
+        for folder in [*folders, state]:
+            with contextlib.suppress(OSError):  # not empty: something in it is not Wilga's
+                folder.rmdir()
+    if not removable and not (weights and models):
+        print("Nothing of Wilga to remove here.")
+
+    for path in other:
+        print(f"Keep {path}: not recognised as Wilga's.")
+    if os.path.lexists(LINK) and not link:
+        print(f"Keep {LINK}: it does not point to {BIN / 'wilga'}.")
+    if mute:
+        print(f"Keep {mute}: without it the stable plugin would speak. Delete it if unused.")
+    if weights and not models:
+        print(f"Keep the models in {weights}. Another Wilga may use them. Add --models to remove.")
+    elif weights and not uvx:
+        print(f"Keep the models in {weights}: uvx is needed. Or: hf cache rm model/lion-ai/wilga")
+    if hosts:
+        print(f"Remote accounts used from here: {', '.join(hosts)}. Uninstall there too, with")
+        print("/wilga:setup uninstall in a conversation, before you remove the plugin there.")
+    by_hand(remote)
+    if failed:
+        sys.exit("\nNot removed:\n" + "\n".join(failed))
+    if not apply:
+        print("\nNothing was changed. Review the plan, then repeat with --apply.")
+
+
+# Wilga in the background. `wilga-say` starts `wilga service` for a conversation with the voice on;
+# that receiver starts `wilga serve` when it needs the server and closes its stdin to end it.
+
+
+SECRET = re.compile(r"CLAUDE|ANTHROPIC|KEY|TOKEN|SECRET|PASSW|CREDENTIAL")
+PER_CHAT = {f"WILGA_{name}" for name in ("HOME", "URL", "VOICE", "LANGUAGE", "MUTE", "EVENTS")}
+
+
+def service(light):
+    """Become the background receiver, without the secrets and settings of the conversation that
+    happened to start it: it serves every conversation. `light`: no server before a sentence."""
+    private_dir(BASE)
+    if role() != "local":
+        sys.exit("Run setup local or both on the listening computer first.")
+    dropped = {name for name in os.environ if SECRET.search(name.upper())} | PER_CHAT
+    env = {name: value for name, value in os.environ.items() if name not in dropped}
+    command = [sys.executable, "-I", str(BIN / "wilga-say"), "--listen", "--service"]
+    command += ["--light"] if light else []
+    os.execve(sys.executable, command, env)
+
+
+def serve():
+    """Run the private server for the background receiver until it closes our stdin.
+
+    stdout is a pipe to the receiver: the address and the key, or why there is no server."""
+
+    def tell(**said):
+        print(json.dumps(said), flush=True)
+
+    def wanted(wait=0):
+        return not select.select([0], [], [], wait)[0] or os.read(0, 1) != b""
+
+    env = {}
+    try:
+        if not models_folder() and find_uvx():
+            tell(downloading=True)
+        with launch("127.0.0.1", 0, env, wanted, sys.stderr, patience=10) as child:
+            tell(url=env["WILGA_URL"], key=env["WILGA_API_KEY"])
+            while child.poll() is None and wanted(wait=1):
+                pass
+    except SystemExit as error:
+        tell(error=str(error))
+    except OSError as error:
+        tell(error=f"{error.strerror}.")
+
+
+def shutdown():
+    """Stop Wilga now, and keep it off until the user starts it again."""
+    if role() != "local":
+        print("Nothing of Wilga runs in the background here. On the computer with the speakers")
+        print("use /wilga:shutdown in a conversation, or wilga shutdown in a terminal.")
+        return
+    running = any(held(BASE / name) is not None for name in ("receiver.lock", "server.lock"))
+    stop_for_good()
+    print("Wilga is shut down and its memory is free." if running else "Wilga was not running.")
+    print(f"It stays off until {STARTERS}.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    for mode in ("local", "remote", "both"):
+        commands.add_parser(mode).add_argument("--apply", action="store_true")
+    commands.add_parser("start").add_argument("--existing", action="store_true")
+    for action in (shutdown, serve):
+        commands.add_parser(action.__name__).set_defaults(run=action)
+    commands.add_parser("service").add_argument("--light", action="store_true")
+    connect = commands.add_parser("ssh")
+    connect.add_argument("host")
+    connect.add_argument("--follow", metavar="PID", help="for LocalCommand in ~/.ssh/config")
+    remove = commands.add_parser("uninstall")
+    remove.add_argument("--apply", action="store_true")
+    remove.add_argument("--models", action="store_true", help="also the downloaded voice models")
+    controls = {"test": "--try", "status": "--status", "mute": "--mute", "stop": "--stop"}
+    for action in controls:
+        commands.add_parser(action)
+    args = parser.parse_args()
+    if args.action in controls:
+        private_dir(BASE)
+        private_dir(BIN)
+        os.execv(
+            sys.executable, [sys.executable, "-I", str(BIN / "wilga-say"), controls[args.action]]
+        )
+    if args.action == "ssh":
+        private_dir(BASE)
+        private_dir(BIN)
+        follow = ["--follow", args.follow] if args.follow else []
+        os.execv(sys.executable, [sys.executable, "-I", str(BIN / "wilga-ssh"), *follow, args.host])
+    elif args.action == "service":
+        service(args.light)
+    elif args.action == "start":
+        try:
+            start(args.existing)
+        except KeyboardInterrupt:
+            stop_for_good()
+            print(f"\nWilga stays off until {STARTERS}.")
+    elif "run" in args:
+        args.run()
+    elif args.action == "uninstall":
+        uninstall(args.apply, args.models)
+    else:
+        install(args.action, args.apply)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, signal.default_int_handler)
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except OSError as error:
+        sys.exit(f"Wilga failed: {error.strerror}. Check permissions and the server port.")

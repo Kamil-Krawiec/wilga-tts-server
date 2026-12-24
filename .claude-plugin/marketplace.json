@@ -1,6 +1,6 @@
 {
   "name": "wilga-tts-server",
-  "description": "Plugins for wilga-tts-server, a self-hosted Polish and English TTS server.",
+  "description": "Claude Code plugin of wilga-tts-server, a self-hosted TTS server with Polish and English Wilga voices.",
   "owner": {
     "name": "Kod Zero",
     "url": "https://github.com/Kamil-Krawiec"
@@ -9,7 +9,8 @@
     {
       "name": "wilga",
       "source": "./plugin",
-      "description": "Claude Code says a short summary aloud when it finishes, and tells you when it needs your permission, with a Polish or English voice from your wilga-tts-server."
+      "description": "Live Voice (beta): Claude Code answers aloud in one conversation at a time (/wilga:on), with Polish or English Wilga voices played on your own computer, also from Remote SSH.",
+      "version": "0.5.0-beta.2"
     }
   ]
 }

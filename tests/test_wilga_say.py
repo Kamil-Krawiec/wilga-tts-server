@@ -4,6 +4,7 @@ Playback runs the real script against a local fake server with a fake player on 
 audio device is needed.
 """
 
+import contextlib
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -46,9 +48,19 @@ CODEX = {
 
 @pytest.fixture(autouse=True)
 def environment(tmp_path, monkeypatch):
-    for name in ("WILGA_VOICE", "WILGA_MUTE", "WILGA_EVENTS", "WILGA_SPEED", "WILGA_URL"):
+    for name in (
+        "WILGA_VOICE",
+        "WILGA_LANGUAGE",
+        "WILGA_MUTE",
+        "WILGA_EVENTS",
+        "WILGA_SPEED",
+        "WILGA_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("CLAUDE_CODE_SESSION_ID", "SSH_CONNECTION", "SSH_TTY"):  # tests run in agents
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(say, "STATE", tmp_path / "state")
+    monkeypatch.setattr(say, "HOME", tmp_path / "wilga")
 
 
 def claude(event, **fields):
@@ -168,6 +180,7 @@ def test_mute_toggles_for_every_session():
 class FakeServer(BaseHTTPRequestHandler):
     requests: list = []
     delay = 0.0
+    answer = WAV
     status, detail = 200, ""  # an error status answers {"detail": detail} as the server does
 
     def do_POST(self):  # noqa: N802
@@ -182,7 +195,11 @@ class FakeServer(BaseHTTPRequestHandler):
             return
         self.send_header("Content-Type", "audio/wav")
         self.end_headers()
-        self.wfile.write(WAV)
+        self.wfile.write(self.answer)
+
+    def do_GET(self):  # noqa: N802
+        self.send_response(200)
+        self.end_headers()
 
     def log_message(self, *args):
         pass
@@ -191,7 +208,7 @@ class FakeServer(BaseHTTPRequestHandler):
 @pytest.fixture
 def server():
     FakeServer.requests, FakeServer.delay = [], 0.0
-    FakeServer.status, FakeServer.detail = 200, ""
+    FakeServer.status, FakeServer.detail, FakeServer.answer = 200, "", WAV
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), FakeServer)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_port}"
@@ -206,18 +223,20 @@ def player(tmp_path):
     fake = bin_dir / "afplay"
     fake.write_text(
         f"#!{sys.executable}\n"
-        "import sys, time\n"
+        "import os, sys, time\n"
         "start = time.time()\n"
-        f"open({str(tmp_path / 'started.log')!r}, 'a').write('started\\n')\n"
+        f"open({str(tmp_path / 'started.log')!r}, 'a').write(f'{{os.getpid()}}\\n')\n"
         "import wave\n"
         "header = open(sys.argv[1], 'rb').read(44)\n"
         "frames = wave.open(sys.argv[1]).getnframes()\n"
         "magic = f'{header[:4].decode()}-{int.from_bytes(header[4:8], \"little\")}-{frames}'\n"
         "time.sleep(0.5)\n"
+        f"while os.path.exists({str(tmp_path / 'hold')!r}): time.sleep(0.05)\n"
         f"open({str(log)!r}, 'a').write(f'{{start}} {{time.time()}} {{magic}}\\n')\n"
     )
     fake.chmod(0o755)
-    return bin_dir, log
+    yield bin_dir, log
+    (tmp_path / "hold").unlink(missing_ok=True)  # no clip stays after a failed test
 
 
 def run(tmp_path, args, stdin="", **env):
@@ -268,7 +287,7 @@ def test_speaks_through_the_server_and_a_player(tmp_path, server, player):
 
 def test_parallel_sessions_take_turns(tmp_path, server, player):
     bin_dir, log = player
-    stdin = claude({"hook_event_name": "Stop"}, last_assistant_message="🔊 Gotowe.")
+    stdin = json.dumps(CODEX)  # Claude Code speaks through the receiver; Codex plays here
     procs = [
         subprocess.Popen(
             [sys.executable, str(SCRIPT)],
@@ -286,20 +305,27 @@ def test_parallel_sessions_take_turns(tmp_path, server, player):
 
 def test_mute_stops_clips_waiting_for_their_turn(tmp_path, server, player):
     bin_dir, log = player
-    stdin = claude({"hook_event_name": "Stop"}, last_assistant_message="🔊 Gotowe.")
+    stdin = json.dumps(CODEX)  # Claude Code speaks through the receiver; Codex plays here
     env = {"HOME": str(tmp_path), "PATH": str(bin_dir), "WILGA_URL": server}
+    (tmp_path / "hold").touch()  # the first clip plays until muting cuts it
     for _ in range(2):
         subprocess.run([sys.executable, str(SCRIPT)], input=stdin.encode(), env=env, timeout=10)
-    wait_for(tmp_path / "started.log", 1)  # the first clip plays, the second waits for it
-    deadline = time.monotonic() + 5
+    clip = int(wait_for(tmp_path / "started.log", 1)[0])  # its player; the second clip waits
+    deadline = time.monotonic() + 10
     while len(FakeServer.requests) < 2 and time.monotonic() < deadline:
         time.sleep(0.05)
     assert len(FakeServer.requests) == 2  # both passed the first mute check
     say.STATE = tmp_path / ".local" / "state" / "wilga-say"
     say.toggle_mute()
-    wait_for(log, 1)
-    time.sleep(1)
-    assert len(log.read_text().splitlines()) == 1
+    with contextlib.suppress(ProcessLookupError):  # wilga-say killed and reaped it
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            os.kill(clip, 0)
+            time.sleep(0.05)
+        pytest.fail("muting did not cut the first clip")
+    time.sleep(1)  # time for the second clip to start, had muting not stopped it
+    assert len((tmp_path / "started.log").read_text().splitlines()) == 1  # the second never starts
+    assert not log.exists()  # no clip played to its end
 
 
 @pytest.mark.skipif(
@@ -328,6 +354,26 @@ def test_muted_says_nothing(tmp_path, server, player):
     code, _ = run(tmp_path, ["Test."], PATH=str(bin_dir), WILGA_URL=server, WILGA_MUTE="1")
     time.sleep(0.5)
     assert code == 0 and not FakeServer.requests and not log.exists()
+
+
+@pytest.mark.parametrize("args", [[json.dumps(CODEX)], ["Gotowe."]], ids=["notify", "text"])
+@pytest.mark.parametrize(("role", "plays"), [(None, True), ("remote", False), ("speakers", False)])
+def test_over_ssh_notify_and_text_play_unless_set_up_as_remote(
+    tmp_path, server, player, args, role, plays
+):
+    """As in v0.4 they play where the script runs; a remote or unreadable role stays silent."""
+    bin_dir, log = player
+    if role:
+        (tmp_path / ".wilga").mkdir(mode=0o700)
+        (tmp_path / ".wilga/role").write_text(role)
+    ssh = "10.0.0.1 5000 10.0.0.2 22"
+    code, _ = run(tmp_path, args, PATH=str(bin_dir), WILGA_URL=server, SSH_CONNECTION=ssh)
+    assert code == 0
+    if plays:
+        wait_for(log, 1)
+    else:
+        time.sleep(1)
+        assert not FakeServer.requests and not log.exists()
 
 
 def closed_port():
@@ -412,28 +458,63 @@ def context(tmp_path, **env):
     return result.stdout
 
 
-def test_session_start_tells_the_agent_to_end_with_a_polish_speaker_line(tmp_path):
-    out = context(tmp_path)
+def test_a_new_session_starts_silent(tmp_path):
+    """Since 0.5 the voice is turned on per conversation (/wilga:on); see test_wilga_live.py."""
+    (tmp_path / ".wilga").mkdir(mode=0o700)
+    (tmp_path / ".wilga" / "role").write_text("local")
+    assert context(tmp_path) == ""
+
+
+def test_the_codex_snippet_asks_for_a_polish_speaker_line():
+    out = say.context("/x/shop-api")
     assert out.startswith("## Voice summary\n")
     assert "starts with `🔊 ` and says in Polish, in one or two short sentences" in out
 
 
-def test_session_start_asks_for_english_with_an_english_voice(tmp_path):
-    assert "says in English," in context(tmp_path, WILGA_VOICE="emma")
-    assert "says in Polish," in context(tmp_path, WILGA_VOICE="tomasz")
+def test_the_codex_snippet_asks_for_english_with_an_english_voice(monkeypatch):
+    monkeypatch.setenv("WILGA_VOICE", "emma")
+    assert "says in English," in say.context("/x")
+    monkeypatch.setenv("WILGA_VOICE", "tomasz")
+    assert "says in Polish," in say.context("/x")
 
 
-def test_session_start_matches_the_snippet_in_the_docs(tmp_path):
+def test_codex_and_manual_speech_keep_one_language(monkeypatch):
+    """The language follows the conversation only in Claude Code; elsewhere as in v0.4."""
+    frames = []
+    monkeypatch.setattr(say, "send", lambda item, *_: frames.append(item) or {"status": "queued"})
+    say.deliver("stop", "The test is fixed.", "/x/shop-api", None)
+    monkeypatch.setenv("WILGA_LANGUAGE", "en")
+    say.deliver("stop", "The test is fixed.", "/x/shop-api", None)
+    assert [frame["voice"] for frame in frames] == [say.VOICES[zlib_pick("shop-api")], "emma"]
+
+
+@pytest.mark.parametrize("language", [None, "auto"])
+def test_codex_and_manual_speech_use_the_one_voice_for_every_text(monkeypatch, language):
+    """As in v0.4.1, also with WILGA_LANGUAGE=auto, which v0.4.1 did not know."""
+    frames = []
+    monkeypatch.setattr(say, "send", lambda item, *_: frames.append(item) or {"status": "queued"})
+    monkeypatch.setenv("WILGA_VOICE", "emma")
+    if language:
+        monkeypatch.setenv("WILGA_LANGUAGE", language)
+    say.deliver("stop", "The test is fixed.", "/x/shop-api", None)
+    say.deliver("stop", "Test już przechodzi.", "/x/shop-api", None)
+    assert [frame["voice"] for frame in frames] == ["emma", "emma"]
+
+
+def zlib_pick(folder):
+    return zlib.crc32(folder.encode()) % len(say.VOICES)
+
+
+def test_the_codex_snippet_matches_the_docs():
     docs = (SCRIPT.parent.parent.parent / "docs" / "narrator.md").read_text()
-    assert context(tmp_path).strip().split("\n")[-1] in docs
+    assert say.context("/x").strip().split("\n")[-1] in docs
 
 
-def test_session_start_says_nothing_while_muted_or_without_stop(tmp_path):
-    assert context(tmp_path, WILGA_MUTE="1") == ""
-    assert context(tmp_path, WILGA_EVENTS="notification") == ""
-    (tmp_path / ".local" / "state" / "wilga-say").mkdir(parents=True)
-    (tmp_path / ".local" / "state" / "wilga-say" / "muted").touch()
-    assert context(tmp_path) == ""
+def test_the_codex_snippet_is_empty_while_muted_or_without_stop(monkeypatch):
+    monkeypatch.setenv("WILGA_EVENTS", "notification")
+    assert say.context("/x") == ""
+    monkeypatch.setenv("WILGA_MUTE", "1")
+    assert say.context("/x") == ""
 
 
 def check(tmp_path, python=sys.executable, **env):
@@ -561,7 +642,7 @@ def test_check_blames_a_bad_speed_without_asking_the_server(tmp_path, server, pl
 
 
 def test_check_always_prints_a_line(tmp_path, server, player, monkeypatch, capsys):
-    monkeypatch.setattr(say, "check", lambda: 1 / 0)
+    monkeypatch.setattr(say, "check", lambda **_: 1 / 0)
     say.main(["--check"])
     assert capsys.readouterr().out == (
         "Silent: wilga-say --check failed: ZeroDivisionError('division by zero')\n"

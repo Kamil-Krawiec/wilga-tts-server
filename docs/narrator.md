@@ -1,15 +1,19 @@
 # Voice summaries from Claude Code and Codex
 
+!!! note "Stable plugin, v0.4.1"
+    This plugin speaks in every session. To choose which conversations speak, or to hear an agent on a VPS, see the [Live Voice beta](live-voice.md).
+
 When a coding agent finishes a task, it can say aloud, in Polish or English, what it did, and Claude Code can also tell you when it needs your permission (*"Potrzebuję Twojej zgody w projekcie shop-api."*, or with an English voice *"I need your permission in the shop-api project."*). This uses the HTTP API, not MCP. The script [`wilga-say`](../plugin/scripts/wilga-say) asks the server for the audio and plays it on your computer, so the server never needs speakers. It needs only Python 3.9 or newer and a player: `afplay` (macOS), `paplay` or `aplay` (Linux), or `ffplay` (comes with ffmpeg). It works on macOS and Linux. Python 3.9 is the floor only for this client script, so it runs on the system `python3` (such as the one macOS ships); the server itself needs Python 3.12.
 
 The script never gets in the agent's way: it returns at once, speaks in the background and stays silent when anything fails, such as the server being down (it gives up after 15 seconds). When several sessions finish at once, they speak one after another. Without `WILGA_VOICE`, each project folder gets its own Polish voice, picked from its name, so parallel agents are easy to tell apart. For English, set `WILGA_VOICE` to `emma`, `james` or `henry`.
 
 ## Claude Code
 
-Have the server running: on this computer, `uvx wilga-tts-server` is enough ([install](install.md#without-docker-uvx)). Install the plugin from this repository:
+Have the server running: on this computer, `uvx wilga-tts-server` is enough ([install](install.md#without-docker-uvx)). Install the plugin from this repository. `#v0.4.1` matters: without it you get [Live Voice](live-voice.md), which is silent until you turn it on.
 
 ```sh
-claude plugin marketplace add Kamil-Krawiec/wilga-tts-server
+claude plugin marketplace remove wilga-tts-server  # only if you had this plugin or Live Voice
+claude plugin marketplace add Kamil-Krawiec/wilga-tts-server#v0.4.1
 claude plugin install wilga@wilga-tts-server
 ```
 

@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""One foreground OpenSSH stream-local reverse forward per remote account.
+
+With `--follow PID HOST`, for LocalCommand in ~/.ssh/config, the same forward runs in the background
+for as long as the ssh with that process id does, and never asks for anything.
+"""
+
+import contextlib
+import fcntl
+import os
+import re
+import secrets
+import select
+import signal
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+SETTLE = 3  # seconds; git and rsync are done by then and need no voice
+WORKED = 20  # a tunnel that lasted this long did connect
+RETRY = 10  # seconds between attempts, once a tunnel did connect
+CALM = 60  # seconds a receiver started after a crash must last to be started once more
+QUIET = "-o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR -o AddKeysToAgent=no".split()
+PLAIN = "-o StdinNull=no -o ForkAfterAuthentication=no -o SessionType=default".split()
+
+
+def command(host):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", host):
+        sys.exit("Use a single SSH host alias, for example: wilga ssh vps")
+    base = Path.home() / ".wilga"
+    local = base / "play.sock"
+    for path, kind in [(base, stat.S_ISDIR), (base / "role", stat.S_ISREG), (local, stat.S_ISSOCK)]:
+        info = path.lstat()
+        forbidden = 0o022 if path == base / "role" else 0o077
+        if not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & forbidden:
+            sys.exit("Expected private, user-owned Wilga state and receiver socket.")
+    if (base / "role").read_text().removesuffix("\n") != "local":
+        sys.exit("Run wilga ssh on the listening computer.")
+    saved = base / ("home-" + host)
+    try:
+        info = saved.lstat()
+    except FileNotFoundError:
+        info = None
+        home = input("Remote HOME printed by setup remote (e.g. /home/ada): ")
+    else:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            sys.exit("Unsafe saved HOME file.")
+        home = saved.read_text()
+    home = home.strip().rstrip("/")
+    if not re.fullmatch(r"(/[A-Za-z0-9_.-]+)+", home) or {".", ".."} & set(home.split("/")):
+        sys.exit("Expected an absolute remote HOME without special characters.")
+    remote = f"{home}/.wilga/sock/live-{secrets.token_hex(4)}.sock"
+    if any(len(os.fsencode(p)) > 100 or ":" in p for p in (remote, str(local))):
+        sys.exit("Socket paths must fit in 100 bytes and contain no colon.")
+    if info is None and input(f"Save {home} for {host} in {saved}? [yes/no] ") == "yes":
+        with saved.open("x") as file:
+            file.write(home)
+    return [
+        "/usr/bin/ssh",
+        "-N",
+        "-T",
+        "-a",
+        "-x",
+        "-S",
+        "none",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "ClearAllForwardings=no",
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
+        "-R",
+        f"{remote}:{local}",
+        "--",
+        host,
+    ]
+
+
+def running(base):
+    """Whether a receiver holds its lock; a crashed one leaves its socket behind."""
+    if not (base / "play.sock").exists():
+        return False
+    try:
+        with open(base / "receiver.lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except FileNotFoundError:
+        pass
+    return False
+
+
+def wake(base):
+    """Start a receiver that waits for its first sentence, unless one runs. After wilga shutdown
+    only the user starts it again."""
+    if not running(base) and not (base / "off").exists():
+        service = [str(base / "bin/wilga"), "service", "--light"]
+        subprocess.Popen(service, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def watch(*pids):
+    """A function wait(seconds): has one of these very processes ended? It holds the processes,
+    not their numbers, so a new process with the same number is never taken for an old one."""
+    if hasattr(select, "kqueue"):  # macOS
+        queue, ended = select.kqueue(), []
+        for pid in pids:  # an OSError when it is gone already
+            exits = select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)
+            queue.control([exits], 0, 0)
+        # The event comes once: remember it.
+        return lambda wait: bool(ended or ended.extend(queue.control(None, 1, wait)) or ended)
+    if not hasattr(os, "pidfd_open"):  # some builds of Python 3.9 for Linux
+        sys.exit("This Python cannot follow an ssh. Use wilga ssh HOST in a terminal.")
+    held = [os.pidfd_open(pid) for pid in pids]
+    return lambda wait: bool(select.select(held, [], [], wait)[0])
+
+
+def follow(pid, host):
+    """Keep a tunnel while the ssh `pid` and the program that started it run: after a crash of
+    VS Code its ssh can stay for minutes."""
+    base = Path.home() / ".wilga"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+    os.dup2(os.open(base / f"ssh-{os.path.basename(host)}", flags, 0o600), 2)  # for wilga status
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
+    ended = watch(pid)  # hold it first, then look what it is
+    ps = ["ps", "-ww", "-o", "uid=", "-o", "ppid=", "-o", "command=", "-p", str(pid)]
+    found = subprocess.run(ps, capture_output=True, text=True).stdout.split()
+    if found[:1] != [str(os.getuid())] or os.path.basename(found[2]) != "ssh":
+        return
+    if found[1] != "1":
+        ended = watch(pid, int(found[1]))
+    # Settings of the user that would end the tunnel; before OpenSSH 8.7 they are an error.
+    known = ["/usr/bin/ssh", "-F", "/dev/null", *PLAIN, "-G", "x"]
+    plain = [] if subprocess.run(known, capture_output=True).returncode else PLAIN
+    worked, revived = False, float("-inf")
+    if ended(SETTLE):
+        return
+    while True:
+        wake(base)
+        while not running(base):
+            if ended(1):
+                return
+        os.ftruncate(2, 0)
+        args = command(host)
+        remote = args[args.index("-R") + 1].split(":")[0]
+        # Not -N but a command that ends with our end of its stdin, even when we are killed.
+        args[1:2] = QUIET + plain
+        args.append(f"cat >/dev/null; rm -f {remote}")
+        began = time.monotonic()
+        tunnel = subprocess.Popen(args, stdin=subprocess.PIPE)
+        mark = base / f"tunnel-{tunnel.pid}"  # the receiver stays while the tunnel is open
+        try:
+            mark.touch()
+            up = True
+            while tunnel.poll() is None:
+                if ended(1):
+                    return
+                if up and not running(base):  # it crashed; one that crashes again soon stays down
+                    if time.monotonic() - revived > CALM:
+                        revived = time.monotonic()
+                        wake(base)
+                    up = False
+                up = up or running(base)
+        finally:
+            tunnel.stdin.close()
+            with contextlib.suppress(subprocess.TimeoutExpired):  # no network
+                tunnel.wait(2)
+            tunnel.kill()  # our child: its number is no other process, and nothing if it ended
+            tunnel.wait()
+            mark.unlink(missing_ok=True)
+        worked = worked or time.monotonic() - began >= WORKED
+        if not worked or ended(RETRY):  # a first failure is for good, such as a key's password
+            return
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    for key in ("API_KEY", "WILGA_API_KEY"):
+        os.environ.pop(key, None)
+    following = len(sys.argv) == 4 and sys.argv[1] == "--follow" and sys.argv[2].isdigit()
+    if len(sys.argv) != 2 and not following:
+        sys.exit("Usage: wilga ssh HOST")
+    try:
+        if following:
+            os.closerange(3, 256)  # nothing of that ssh stays open here
+            mark = Path.home() / f".wilga/follow-{os.getpid()}"
+            mark.unlink(missing_ok=True)
+            with mark.open("x") as lock:  # wilga uninstall ends only what holds it
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                try:
+                    sys.exit(follow(int(sys.argv[2]), sys.argv[3]))
+                finally:
+                    mark.unlink(missing_ok=True)
+        base = Path.home() / ".wilga"
+        if not running(base):
+            sys.exit("Wilga is not running here. Run /wilga:test or wilga test.")
+        args = command(sys.argv[1])
+        # ssh keeps this process id: the background receiver stays while the tunnel is open.
+        (base / f"tunnel-{os.getpid()}").touch()
+        print("Voice tunnel in the foreground. Test on the VPS. Ctrl+C disconnects.", flush=True)
+        os.execv(args[0], args)
+    except ProcessLookupError:
+        pass  # a short connection, such as git: that ssh is gone already
+    except (OSError, EOFError, UnicodeError):
+        sys.exit("Check wilga start, the saved HOME and /usr/bin/ssh.")

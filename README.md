@@ -16,6 +16,17 @@ Polish and English voices for your AI agents and your apps, running on your own 
 <!-- DEMO VIDEO PLACEHOLDER (owner): replace the quote below with the demo video. -->
 > **Demo video: coming soon.** Until then, [listen to the voices](https://kamil-krawiec.github.io/wilga-tts-server/samples/) or to a [two-voice podcast](https://kamil-krawiec.github.io/wilga-tts-server/podcast/) made by this server.
 
+## Live Voice (beta)
+
+Your coding agent talks to you while you work: short answers, discoveries and permission requests, in Polish or English, as you write. The voice runs on your own machine, also when the agent works on a VPS. Paste this to Claude Code (Desktop, VS Code or terminal):
+
+```text
+Set up Wilga Live Voice, so that you can talk to me. Download this guide with curl, read all of it and follow it:
+https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/master/plugin/INSTALL.md
+```
+
+It shows a plan and waits for your yes. Then type `/wilga:on` in a new Claude Code conversation. **[How to use Live Voice](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/live-voice.md)** · [How it differs from the speaker button](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/live-voice.md#how-it-differs-from-the-speaker-button)
+
 ## What it does
 
 | Feature | What you get |

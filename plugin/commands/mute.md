@@ -1,6 +1,7 @@
 ---
 description: Turn the Wilga voice off for every session, or back on
-allowed-tools: Bash(python3:*)
+disable-model-invocation: true
+allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-say" --mute)
 ---
 
 !`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/wilga-say" --mute`
