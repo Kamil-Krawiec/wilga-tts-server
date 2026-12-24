@@ -21,6 +21,8 @@ Polish and English voices for your AI agents and your apps, running on your own 
 
 [Watch the demo](docs/media/wilga-demo.mp4) (Polish, 1:25) · [Polish captions](docs/media/wilga-demo.pl.vtt) · [Walkthrough and podcast](docs/live-voice.md#demo-walkthrough)
 
+The video was recorded before Live Voice was merged. To install it, use the prompt under [Live Voice](#live-voice-beta), not the command on screen. The pull request on the last card is already merged.
+
 ## Live Voice (beta)
 
 Your coding agent talks to you while you work: short answers, discoveries and permission requests, in Polish or English, as you write. The voice runs on your own machine, also when the agent works on a VPS. Paste this to Claude Code (Desktop, VS Code or terminal):
