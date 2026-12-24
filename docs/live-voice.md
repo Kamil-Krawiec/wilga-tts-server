@@ -8,6 +8,14 @@ Your coding agent talks to you while you work. You type a question and hear a sh
 
 **Non-commercial use only.** The Wilga voices are [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), and this project treats the audio the same way. See [credits](../NOTICE.md).
 
+## Demo walkthrough
+
+1. **Hear a sample.** Check that `/healthz` returns `{"status":"ok"}`. Point an [app](clients.md) at `http://127.0.0.1:8000/v1` and try a voice in the server’s `/playground`.
+2. **Turn a code review into a podcast.** [Connect Claude Code over MCP](mcp.md#connect). Ask the agent to write a two-voice review and call [`speak_dialogue`](podcast.md#the-tool). In the demo, Wilga reads the review with `nela` and `kuba`, producing one MP3 and a separate subtitle file.
+3. **Hear a test result as you work (Live Voice beta).** After [installation](#install-on-your-machine), send `/wilga:on` on its own in a new conversation. Ask the agent to fix the code behind a failing test and tell you when it passes. In the demo, the agent divides the sum by the number of items instead of one fewer and reruns the test. Wilga reads the short update aloud.
+
+**Polish podcast (57 seconds)** · [Listen to Marta and Tomasz](samples/podcast-demo-pl.mp3) · [Transcript](#transcript-polish) · [Subtitles](samples/podcast-demo-pl.srt) · [Script](samples/podcast-demo-pl.json)
+
 ## Install on your machine
 
 Paste this to your agent on the computer with the speakers. It is the same for Claude Desktop (Code tab) and Claude Code in VS Code or a terminal:
@@ -105,3 +113,25 @@ Start with `/wilga:test` and `/wilga:status`. They usually name the reason.
 | Some updates are not spoken | Repeated and too frequent updates are skipped on purpose. |
 
 Every command behind the prompt is in the [guide for the agent](../plugin/INSTALL.md) and, for a VPS, its [SSH guide](../plugin/INSTALL-SSH.md).
+
+## Transcript (Polish)
+
+**Marta:** Dzień dobry, tu Marta i Tomasz. Czy z przeglądu kodu da się zrobić podcast?
+
+**Tomasz:** Tak. Agent czyta kod i pisze scenariusz. Serwer Wilga zamienia tekst na mowę po polsku i po angielsku. Głos powstaje na twoim komputerze.
+
+**Marta:** Jak to wygląda w praktyce?
+
+**Tomasz:** Na nagraniu najpierw sprawdzamy, czy serwer działa. Potem w ustawieniach aplikacji zmieniamy adres usługi na lokalny. W przeglądarce wybieramy głos i słuchamy próbki.
+
+**Marta:** A jak podłączyć agenta?
+
+**Tomasz:** W Claude Code dodajemy serwer przez MCP. Agent przekazuje mu tekst i wskazuje, kto czyta każdą kwestię. Tak z przeglądu kodu powstaje jeden plik z dwoma głosami i osobny plik z napisami.
+
+**Marta:** A pod koniec filmu słyszę, że test już przechodzi. Kto naprawił błąd?
+
+**Tomasz:** Agent poprawił funkcję, która liczy średnią, i uruchomił test. Wilga przeczytała krótki komunikat. To już funkcja Live Voice, dostępna w wersji beta.
+
+**Marta:** Czyli mogę posłuchać całego przeglądu później albo usłyszeć wynik testu w trakcie pracy.
+
+**Tomasz:** Właśnie tak. Dziękujemy za uwagę.

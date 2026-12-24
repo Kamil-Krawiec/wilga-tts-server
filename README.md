@@ -13,8 +13,15 @@ Polish and English voices for your AI agents and your apps, running on your own 
 
 > **Non-commercial use only.** The Wilga voices are CC BY-NC 4.0, so the Docker image, the model weights and the audio you make are for non-commercial use. Our code is MIT. See [License](#license).
 
-<!-- DEMO VIDEO PLACEHOLDER (owner): replace the quote below with the demo video. -->
-> **Demo video: coming soon.** Until then, [listen to the voices](https://kamil-krawiec.github.io/wilga-tts-server/samples/) or to a [two-voice podcast](https://kamil-krawiec.github.io/wilga-tts-server/podcast/) made by this server.
+## Demo
+
+<video controls playsinline preload="none" width="100%" aria-label="Wilga demo in Polish" src="docs/media/wilga-demo.mp4">
+  <track kind="captions" src="docs/media/wilga-demo.pl.vtt" srclang="pl" label="Polski" default>
+</video>
+
+[Watch the demo](https://kamil-krawiec.github.io/wilga-tts-server/media/wilga-demo.mp4) (Polish, 1:25) · [Polish captions](https://kamil-krawiec.github.io/wilga-tts-server/media/wilga-demo.pl.vtt) · [Walkthrough and podcast](https://kamil-krawiec.github.io/wilga-tts-server/live-voice/#demo-walkthrough)
+
+The video was recorded before Live Voice was merged. To install it, use the prompt under [Live Voice](#live-voice-beta), not the command on screen. The pull request on the last card is already merged.
 
 ## Live Voice (beta)
 
@@ -73,7 +80,7 @@ Descriptions are from the [Wilga model card](https://huggingface.co/lion-ai/wilg
 
 The full docs are at **[kamil-krawiec.github.io/wilga-tts-server](https://kamil-krawiec.github.io/wilga-tts-server/)**:
 
-- [Listen](https://kamil-krawiec.github.io/wilga-tts-server/samples/): every voice, a technical text, Wilga next to Piper, two podcasts.
+- [Listen](https://kamil-krawiec.github.io/wilga-tts-server/samples/): every voice, a technical text, Wilga next to Piper, three podcasts.
 - [Install](https://kamil-krawiec.github.io/wilga-tts-server/install/): Docker Compose, GHCR, uvx (PyPI), uv, systemd, offline use.
 - [Your agent speaks](https://kamil-krawiec.github.io/wilga-tts-server/narrator/): the Claude Code plugin, Codex and `wilga-say`.
 - [Podcasts](https://kamil-krawiec.github.io/wilga-tts-server/podcast/): the `podcast` prompt, samples, limits and render times.
@@ -91,6 +98,6 @@ See [CONTRIBUTING.md](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/mas
 
 ## License
 
-Our code is [MIT](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/LICENSE) and covers only this repository. Wilga (the `wilga` package and its weights) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), so the Docker image, the weights and the audio you generate, including the [samples](https://kamil-krawiec.github.io/wilga-tts-server/samples/), are for **non-commercial use only**. Training data, tiny-voca and the code adapted from piper-tts-http-server are credited in [NOTICE.md](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/NOTICE.md).
+Our code is [MIT](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/LICENSE) and covers only this repository. Wilga (the `wilga` package and its weights) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), so the Docker image, the weights and the audio you generate, including the [samples](https://kamil-krawiec.github.io/wilga-tts-server/samples/) and the voices in the [demo video](https://kamil-krawiec.github.io/wilga-tts-server/media/wilga-demo.mp4), are for **non-commercial use only**. Training data, tiny-voca and the code adapted from piper-tts-http-server are credited in [NOTICE.md](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/NOTICE.md).
 
 This is an independent, unofficial community project, not affiliated with or endorsed by the Wilga authors. By [Kod Zero](https://github.com/Kamil-Krawiec).
