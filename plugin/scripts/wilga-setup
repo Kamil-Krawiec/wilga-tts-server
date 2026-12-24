@@ -350,7 +350,7 @@ CONTENT = {  # and what the file must start with
     "bin/wilga-say": rb"#!/usr/bin/env python3\n\"\"\"wilga-say: ",
     "bin/wilga-setup": rb"#!/usr/bin/env python3\n\"\"\"Install the Live client",
     "bin/wilga-ssh": rb"#!/usr/bin/env python3\n\"\"\"One foreground OpenSSH",
-    "on": rb"(normal|quiet)\Z",
+    "on": rb"(normal|quiet)( [0-9a-f]{16})?\Z",
     "lang": rb"(pl|en)\Z",
     "test": rb"\d*\Z",
     "grant": rb"[A-Za-z0-9_-]{0,64}( test)?\Z",

@@ -114,7 +114,7 @@ def test_on_turns_the_voice_on_for_this_conversation_only(home):
     assert "## Voice is on in this conversation\n" in out and say.FOLLOW in out
     assert "`wilga_say`" in out and "at most twelve words" in out
     assert "Note: Wilga is not set up here yet. Run /wilga:setup local." in out
-    assert (home / "on" / SESSION).read_text() == "normal"
+    assert (home / "on" / SESSION).read_text().split()[0] == "normal"
     assert oct((home / "on").stat().st_mode & 0o777) == "0o700"
 
 
@@ -122,7 +122,7 @@ def test_quiet_speaks_only_what_needs_the_user(home):
     out = command(home, "quiet", WILGA_LANGUAGE="en")
     assert "(QUIET: only what needs you)" in out and "in English" in out
     assert "only when something blocks you and you need the user" in out
-    assert (home / "on" / SESSION).read_text() == "quiet"
+    assert (home / "on" / SESSION).read_text().split()[0] == "quiet"
 
 
 def test_off_turns_it_off(home):
@@ -136,11 +136,14 @@ def test_off_and_the_end_work_with_an_older_receiver(home, receiver, status):
     """v0.5.0-beta.1 calls the "off" frame invalid: its queue plays on, and nothing breaks."""
     receiver.status = status
     command(home, "on")
+    ask_permission(home)
+    voice = receiver.wait(1)[0]["source"]
+    receiver.clear()
     assert command(home, "off").strip() == say.OFF
+    assert {frame["source"] for frame in receiver} == {voice, say.source_of(SESSION, "")}
     assert hook(home, "SessionEnd", {"hook_event_name": "SessionEnd", "reason": "other"}) == ""
-    frames = receiver.wait(2)
-    assert [frame["kind"] for frame in frames] == ["off", "off"]
-    assert {frame["source"] for frame in frames} == {say.source_of(SESSION)}
+    frames = receiver.wait(3)  # at the end only a /wilga:test may be left
+    assert [frame["kind"] for frame in frames] == ["off"] * 3
     assert all(set(frame) == say.FIELDS and frame["v"] == 1 for frame in frames)
 
 
@@ -195,7 +198,7 @@ def test_no_note_is_written_or_removed_through_a_link(home, receiver, linked):
     command(home, "on", **env)
     assert untouched()
     if linked == "file":  # a note of our own took the place of the link
-        assert (home / "on" / SESSION).read_text() == "normal" and level_on(home)
+        assert (home / "on" / SESSION).read_text().split()[0] == "normal" and level_on(home)
         assert (home / "lang" / SESSION).read_text() == "pl"
     command(home, "off", **env)
     hook(home, "SessionStart", {"source": "resume"}, **env)
@@ -782,6 +785,11 @@ def test_mcp_lists_one_tool(home):
     assert tool["description"].endswith(say.FOLLOW)
 
 
+def source_on(home, session=SESSION):
+    """The source of what a conversation says while its voice is on."""
+    return say.source_of(session, (home / "on" / session).read_text().split()[1])
+
+
 def test_wilga_say_queues_text_and_returns_at_once(home, receiver):
     request = allowed(home, "Mam przyczynę: **rabat** w `cart.py`.")
     started = time.monotonic()
@@ -797,7 +805,7 @@ def test_wilga_say_queues_text_and_returns_at_once(home, receiver):
         "Mam przyczynę: rabat w cart.py.",
         "shop",
     )
-    assert frame["source"] == say.source_of(SESSION)
+    assert frame["source"] == source_on(home)
 
 
 def test_wilga_say_cuts_long_text(home, receiver):
@@ -870,7 +878,7 @@ def test_after_clear_the_grant_follows_the_new_conversation(home, receiver):
     assert gate(home, text="Nowa rozmowa.", use="toolu_01New", session=new) == "allow"
     (answer,) = mcp(home, call("Nowa rozmowa.", use="toolu_01New"))  # env: the old session
     assert answer["result"]["content"][0]["text"] == "Queued. Carry on."
-    assert receiver.wait(1)[0]["source"] == say.source_of(new)
+    assert receiver.wait(1)[0]["source"] == source_on(home, new)
 
 
 def test_a_client_without_conversations_is_silent(home, receiver):
@@ -922,7 +930,9 @@ def test_a_sentence_that_waits_for_wilga_is_dropped_when_the_voice_goes_off(home
     monkeypatch.setattr(say, "send", send)
     monkeypatch.setattr(say, "wake", lambda by_user: starting)
     try:
-        assert say.say_aloud({"kind": "say"}, SESSION) == {"status": "unavailable"}
+        assert say.say_aloud({"kind": "say", "source": say.source_of(SESSION)}, SESSION) == {
+            "status": "unavailable"
+        }
         assert len(sent) == 2
     finally:
         starting.kill()

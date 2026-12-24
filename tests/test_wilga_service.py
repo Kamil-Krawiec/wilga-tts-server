@@ -414,6 +414,27 @@ def test_a_vps_drops_its_sentences_through_every_forward(mac, ending):
     assert mac.lines("spoken") == ["Lokalne."]
 
 
+@pytest.mark.parametrize(
+    ("typed", "spoken"),
+    [(["quiet"], ["Nowe.", "W drodze."]), (["off", "on"], ["Nowe."])],
+)
+def test_a_late_sentence_costs_the_voice_that_is_on_nothing(mac, typed, spoken):
+    """Its sender looks again after the answer, when newer sentences may wait already."""
+    (mac.home / "hold").touch()
+    mac.command("on")
+    mac.answers("W drodze.", **slow_link(mac))
+    time.sleep(0.7)  # its connection is open and the consent is checked
+    for name in typed:
+        mac.command(name)
+    mac.answers("Nowe.")
+    queued(mac, 1)
+    time.sleep(2)
+    (mac.home / "hold").unlink()
+    until(lambda: len(mac.lines("spoken")) == len(spoken))
+    time.sleep(0.5)
+    assert sorted(mac.lines("spoken")) == spoken
+
+
 def test_a_sentence_sent_while_wilga_goes_to_sleep_is_spoken_once(mac):
     mac.idle_after(1)
     slow = slow_link(mac)

@@ -55,6 +55,20 @@ def item(kind="say", text="Mam przyczynę.", source="a", project="shop"):
 # The queue, in-process.
 
 
+def test_every_time_the_voice_is_on_has_a_source_of_its_own(home):
+    """So an "off" that comes late cannot reach what was said after the next /wilga:on."""
+    seen = set()
+    for _ in range(50):  # faster than the clock of the file system
+        say.turn("normal", "mine")
+        source = say.source_of("mine")
+        for level in ("quiet", "normal", "normal"):
+            say.turn(level, "mine")
+            assert (say.level("mine"), say.source_of("mine")) == (level, source)
+        seen.add(source)
+        say.turn(None, "mine")
+    assert len(seen) == 50 and say.source_of("mine") not in seen
+
+
 def test_one_update_per_source_waits_and_the_newest_wins(home):
     receiver = say.Receiver("http://127.0.0.1:1")
     assert receiver.admit(item(text="Pierwsze.")) == "queued"
@@ -804,6 +818,10 @@ def test_off_cuts_the_clip_of_its_conversation(receiver, home):
     (home.parent / "hold").unlink()
     time.sleep(1)
     assert lines(log, 1) == ["played"]
+
+
+def test_off_is_answered_as_done(receiver):
+    assert say.send(item("off", "off")) == {"status": "dropped"}
 
 
 def test_a_slow_check_does_not_stop_a_receiver_from_starting(home, receiver):
