@@ -19,7 +19,7 @@ Polish and English voices for your AI agents and your apps, running on your own 
   <track kind="captions" src="media/wilga-demo.pl.vtt" srclang="pl" label="Polski" default>
 </video>
 
-[Watch the demo](docs/media/wilga-demo.mp4) (Polish, 1:25) · [Polish captions](docs/media/wilga-demo.pl.vtt) · [Walkthrough and podcast](docs/live-voice.md#demo-walkthrough)
+[Watch the demo](https://kamil-krawiec.github.io/wilga-tts-server/media/wilga-demo.mp4) (Polish, 1:25) · [Polish captions](https://kamil-krawiec.github.io/wilga-tts-server/media/wilga-demo.pl.vtt) · [Walkthrough and podcast](https://kamil-krawiec.github.io/wilga-tts-server/live-voice/#demo-walkthrough)
 
 The video was recorded before Live Voice was merged. To install it, use the prompt under [Live Voice](#live-voice-beta), not the command on screen. The pull request on the last card is already merged.
 
