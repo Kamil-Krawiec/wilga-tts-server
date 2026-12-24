@@ -121,7 +121,7 @@ Do steps 1 to 3 again with the new guide. Setup replaces its own files. Then:
 
 ## Uninstall
 
-With a remote machine, read [the second guide](INSTALL-SSH.md) first: it adds steps to these.
+Unless you already know, ask the question of step 1. With a remote machine, read [the second guide](INSTALL-SSH.md) first: it adds steps to these.
 
 1. Download the scripts as in step 2.
 2. Show the plan, and wait for a yes:
