@@ -98,6 +98,6 @@ See [CONTRIBUTING.md](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/mas
 
 ## License
 
-Our code is [MIT](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/LICENSE) and covers only this repository. Wilga (the `wilga` package and its weights) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), so the Docker image, the weights and the audio you generate, including the [samples](https://kamil-krawiec.github.io/wilga-tts-server/samples/), are for **non-commercial use only**. Training data, tiny-voca and the code adapted from piper-tts-http-server are credited in [NOTICE.md](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/NOTICE.md).
+Our code is [MIT](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/LICENSE) and covers only this repository. Wilga (the `wilga` package and its weights) is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), so the Docker image, the weights and the audio you generate, including the [samples](https://kamil-krawiec.github.io/wilga-tts-server/samples/) and the voices in the [demo video](https://kamil-krawiec.github.io/wilga-tts-server/media/wilga-demo.mp4), are for **non-commercial use only**. Training data, tiny-voca and the code adapted from piper-tts-http-server are credited in [NOTICE.md](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/NOTICE.md).
 
 This is an independent, unofficial community project, not affiliated with or endorsed by the Wilga authors. By [Kod Zero](https://github.com/Kamil-Krawiec).
