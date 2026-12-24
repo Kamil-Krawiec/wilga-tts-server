@@ -321,6 +321,99 @@ def test_a_conversation_that_stops_leaves_the_other_one_speaking(mac, ending):
     assert len(mac.lines("spoken")) == 3 and len(mac.starts()) == 1
 
 
+def leaves(mac, ending, session=SESSION, **env):
+    """The user types /wilga:off, or ends the conversation."""
+    if ending == "off":
+        assert mac.command("off", session=session, **env).startswith(
+            "Voice is off in this conversation."
+        )
+    else:
+        (hook,) = HOOKS["SessionEnd"][0]["hooks"]
+        mac.sh(hook["command"], {"session_id": session, "reason": "prompt_input_exit"}, **env)
+
+
+def queued(mac, count):
+    """Wait until `count` sentences wait in the receiver, whose worker still starts the server."""
+    until(lambda: json.loads((mac.base / "status.json").read_text())["pending"] == count)
+
+
+@pytest.mark.parametrize("ending", ["off", "end"])
+def test_what_waits_for_the_first_download_is_dropped_with_the_voice(mac, ending):
+    """And only of this conversation."""
+    (mac.home / "hold").touch()
+    shutil.rmtree(mac.home / ".cache")
+    for session in (SESSION, OTHER):
+        mac.command("on", session=session)
+    mac.answers("Pierwsze stare.")
+    queued(mac, 1)
+    mac.answers("Stare w kolejce.")
+    queued(mac, 2)
+    mac.answers("Inna rozmowa.", session=OTHER)
+    queued(mac, 3)
+    leaves(mac, ending)
+    queued(mac, 1)
+    mac.command("on")
+    mac.answers("Stare w kolejce.")  # the same words again are new: the old ones were not heard
+    queued(mac, 2)
+    (mac.home / "hold").unlink()
+    until(lambda: len(mac.lines("spoken")) == 2)
+    time.sleep(0.5)
+    spoken = [line.removeprefix("shop api: ") for line in mac.lines("spoken")]
+    assert sorted(spoken) == ["Inna rozmowa.", "Stare w kolejce."]
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_sentence_on_its_way_when_the_voice_goes_off_is_not_spoken(mac, again):
+    """It left before /wilga:off and arrives after it, also when the voice is on again by then."""
+    (mac.home / "hold").touch()
+    mac.command("on")
+    mac.answers("W drodze.", **slow_link(mac))
+    time.sleep(0.7)  # its connection is open and the consent is checked
+    mac.command("off")
+    if again:
+        mac.command("on")
+    time.sleep(1.5)
+    (mac.home / "hold").unlink()
+    if not again:
+        mac.command("on")
+    until(lambda: mac.state() == "ready")
+    mac.answers("Nowe.")
+    until(lambda: "Nowe." in mac.lines("spoken"))
+    time.sleep(0.5)
+    assert mac.lines("spoken") == ["Nowe."]
+
+
+@pytest.mark.parametrize("ending", ["off", "end"])
+def test_a_vps_drops_its_sentences_through_every_forward(mac, ending):
+    """The newest forward may lead nowhere, or to another computer than the one that has them."""
+    (mac.home / "hold").touch()
+    mac.command("on")
+    remote = mac.home / "r/.wilga"
+    for folder in ("sock", "on"):
+        (remote / folder).mkdir(parents=True, mode=0o700)
+    remote.chmod(0o700)
+    (remote / "role").write_text("remote")
+    (remote / "on" / OTHER).write_text("normal")
+    os.link(mac.base / "play.sock", remote / "sock/live-0000000a.sock")
+    vps = {"WILGA_HOME": str(remote)}
+    mac.answers("Lokalne.")
+    queued(mac, 1)
+    mac.answers("Zdalne.", session=OTHER, **vps)
+    queued(mac, 2)
+    with socket.socket(socket.AF_UNIX) as stalled:  # connects, and never answers
+        stalled.bind(str(remote / "sock/live-0000000b.sock"))
+        stalled.listen(4)
+        os.utime(remote / "sock/live-0000000b.sock", (time.time() + 5, time.time() + 5))
+        started = time.monotonic()
+        leaves(mac, ending, session=OTHER, **vps)
+        assert time.monotonic() - started < (1 if ending == "end" else 4)  # no hook waits for it
+        queued(mac, 1)
+    (mac.home / "hold").unlink()
+    until(lambda: mac.lines("played"))
+    time.sleep(0.5)
+    assert mac.lines("spoken") == ["Lokalne."]
+
+
 def test_a_sentence_sent_while_wilga_goes_to_sleep_is_spoken_once(mac):
     mac.idle_after(1)
     slow = slow_link(mac)

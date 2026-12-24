@@ -131,6 +131,19 @@ def test_off_turns_it_off(home):
     assert not (home / "on" / SESSION).exists()
 
 
+@pytest.mark.parametrize("status", ["invalid", "failed"])
+def test_off_and_the_end_work_with_an_older_receiver(home, receiver, status):
+    """v0.5.0-beta.1 calls the "off" frame invalid: its queue plays on, and nothing breaks."""
+    receiver.status = status
+    command(home, "on")
+    assert command(home, "off").strip() == say.OFF
+    assert hook(home, "SessionEnd", {"hook_event_name": "SessionEnd", "reason": "other"}) == ""
+    frames = receiver.wait(2)
+    assert [frame["kind"] for frame in frames] == ["off", "off"]
+    assert {frame["source"] for frame in frames} == {say.source_of(SESSION)}
+    assert all(set(frame) == say.FIELDS and frame["v"] == 1 for frame in frames)
+
+
 def test_new_resumed_and_cleared_conversations_start_silent(home):
     for source in ("startup", "resume", "clear", "fork"):
         command(home, "on")
@@ -832,7 +845,8 @@ def test_a_call_allowed_before_the_voice_went_off_says_nothing(home, receiver, e
         hook(home, "SessionStart", {"source": "resume"})
     (answer,) = mcp(home, request)
     assert answer["result"]["content"][0]["text"] == say.SAID["off"]
-    assert receiver.wait(1, seconds=0.5) == []
+    time.sleep(0.5)
+    assert not [frame for frame in receiver if frame["kind"] != "off"]
 
 
 def test_a_sentence_that_waits_for_wilga_is_dropped_when_the_voice_goes_off(home, monkeypatch):
@@ -907,7 +921,8 @@ def test_no_text_leaves_after_the_voice_went_off_in_a_pause(home, monkeypatch, p
             say.deliver("stop", "Opóźnione.", "/home/me/shop-api", SESSION)
         assert servers  # the pause did happen
         time.sleep(0.2)
-        assert [frame["text"] for frame in frames] == ([] if ending else ["Opóźnione."])
+        said = [frame["text"] for frame in frames if frame["kind"] != "off"]
+        assert said == ([] if ending else ["Opóźnione."])
     finally:
         starting.kill()
         starting.wait()

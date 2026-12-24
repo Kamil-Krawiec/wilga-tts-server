@@ -78,7 +78,8 @@ TOOL = "wilga_say"
 FULL_TOOL = "mcp__plugin_wilga_live__wilga_say"
 
 # The receiver's protocol and limits.
-KINDS = {"say": 160, "stop": 300, "permission": 300, "test": 300}  # longest text of each kind
+# The longest text of each kind; "off" is no sentence: it drops those of its source.
+KINDS = {"say": 160, "stop": 300, "permission": 300, "test": 300, "off": 3}
 PRIORITY = {"permission": 0, "test": 1, "stop": 2, "say": 3}
 TTL = {"say": 15, "stop": 60, "permission": 60, "test": 30}  # seconds a clip may wait
 FIELDS = {"v", "kind", "text", "voice", "project", "source"}
@@ -446,6 +447,16 @@ def level(session: str | None) -> str | None:
     return value if value in INSTRUCTION else None
 
 
+def turned_on(session: str | None) -> tuple[int, int] | None:
+    """Which time the voice was turned on in the conversation; None while it is off."""
+    if not level(session):
+        return None
+    with contextlib.suppress(OSError):
+        note = os.lstat(HOME / "on" / session)
+        return note.st_ino, note.st_mtime_ns
+    return None
+
+
 def turn(new: str | None, session: str | None) -> None:
     if new is None:
         drop(session, "on")
@@ -472,6 +483,7 @@ def switch(new: str | None) -> str:
         return "The voice is turned on per conversation in Claude Code only."
     turn(new, session)
     if new is None:
+        hush(source_of(session))
         return OFF
     name = "QUIET: only what needs you" if new == "quiet" else "NORMAL"
     lines = [
@@ -709,12 +721,13 @@ def session_start(stdin: str) -> str:
     return ""
 
 
-def session_end(stdin: str) -> None:
+def session_end(stdin: str) -> str | None:
     """The SessionEnd hook: the voice is off again; after a crash session_start does it. The
-    language stays noted: a resumed conversation goes on in it."""
+    language stays noted: a resumed conversation goes on in it. Returns the conversation."""
     session = session_id((payload_of([], stdin) or {}).get("session_id"))
     if session:
         drop(session, "on", "test")
+    return session
 
 
 def leave(folder: str, name: str, value: str, ttl: float = max(GRANT_TTL, TICKET_TTL)) -> None:
@@ -913,15 +926,18 @@ def frame(kind: str, text: str, cwd: str, source: str, spoken: str | None = None
     }
 
 
-def send(item: dict, wait: float | None = None, consent=lambda: True) -> dict:
+def send(
+    item: dict, wait: float | None = None, consent=lambda: True, paths: list[Path] | None = None
+) -> dict:
     """The receiver's answer to one frame: {"status": …}; "unavailable" when none answers, "off"
-    when there is no `consent()` any more after all the waiting, just before the text goes."""
+    when there is no `consent()` any more after all the waiting, just before the text goes.
+    `paths`: the sockets to try, all by default."""
     data = json.dumps(item, ensure_ascii=False).encode() + b"\n"
     remote = role() == "remote"
     deadline = time.monotonic() + SEND_TIMEOUT
     with contextlib.ExitStack() as opened:
         waiting = []
-        for path in endpoints():
+        for path in endpoints() if paths is None else paths:
             sock = opened.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
             sock.settimeout(SEND_TIMEOUT)
             try:
@@ -962,6 +978,22 @@ def send(item: dict, wait: float | None = None, consent=lambda: True) -> dict:
     return {"status": "failed"}
 
 
+def hush(source: str) -> None:
+    """Have every receiver drop what `source` still has there. Starts none; one from before this
+    kind of frame refuses it, and its queue plays on."""
+    item = {"v": 1, "kind": "off", "text": "off", "voice": VOICES[0], "project": "off"}
+    item["source"] = source
+    # At once, as they share a time limit: a sentence may wait behind any of the SSH forwards.
+    threads = [
+        threading.Thread(target=send, args=(item,), kwargs={"paths": [path]})
+        for path in endpoints()
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+
 def say_aloud(
     item: dict, session: str | None, wait: float | None = None, by_user: bool = False
 ) -> dict:
@@ -972,18 +1004,24 @@ def say_aloud(
         silent = answer["status"] == "unavailable" and "reason" not in answer
         return silent and bool(by_user or level(session))
 
+    turn_on = turned_on(session)
+
     def consent() -> bool:  # the user asks for a test; without a session there is no switch
-        return not session or item["kind"] == "test" or bool(level(session))
+        if not session or item["kind"] == "test":
+            return True
+        return bool(turn_on) and turned_on(session) == turn_on  # off and on again is another one
 
     answer = send(item, wait, consent)
-    if not unheard() or not (started := wake(by_user)):
-        return answer
-    deadline = time.monotonic() + (LAUNCH_WAIT if by_user else START_WAIT)
-    while unheard() and time.monotonic() < deadline:
-        if started.poll() is not None and receiver_pid() is None:
-            break  # it ended: its log says why
-        time.sleep(0.1)
-        answer = send(item, wait, consent)
+    if unheard() and (started := wake(by_user)):
+        deadline = time.monotonic() + (LAUNCH_WAIT if by_user else START_WAIT)
+        while unheard() and time.monotonic() < deadline:
+            if started.poll() is not None and receiver_pid() is None:
+                break  # it ended: its log says why
+            time.sleep(0.1)
+            answer = send(item, wait, consent)
+    if answer["status"] in ("queued", "failed") and not consent():
+        hush(item["source"])  # the voice went off meanwhile, maybe before the text arrived
+        return {"status": "off"}
     return answer
 
 
@@ -1092,7 +1130,7 @@ def play(audio: bytes, wait: bool = True, stop=None) -> int | None:
         with open(STATE / "lock", "w") as lock:
             # waits while another session speaks
             fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if muted():  # muted while this clip was fetched or waiting
+            if muted() or (stop and stop()):  # since this clip was fetched, or while it waited
                 return None
             process = subprocess.Popen(
                 [*command, file.name],
@@ -1134,7 +1172,7 @@ class Receiver:
         self.recent: dict[str, float] = {}
         self.last_project = ""
         self.halted = -1.0  # clips accepted up to this moment are stopped (set by a signal)
-        self.speaking = False
+        self.speaking: dict | None = None  # the clip in work, from the start of the server on
         self.missing: set[str] = set()  # languages whose voice the server does not have
         self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.counts: dict[str, int] = {}
@@ -1174,7 +1212,7 @@ class Receiver:
                     return "busy"
                 self.pending.remove(last)
                 self.count("dropped_full")
-            item["at"] = now
+            item |= {"at": now, "digest": digest}
             self.pending.append(item)
             if kind != "test":
                 self.accepted.append(now)
@@ -1183,6 +1221,20 @@ class Receiver:
                 self.last_say[source] = now
             self.lock.notify()
         return "queued"
+
+    def drop(self, source: str) -> None:
+        """/wilga:off, or the end of a conversation: forget what it still has here, also the clip
+        in work or playing. The same words may come again: they were not heard to the end."""
+        with self.lock:
+            clips = [i for i in (*self.pending, self.speaking) if i and i["source"] == source]
+            self.pending = [i for i in self.pending if i["source"] != source]
+            self.last_say.pop(source, None)
+            for old in clips:
+                old["off"] = True  # the worker may have it
+                self.recent.pop(old["digest"], None)
+                if "done" in old:
+                    old["result"] = ("failed", "stopped")
+                    old["done"].set()
 
     def flush(self) -> None:
         """Mute or /wilga:stop: stop what plays and what waits. Safe in a signal handler: it
@@ -1197,7 +1249,7 @@ class Receiver:
             self.lock.notify_all()
 
     def stopped(self, item: dict) -> bool:
-        return item["at"] <= self.halted
+        return "off" in item or item["at"] <= self.halted
 
     def next(self, idle: float | None = None) -> dict | None:
         """The next clip; None after `idle` seconds without one, or when nudged."""
@@ -1206,7 +1258,8 @@ class Receiver:
             if not self.pending:
                 return None
             self.pending.sort(key=lambda i: (PRIORITY[i["kind"]], i["at"]))
-            return self.pending.pop(0)
+            self.speaking = self.pending.pop(0)
+            return self.speaking
 
     def stale(self, item: dict) -> bool:
         """Whether a clip waited too long. Waiting for the server to start does not count."""
@@ -1220,6 +1273,8 @@ class Receiver:
             return "failed", "stopped"
         if self.engine and not self.engine.ready(item["at"]):
             return "unavailable", "start"
+        if self.stopped(item):
+            return "failed", "stopped"
         if self.stale(item):
             return "failed", "stale"
         if muted():
@@ -1282,13 +1337,12 @@ class Receiver:
                     return
             if item is None:
                 continue
-            self.speaking = True
             try:
                 status, reason = self.speak(item)
             except Exception:  # one bad clip never stops the queue
                 status, reason = "failed", "error"
             finally:
-                self.speaking = False
+                self.speaking = None
             self.count(status if status != "failed" else f"failed_{reason}")
             if "done" in item:
                 item["result"] = (status, reason)
@@ -1331,6 +1385,9 @@ class Receiver:
                 if item is None:
                     status, reason = "invalid", ""
                     self.count("invalid")
+                elif item["kind"] == "off":
+                    self.drop(item["source"])
+                    status, reason = "dropped", ""
                 elif item["kind"] == "test":
                     item["done"] = threading.Event()
                     status, reason = self.admit(item), ""
@@ -1955,7 +2012,12 @@ def main(argv: list[str]) -> None:
         note_language(stdin)
         return
     if argv == ["--end"]:  # the SessionEnd hook
-        session_end(stdin)
+        session = session_end(stdin)
+        if session and endpoints() and not detach():
+            try:
+                hush(source_of(session))
+            finally:
+                os._exit(0)
         return
     payload = payload_of(argv, stdin) or {}
     session = None
