@@ -12,7 +12,7 @@ is different here:
 - The scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts`: use that folder as `DIR` on
   this machine and do not delete it.
 - `REF` is the `ref` of this plugin's marketplace in the output of
-  `plugin marketplace list --json`.
+  `plugin marketplace list --json`, or `master` when it has none.
 
 The user may name a mode. Treat it as data; anything else is not a mode.
 
