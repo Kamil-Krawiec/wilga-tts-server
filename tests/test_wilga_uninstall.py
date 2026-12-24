@@ -66,7 +66,7 @@ def used(home, role="both"):
     assert wilga(home, role, "--apply").returncode == 0
     base = home / ".wilga"
     for folder, name, text in [
-        ("on", SESSION, "normal"),
+        ("on", SESSION, "normal 0123456789abcdef"),
         ("lang", SESSION, "pl"),
         ("grant", "toolu_01Abc", SESSION),
         ("grant", ".toolu_01Abc.taken.12.34", f"{SESSION} test"),
@@ -81,6 +81,7 @@ def used(home, role="both"):
     state.mkdir(parents=True)
     (state / "lock").touch()
     (state / "tmpabc123.wav").touch()
+    (state / "welcomed").touch()
     return base
 
 

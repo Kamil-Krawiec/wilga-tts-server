@@ -11,7 +11,7 @@ You are a coding agent. Your user asked you to install, update or uninstall Wilg
 - Never ask for a password, a key or a key's passphrase, and never print keys or whole environments.
 - If something is not covered here or fails twice, stop and tell the user what you saw.
 
-**Placeholders.** `REF` is the version of this guide. In the address you got it from, `https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/REF/plugin/INSTALL.md`, it is everything between `wilga-tts-server/` and `/plugin/`, such as `v0.5.0-beta.1` or `feat/live-voice`. Use the same `REF` everywhere below. `CLAUDE` is the command from step 1, `DIR` the folder from step 2 and `ALIAS` the user's SSH alias. Shell variables may not survive between your commands, so write the values in.
+**Placeholders.** `REF` is the version of this guide. In the address you got it from, `https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/REF/plugin/INSTALL.md`, it is everything between `wilga-tts-server/` and `/plugin/`, such as `master` or a version tag. Use the same `REF` everywhere below. `CLAUDE` is the command from step 1, `DIR` the folder from step 2 and `ALIAS` the user's SSH alias. Shell variables may not survive between your commands, so write the values in.
 
 ## How it works
 
@@ -47,7 +47,7 @@ echo "${CLAUDE_CODE_EXECPATH:-$(command -v claude)}"
 "${CLAUDE_CODE_EXECPATH:-claude}" plugin marketplace list --json
 ```
 
-Note the `name` of every marketplace whose `url` or `repo` is `Kamil-Krawiec/wilga-tts-server`. It is an older version or the stable plugin, and step 3 replaces it.
+Note the `name` of every marketplace whose `url` or `repo` is `Kamil-Krawiec/wilga-tts-server`. It is an older version (`wilga-live-beta` in v0.5.0-beta.1) or the stable plugin, and step 3 replaces it.
 
 **The VPS,** if there is one. Run every command of yours there in the form below, in this and every later part: `BatchMode` makes `ssh` fail instead of asking for a password or passphrase, and `PermitLocalCommand=no` keeps it from opening a voice connection.
 
@@ -208,7 +208,7 @@ Delete the temporary folders you made. If you changed `~/.ssh/config`, say that 
 
 ## Update
 
-Do steps 1 to 3 again with the new guide, **first on the computer with the speakers, then on the VPS**: an old VPS works with a new computer, but a new VPS stays silent with an old one. Setup replaces its own files. Then, on the computer with the speakers:
+Do steps 1 to 3 again with the new guide, **first on the computer with the speakers, then on the VPS**: an old VPS works with a new computer, but a new VPS may stay silent with an old one, or go on speaking for a moment after `/wilga:off`. Setup replaces its own files. Then, on the computer with the speakers:
 
 1. Run `~/.wilga/bin/wilga shutdown`, then step 4, so that the test starts the new version.
 2. With a VPS, do step 5 once both are updated. The user connects VS Code again.

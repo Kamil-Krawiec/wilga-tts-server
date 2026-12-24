@@ -22,7 +22,7 @@ Paste this to your agent on the computer with the speakers. It is the same for C
 
 ```text
 Set up Wilga Live Voice, so that you can talk to me. Download this guide with curl, read all of it and follow it:
-https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/v0.5.0-beta.1/plugin/INSTALL.md
+https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/master/plugin/INSTALL.md
 ```
 
 The agent checks your computer, shows you a plan and waits for your yes. Then it installs Wilga and plays a test sentence. In Claude Code, open a **new** conversation and type `/wilga:on`.
@@ -31,7 +31,7 @@ The agent checks your computer, shows you a plan and waits for your yes. Then it
 
 Its voice works while your SSH connection is open and comes back with it. What is said during a break is lost. This takes two lines in `~/.ssh/config`, added only with your yes.
 
-It works on macOS and Linux, not on native Windows. So far only Claude Desktop on one Mac (M1 Pro) has been tried with real speakers, before the latest changes; everything else was tested on Linux without sound. The prompt works once the `v0.5.0-beta.1` tag is released.
+It works on macOS and Linux, not on native Windows. So far only Claude Desktop on one Mac (M1 Pro) has been tried with real speakers, before the latest changes; everything else was tested on Linux without sound.
 
 ## Everyday commands
 
@@ -41,8 +41,8 @@ Type them in a Claude Code conversation, each as a message of its own. Inside a 
 |---|---|
 | `/wilga:on` | Turns the voice on in this conversation |
 | `/wilga:quiet` | Turns it on, but only for what needs you |
-| `/wilga:off` | Turns it off in this conversation |
-| `/wilga:stop` | Cuts what you hear now and what waits |
+| `/wilga:off` | Turns it off in this conversation, and drops what it was saying or still had to say |
+| `/wilga:stop` | Cuts what you hear now and what waits, from every conversation |
 | `/wilga:mute` | Silences every conversation on this machine; type it again to undo |
 | `/wilga:test` | Plays a test sentence, or says why it is silent |
 | `/wilga:status` | Shows what runs and what is wrong |
@@ -84,13 +84,15 @@ The button is enough to hear a single reply: nothing to install, and the non-com
 
 ## Update or uninstall
 
-**Update:** paste the installation prompt of the new version.
+**Update:** paste the installation prompt again. It also replaces `v0.5.0-beta.1`, whose marketplace was called `wilga-live-beta`, and the stable plugin.
+
+**The stable plugin (v0.4.1) went silent after an update?** Live Voice took its place, and it speaks only after its own installation and `/wilga:on`. Paste the installation prompt, or [go back to v0.4.1](narrator.md#claude-code).
 
 **Uninstall:** paste this on the computer with the speakers:
 
 ```text
 Uninstall Wilga Live Voice, also on my VPS if I use one. Download this guide with curl, read all of it and follow its uninstall part:
-https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/v0.5.0-beta.1/plugin/INSTALL.md
+https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/master/plugin/INSTALL.md
 ```
 
 The agent shows the plan first. It removes only Wilga's own files and tells you what stays. The [stable plugin](narrator.md) is not brought back; install it again if you want it.

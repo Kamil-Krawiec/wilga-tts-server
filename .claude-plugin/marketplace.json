@@ -1,6 +1,6 @@
 {
-  "name": "wilga-live-beta",
-  "description": "Beta marketplace for wilga-tts-server Live Voice (v0.5.0-beta.1). The stable plugin stays in the wilga-tts-server marketplace on master.",
+  "name": "wilga-tts-server",
+  "description": "Claude Code plugin of wilga-tts-server, a self-hosted TTS server with Polish and English Wilga voices.",
   "owner": {
     "name": "Kod Zero",
     "url": "https://github.com/Kamil-Krawiec"
@@ -9,8 +9,8 @@
     {
       "name": "wilga",
       "source": "./plugin",
-      "description": "Live Voice beta: Claude Code answers aloud in one conversation at a time (/wilga:on), with Polish or English Wilga voices played on your own computer, also from Remote SSH.",
-      "version": "0.5.0-beta.1"
+      "description": "Live Voice (beta): Claude Code answers aloud in one conversation at a time (/wilga:on), with Polish or English Wilga voices played on your own computer, also from Remote SSH.",
+      "version": "0.5.0-beta.2"
     }
   ]
 }

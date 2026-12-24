@@ -460,6 +460,8 @@ def context(tmp_path, **env):
 
 def test_a_new_session_starts_silent(tmp_path):
     """Since 0.5 the voice is turned on per conversation (/wilga:on); see test_wilga_live.py."""
+    (tmp_path / ".wilga").mkdir(mode=0o700)
+    (tmp_path / ".wilga" / "role").write_text("local")
     assert context(tmp_path) == ""
 
 

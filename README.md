@@ -27,10 +27,10 @@ Your coding agent talks to you while you work: short answers, discoveries and pe
 
 ```text
 Set up Wilga Live Voice, so that you can talk to me. Download this guide with curl, read all of it and follow it:
-https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/v0.5.0-beta.1/plugin/INSTALL.md
+https://raw.githubusercontent.com/Kamil-Krawiec/wilga-tts-server/master/plugin/INSTALL.md
 ```
 
-It shows a plan and waits for your yes. Then type `/wilga:on` in a new Claude Code conversation. **[How to use Live Voice](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/v0.5.0-beta.1/docs/live-voice.md)** · [How it differs from the speaker button](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/v0.5.0-beta.1/docs/live-voice.md#how-it-differs-from-the-speaker-button)
+It shows a plan and waits for your yes. Then type `/wilga:on` in a new Claude Code conversation. **[How to use Live Voice](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/live-voice.md)** · [How it differs from the speaker button](https://github.com/Kamil-Krawiec/wilga-tts-server/blob/master/docs/live-voice.md#how-it-differs-from-the-speaker-button)
 
 ## What it does
 

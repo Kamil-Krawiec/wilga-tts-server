@@ -6,7 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
-- Live Voice beta (v0.5.0-beta.1) in the Claude Code plugin, for Claude Desktop, VS Code and the terminal: short spoken answers, discoveries and permission requests in the conversations you choose. [How to install and use it](docs/live-voice.md).
+- Live Voice beta in the Claude Code plugin, for Claude Desktop, VS Code and the terminal: short spoken answers, discoveries and permission requests in the conversations you choose. [How to install and use it](docs/live-voice.md).
 - Voice per conversation: `/wilga:on`, `/wilga:quiet` (only what needs you) and `/wilga:off`. The agent speaks through one MCP tool, `wilga_say`, which stays silent unless the voice is on in that conversation. A command typed inside a longer message does not run and gets a hint.
 - Polish or English, as you write, also when you switch in the middle of a conversation. Only `WILGA_LANGUAGE` (`auto`, `pl`, `en`) fixes the language. `WILGA_VOICE` takes one voice, used for its own language, or one for each (`tomasz,james`); Codex and manual `wilga-say` still read everything with a single voice.
 - Wilga starts in the background with `/wilga:test`, `/wilga:on` or `/wilga:quiet`, without a terminal or a login item, and stops after 10 minutes without speech. `/wilga:shutdown` stops it at once. `wilga start` runs it in a terminal, and `wilga start --existing` uses your own server.
@@ -16,14 +16,15 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
-- Behaviour change in the beta plugin: Claude Code is silent until `/wilga:on`, also in new, resumed and cleared conversations. At the end of a turn it says only the `🔊` line, never a summary of the reply. Codex and manual `wilga-say` work as in v0.4.1.
+- Behaviour change in the plugin: Claude Code is silent until `/wilga:on`, also in new, resumed and cleared conversations. At the end of a turn it says only the `🔊` line, never a summary of the reply. After an update from v0.4.1 it therefore stops speaking, and tells you so once, until you [install Live Voice](docs/live-voice.md), or [go back to v0.4.1](docs/narrator.md#claude-code). Codex and manual `wilga-say` work as in v0.4.1.
 - `/wilga:mute` also cuts a clip that is already playing.
 - Plugin commands may run only their own exact script command instead of any `python3` command.
-- The beta is installed from the `wilga-live-beta` marketplace at the `v0.5.0-beta.1` tag; the stable plugin stays `wilga@wilga-tts-server`.
+- The marketplace is `wilga-tts-server` for everybody; `v0.5.0-beta.1` called it `wilga-live-beta`. The installation prompt replaces either. The plugin now has a version, `0.5.0-beta.2`, so Claude Code updates it when that changes and no longer with every commit.
 
 ### Fixed
 
 - `wilga-say` no longer reads aloud a `🔊` line from a code block. It speaks the last `🔊` line outside code.
+- `/wilga:off` and the end of a conversation also drop the sentences the receiver already had from it, during the first download too, and cut the one that plays. In `v0.5.0-beta.1` they were still spoken ([#26](https://github.com/Kamil-Krawiec/wilga-tts-server/issues/26)). Other conversations keep their queue.
 
 ## [0.4.1] - 2026-12-18
 

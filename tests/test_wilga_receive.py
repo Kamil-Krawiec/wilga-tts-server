@@ -55,6 +55,20 @@ def item(kind="say", text="Mam przyczynę.", source="a", project="shop"):
 # The queue, in-process.
 
 
+def test_every_time_the_voice_is_on_has_a_source_of_its_own(home):
+    """So an "off" that comes late cannot reach what was said after the next /wilga:on."""
+    seen = set()
+    for _ in range(50):  # faster than the clock of the file system
+        say.turn("normal", "mine")
+        source = say.source_of("mine")
+        for level in ("quiet", "normal", "normal"):
+            say.turn(level, "mine")
+            assert (say.level("mine"), say.source_of("mine")) == (level, source)
+        seen.add(source)
+        say.turn(None, "mine")
+    assert len(seen) == 50 and say.source_of("mine") not in seen
+
+
 def test_one_update_per_source_waits_and_the_newest_wins(home):
     receiver = say.Receiver("http://127.0.0.1:1")
     assert receiver.admit(item(text="Pierwsze.")) == "queued"
@@ -160,6 +174,23 @@ def test_stop_in_a_signal_handler_touches_no_list(home, monkeypatch):
     assert receiver.speak(receiver.next()) == ("failed", "stopped")
     receiver.admit(item(text="Po.", source="c"))
     assert receiver.speak(receiver.next()) == ("played", "")  # a later clip plays as usual
+
+
+@pytest.mark.parametrize("during", ["start", "synthesis"])
+def test_a_source_that_goes_off_loses_its_clips_and_no_other(home, monkeypatch, during):
+    receiver = say.Receiver("http://127.0.0.1:1", service=True)
+    test = item("test", "Wilga działa.") | {"done": threading.Event()}
+    for one in (item(text="Odkrycie."), item("stop", "Czeka."), test, item(source="b")):
+        assert receiver.admit(one) == "queued"
+    off = lambda *_: receiver.drop("a")  # noqa: E731
+    starting = during == "start"
+    monkeypatch.setattr(receiver.engine, "ready", lambda *_: starting and off() or True)
+    monkeypatch.setattr(say, "fetch", lambda *_: pytest.fail("synthesized") if starting else off())
+    monkeypatch.setattr(say, "is_wav", lambda *_: True)
+    assert receiver.speak(receiver.next()) == ("failed", "stopped")
+    assert test["result"] == ("failed", "stopped") and test["done"].is_set()  # nobody waits on
+    assert [i["source"] for i in receiver.pending] == ["b"]
+    assert receiver.admit(item(text="Odkrycie.")) == "queued"  # on again: at once, same words
 
 
 def test_one_bad_clip_never_stops_the_worker(home, monkeypatch):
@@ -351,7 +382,7 @@ def serve_unix(path, frames=None, answer=lambda: {"status": "queued"}):
                 conn, _ = server.accept()
             except OSError:
                 return
-            with conn:
+            with conn, contextlib.suppress(OSError):  # as the real one: a sender may give up
                 conn.sendall(b" ")
                 if not (data := conn.recv(4096)):
                     continue
@@ -773,6 +804,24 @@ def test_stop_and_mute_cut_the_clip_and_drop_the_queue(receiver, home, flag):
     time.sleep(1)  # time for the second clip to start, had it stayed in the queue
     assert len(lines(home.parent / "started.log", 1)) == 1 and not log.exists()
     assert flag == "--stop" or say.send(item(text="Inne.", source="c"))["status"] == "muted"
+
+
+def test_off_cuts_the_clip_of_its_conversation(receiver, home):
+    _, log, env = receiver
+    (home.parent / "hold").touch()  # the clip plays until this goes away
+    say.send(item(text="Pierwsze.", source=say.source_of("mine")))
+    say.send(item(text="Drugie.", source="b"))
+    assert lines(home.parent / "started.log", 1)
+    command = [sys.executable, str(SCRIPT), "--off"]
+    subprocess.run(command, env=env | {"CLAUDE_CODE_SESSION_ID": "mine"}, check=True)
+    assert len(lines(home.parent / "started.log", 2)) == 2  # the next one plays instead
+    (home.parent / "hold").unlink()
+    time.sleep(1)
+    assert lines(log, 1) == ["played"]
+
+
+def test_off_is_answered_as_done(receiver):
+    assert say.send(item("off", "off")) == {"status": "dropped"}
 
 
 def test_a_slow_check_does_not_stop_a_receiver_from_starting(home, receiver):
