@@ -15,8 +15,8 @@ Polish and English voices for your AI agents and your apps, running on your own 
 
 ## Demo
 
-<video controls playsinline preload="none" width="100%" aria-label="Wilga demo in Polish" src="media/wilga-demo.mp4">
-  <track kind="captions" src="media/wilga-demo.pl.vtt" srclang="pl" label="Polski" default>
+<video controls playsinline preload="none" width="100%" aria-label="Wilga demo in Polish" src="docs/media/wilga-demo.mp4">
+  <track kind="captions" src="docs/media/wilga-demo.pl.vtt" srclang="pl" label="Polski" default>
 </video>
 
 [Watch the demo](https://kamil-krawiec.github.io/wilga-tts-server/media/wilga-demo.mp4) (Polish, 1:25) · [Polish captions](https://kamil-krawiec.github.io/wilga-tts-server/media/wilga-demo.pl.vtt) · [Walkthrough and podcast](https://kamil-krawiec.github.io/wilga-tts-server/live-voice/#demo-walkthrough)

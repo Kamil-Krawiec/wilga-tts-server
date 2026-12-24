@@ -6,6 +6,8 @@ The Markdown stays readable on GitHub; these hooks adapt it to the site at build
 - Links to the site itself (the README uses them) become relative, so `mkdocs build --strict` checks
   them; links from those files into docs/ drop the `docs/` prefix; links to other repository files
   (outside docs/) go to GitHub.
+- The HTML `src` paths of README.md (the demo video) drop the `docs/` prefix too; a path that is not
+  a file in docs/ fails `--strict`, because MkDocs does not check raw HTML.
 - Every link to an .mp3 file gets an audio player in front of it.
 """
 
@@ -19,6 +21,7 @@ from mkdocs.structure.files import File
 REPO = "https://github.com/Kamil-Krawiec/wilga-tts-server"
 ROOT_PAGES = {"README.md": "index.md", "SECURITY.md": "security.md", "CHANGELOG.md": "changelog.md"}
 LINK = re.compile(r"\]\(([^)\s]+)\)")  # target of an inline Markdown link or image
+HTML_SRC = re.compile(r'(<(?:audio|img|source|track|video)\b[^>]*?\ssrc=")([^"]*)(")')
 MP3_LINK = re.compile(r'<a href="([^"]+\.mp3)">')
 PLAYER = (
     '<audio controls preload="none" src="{}" style="height:2rem;vertical-align:middle"></audio> '
@@ -70,6 +73,19 @@ def on_page_markdown(markdown, page, config, files):
             log.warning("%s: link to a missing file: %s", page.file.src_uri, url)
         return match.group(0)  # broken: --strict reports it
 
+    def fix_src(match):
+        url = match.group(2)
+        if ":" in url:  # another site or data:
+            return match.group(0)
+        target = (src_dir / url).resolve()
+        if target.is_relative_to(docs) and target.is_file():
+            new = relative(target.relative_to(docs).as_posix(), "")
+            return match.group(1) + new + match.group(3)
+        log.warning("%s: src is not a file in docs/: %s", page.file.src_uri, url)
+        return match.group(0)
+
+    if page.file.src_uri == "index.md":  # README.md
+        markdown = HTML_SRC.sub(fix_src, markdown)
     return LINK.sub(fix, markdown)
 
 

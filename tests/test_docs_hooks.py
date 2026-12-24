@@ -59,3 +59,15 @@ def test_site_link_becomes_relative_or_warns(caplog):
     assert not caplog.records
     render_readme(f"[n]({SITE}nope/)", caplog, pages)
     assert "link to a page the site does not have" in caplog.text
+
+
+def test_html_src_into_docs_drops_the_prefix(caplog):
+    html = '<video controls src="docs/media/wilga-demo.mp4">'
+    assert render_readme(html, caplog) == '<video controls src="media/wilga-demo.mp4">'
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("path", ["docs/media/nope.vtt", "media/wilga-demo.pl.vtt"])
+def test_html_src_of_a_missing_file_warns(path, caplog):
+    render_readme(f'<track kind="captions" src="{path}">', caplog)
+    assert f"src is not a file in docs/: {path}" in caplog.text
