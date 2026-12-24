@@ -112,7 +112,7 @@ Start with `/wilga:test` and `/wilga:status`. They usually name the reason.
 | `/wilga:status` has no "This conversation" line | The app does not tell the plugin which conversation it is, so Wilga stays silent. Please report the app and its version. |
 | Some updates are not spoken | Repeated and too frequent updates are skipped on purpose. |
 
-Every command behind the prompt is in the [guide for the agent](../plugin/INSTALL.md).
+Every command behind the prompt is in the [guide for the agent](../plugin/INSTALL.md) and, for a VPS, its [SSH guide](../plugin/INSTALL-SSH.md).
 
 ## Transcript (Polish)
 
