@@ -81,6 +81,7 @@ def used(home, role="both"):
     state.mkdir(parents=True)
     (state / "lock").touch()
     (state / "tmpabc123.wav").touch()
+    (state / "welcomed").touch()
     return base
 
 

@@ -415,7 +415,7 @@ def state_files():
     folder = Path(root) / "wilga-say"
     if not mine(folder, stat.S_ISDIR):
         return folder, [], None
-    clips = [p for p in sorted(folder.glob("tmp*.wav")) if mine(p)]
+    clips = [p for p in (*sorted(folder.glob("tmp*.wav")), folder / "welcomed") if mine(p)]
     lock = folder / "lock"
     if mine(lock):
         # No narrator can open a lock nobody can read, so none takes it.

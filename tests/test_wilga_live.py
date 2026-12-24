@@ -145,6 +145,7 @@ def test_off_and_the_end_work_with_an_older_receiver(home, receiver, status):
 
 
 def test_new_resumed_and_cleared_conversations_start_silent(home):
+    (home / "role").write_text("local")
     for source in ("startup", "resume", "clear", "fork"):
         command(home, "on")
         assert (
@@ -212,6 +213,7 @@ def test_voice_is_not_on_through_a_linked_folder(home, receiver):
 
 
 def test_a_compacted_conversation_gets_its_instruction_again(home):
+    (home / "role").write_text("local")
     start = {"hook_event_name": "SessionStart", "source": "compact"}
     assert hook(home, "SessionStart", start) == ""
     command(home, "quiet")
@@ -221,6 +223,62 @@ def test_a_compacted_conversation_gets_its_instruction_again(home):
     (home.parent / "state" / "wilga-say").mkdir(parents=True)
     (home.parent / "state" / "wilga-say" / "muted").touch()
     assert hook(home, "SessionStart", start) == ""
+
+
+# Before the setup: v0.4.1 spoke without one, so its users would only notice the silence.
+
+
+def starts(home, **env):
+    """What a new conversation shows the user, not only the agent; "" when nothing."""
+    out = hook(
+        home, "SessionStart", {"hook_event_name": "SessionStart", "source": "startup"}, **env
+    )
+    return json.loads(out)["systemMessage"] if out else ""
+
+
+def test_without_the_setup_the_user_is_told_once(home):
+    said = starts(home)
+    assert "/wilga:setup local" in said and "/wilga:setup remote" in said and "/wilga:on" in said
+    assert "v0.4.1" in said and "/narrator/#claude-code" in said
+    assert starts(home) == ""
+    assert list(home.iterdir()) == []  # nothing there that looks like an installation
+
+
+def test_conversations_that_start_together_tell_it_once(home):
+    (entry,) = HOOKS["SessionStart"]
+    line = ["sh", "-c", entry["hooks"][0]["command"]]
+    many = [
+        subprocess.Popen(
+            line, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, env=environment(home)
+        )
+        for _ in range(8)
+    ]
+    assert sum(bool(one.communicate(timeout=10)[0]) for one in many) == 1
+
+
+@pytest.mark.parametrize("role", ["local", "remote"])
+def test_a_computer_that_is_set_up_is_told_nothing(home, role):
+    (home / "role").write_text(role)
+    assert starts(home) == ""
+    assert not (home.parent / "state").exists()
+
+
+def test_a_run_without_a_person_does_not_use_the_message_up(home):
+    assert starts(home, CLAUDE_CODE_ENTRYPOINT="sdk-cli") == ""  # claude -p
+    assert starts(home, CLAUDE_CODE_ENTRYPOINT="cli")
+
+
+@pytest.mark.parametrize("how", ["file", "link"])
+def test_a_mark_that_cannot_be_written_breaks_nothing(home, how):
+    """Then nothing is said: without the mark it would come back in every conversation."""
+    state = home.parent / "state"
+    if how == "file":
+        state.write_text("")  # not a folder
+    else:
+        (state / "wilga-say").mkdir(parents=True)
+        (state / "wilga-say" / "welcomed").symlink_to(home.parent / "elsewhere")
+    assert starts(home) == ""
+    assert not (home.parent / "elsewhere").exists()
 
 
 # The gate on the MCP tool.

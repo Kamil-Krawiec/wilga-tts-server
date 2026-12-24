@@ -154,6 +154,12 @@ OFF = (
     f"Voice is off in this conversation. Do not call `{TOOL}` and do not add `🔊` lines unless "
     "the user turns it on again with /wilga:on."
 )
+WELCOME = (
+    "Wilga does not speak on this machine yet: Live Voice needs a setup first. Run /wilga:setup "
+    "local (on a remote machine reached over SSH: /wilga:setup remote), then /wilga:on in each "
+    "conversation you want to hear. Updated from v0.4.1? It stopped reading summaries aloud; to "
+    "go back, see https://kamil-krawiec.github.io/wilga-tts-server/narrator/#claude-code"
+)
 DESCRIPTION = (
     "Say one short sentence aloud to the user while you work: a discovery or a blocker. Use it "
     "only when voice is on in this conversation. Returns at once; the audio plays on the user's "
@@ -719,6 +725,20 @@ def session_start(stdin: str) -> str:
     with contextlib.suppress(OSError):
         drop(session, "on", "test")
     return ""
+
+
+def welcome() -> str:
+    """The SessionStart hook before the setup: tell the user, once on this machine, why nothing
+    speaks. v0.4.1 needed no setup, so after an update from it there would be only silence."""
+    # `claude -p` and the SDK show it to nobody; they must not use it up.
+    if role() or os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-"):
+        return ""
+    try:  # not in ~/.wilga, which would look like an installation
+        STATE.mkdir(parents=True, exist_ok=True)
+        os.close(os.open(STATE / "welcomed", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except OSError:  # told before, or it cannot be noted and would come back every time
+        return ""
+    return json.dumps({"systemMessage": WELCOME})
 
 
 def session_end(stdin: str) -> str | None:
@@ -2000,7 +2020,7 @@ def main(argv: list[str]) -> None:
     )  # hooks that get their event on stdin
     stdin = "" if (argv and not hooked) or sys.stdin.isatty() else sys.stdin.read()
     if argv == ["--context"]:  # the SessionStart hook
-        if text := session_start(stdin):
+        if text := session_start(stdin) or welcome():
             print(text)
         return
     if argv == ["--gate"]:  # the PreToolUse hook on wilga_say
