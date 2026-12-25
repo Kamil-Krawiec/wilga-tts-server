@@ -6,6 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- Sound tags for the voice `nela`: `[śmiech]`, `[chichot]`, `[westchnienie]` (or `[westchnięcie]`) and `[ulga]` insert short AI-generated sounds (non-commercial) into the speech, each with its own pauses; other voices leave these tags out instead of reading them. `sound_seed` in the speech API and the MCP tools repeats the choice of takes.
 - Live Voice beta in the Claude Code plugin, for Claude Desktop, VS Code and the terminal: short spoken answers, discoveries and permission requests in the conversations you choose. [How to install and use it](docs/live-voice.md).
 - Voice per conversation: `/wilga:on`, `/wilga:quiet` (only what needs you) and `/wilga:off`. The agent speaks through one MCP tool, `wilga_say`, which stays silent unless the voice is on in that conversation. A command typed inside a longer message does not run and gets a hint.
 - Polish or English, as you write, also when you switch in the middle of a conversation. Only `WILGA_LANGUAGE` (`auto`, `pl`, `en`) fixes the language. `WILGA_VOICE` takes one voice, used for its own language, or one for each (`tomasz,james`); Codex and manual `wilga-say` still read everything with a single voice.
@@ -16,6 +17,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
+- Behaviour change: the voice `nela` now speaks faster, at `speed` 1.35 instead of 1.1, also in text without sound tags, when neither the request nor `DEFAULT_SPEED` sets a speed. The other voices stay at 1.1. `DEFAULT_SPEED` is now unset by default; setting it, also to `1.1`, applies it to every voice. `/playground` sends a speed only once you move its slider.
 - Behaviour change in the plugin: Claude Code is silent until `/wilga:on`, also in new, resumed and cleared conversations. At the end of a turn it says only the `🔊` line, never a summary of the reply. After an update from v0.4.1 it therefore stops speaking, and tells you so once, until you [install Live Voice](docs/live-voice.md), or [go back to v0.4.1](docs/narrator.md#claude-code). Codex and manual `wilga-say` work as in v0.4.1.
 - `/wilga:mute` also cuts a clip that is already playing.
 - Plugin commands may run only their own exact script command instead of any `python3` command.

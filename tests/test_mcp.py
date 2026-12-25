@@ -14,6 +14,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
+import stub
 from fastapi.testclient import TestClient
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -108,6 +109,7 @@ def test_lists_the_tools_with_server_name(output):
         "speed",
         "format",
         "filename",
+        "sound_seed",
     }
     assert speak_tool.input_schema["required"] == ["text"]
     assert info.name == "wilga-tts"
@@ -685,7 +687,14 @@ def test_speak_dialogue_schema(output):
 
     tool = next(tool for tool in asyncio.run(scenario()).tools if tool.name == "speak_dialogue")
     schema = tool.input_schema
-    assert set(schema["properties"]) == {"lines", "pause_ms", "speed", "format", "filename"}
+    assert set(schema["properties"]) == {
+        "lines",
+        "pause_ms",
+        "speed",
+        "format",
+        "filename",
+        "sound_seed",
+    }
     assert schema["required"] == ["lines"]
     line = schema["$defs"]["DialogueLine"]
     assert set(line["properties"]) == {"voice", "text", "pause_after_ms"}
@@ -900,3 +909,87 @@ def test_podcast_prompt_rejects_what_it_cannot_do(output, arguments, settings, m
             return error.value
 
     assert asyncio.run(scenario()).error.message == message
+
+
+def test_speak_never_reads_a_cut_tag(output):
+    # With no space to cut at, the limit falls inside the tag and leaves "Dobrze.[west".
+    app, _, models = make_app(output, max_input_chars=12)
+    result = call(app, "speak", {"text": "Dobrze.[westchnienie]"})
+    assert not result.is_error
+    assert [spoken[0] for spoken in models["pl"].calls[1:]] == ["Dobrze."]
+
+
+@pytest.mark.parametrize("tool", ["speak", "speak_dialogue"])
+def test_sound_seed_repeats_the_takes(output, monkeypatch, tool):
+    monkeypatch.setitem(stub.VOICES, "pl", ("dorota", "marta", "nela"))
+    # Five rounds of the four takes: without the seed a repeat is one chance in millions.
+    line = {"voice": "nela", "text": "[chichot]" * 20}
+    arguments = line if tool == "speak" else {"lines": [line]}
+
+    def audio(seed):
+        result = call(make_app(output)[0], tool, arguments | {"sound_seed": seed})
+        assert not result.is_error
+        return (output / basename(result.content[0].text)).read_bytes()
+
+    assert audio(1) == audio(1) != audio(2)
+
+
+def test_sound_tags_are_not_reported_as_left_out(output):
+    # The stub reads no letter outside ASCII, as an English voice reads no "ś" or "ę".
+    text = "[śmiech] Hello 中. [westchnięcie]"
+    result = call(make_app(output)[0], "speak", {"text": text, "voice": "emma"})
+    info = json.loads(result.content[0].text)
+    assert info["warnings"] == ["left out characters the voice cannot read: 中"]
+
+    lines = [
+        {"voice": "emma", "text": "[westchnięcie] Hello."},
+        {"voice": "emma", "text": "Hi 🎉 [śmiech]"},
+        {"voice": "emma", "text": "[ą] Hello."},  # not a tag: text like any other
+    ]
+    result = call(make_app(output)[0], "speak_dialogue", {"lines": lines})
+    assert json.loads(result.content[0].text)["warnings"] == [
+        "line 2: left out characters the voice cannot read: 🎉",
+        "line 3: left out characters the voice cannot read: ą",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("settings", "speed", "expected"),  # expected: for nela, then for marta
+    [
+        ({}, None, [1.35, 1.1]),
+        ({"default_speed": 1.1}, None, [1.1, 1.1]),
+        ({"default_speed": 0.9}, None, [0.9, 0.9]),
+        ({}, 1.0, [1.0, 1.0]),
+        ({"default_speed": 0.9}, 2.0, [2.0, 2.0]),
+    ],
+)
+def test_speak_and_each_dialogue_line_have_their_voices_default_speed(
+    output, monkeypatch, settings, speed, expected
+):
+    monkeypatch.setitem(stub.VOICES, "pl", ("dorota", "marta", "nela"))
+    voices = ["nela", "marta"]
+    chosen = {} if speed is None else {"speed": speed}
+
+    def speeds(tool, arguments):
+        app, _, models = make_app(output, **settings)
+        assert not call(app, tool, arguments | chosen).is_error
+        return [options["speed"] for _, _, options in models["pl"].calls[1:]]
+
+    assert [speeds("speak", {"text": "Raz.", "voice": voice})[0] for voice in voices] == expected
+    lines = [{"voice": voice, "text": "Raz."} for voice in voices]
+    assert speeds("speak_dialogue", {"lines": lines}) == expected
+
+
+@pytest.mark.parametrize(
+    ("settings", "omitted"),
+    [({}, "1.1 (1.35 for voice nela)"), ({"default_speed": 1.1}, "1.1")],
+)
+def test_the_tools_say_what_speed_an_omitted_one_is(output, settings, omitted):
+    async def scenario():
+        async with connect(make_app(output, **settings)[0]) as client:
+            return await client.list_tools()
+
+    for tool in asyncio.run(scenario()).tools:
+        if tool.name != "list_voices":
+            description = tool.input_schema["properties"]["speed"]["description"]
+            assert description.endswith(f"; {omitted} if omitted")

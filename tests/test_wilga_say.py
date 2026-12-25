@@ -285,6 +285,14 @@ def test_speaks_through_the_server_and_a_player(tmp_path, server, player):
     }
 
 
+def test_without_wilga_speed_the_server_chooses_it(tmp_path, server, player):
+    bin_dir, log = player
+    run(tmp_path, [json.dumps(CODEX)], PATH=str(bin_dir), WILGA_URL=server, WILGA_VOICE="nela")
+    wait_for(log, 1)
+    body = FakeServer.requests[0][2]
+    assert body["voice"] == "nela" and "speed" not in body
+
+
 def test_parallel_sessions_take_turns(tmp_path, server, player):
     bin_dir, log = player
     stdin = json.dumps(CODEX)  # Claude Code speaks through the receiver; Codex plays here

@@ -11,6 +11,23 @@ The code, the models and the front-end data of the Wilga text-to-speech model (t
 - One of those samples, `compare-piper.mp3`, is made with Piper and its voice `pl_PL-gosia-medium` for comparison and is released under the same license; its credits are in the [samples' license section](docs/samples/README.md#license).
 - Attribution: the [licence and attribution section of the Wilga model card](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L211-L217) (revision `21dc156`), lines 211–217, is the source of the categories above. Model: <https://huggingface.co/lion-ai/wilga>. Package: <https://pypi.org/project/wilga/>. Check these pages for the authoritative license text and credits.
 
+## Sounds: AI generated, non-commercial
+
+The clips in [`src/wilga_tts_server/sounds/`](src/wilga_tts_server/sounds/) (laughs, chuckles, sighs and sounds of relief, inserted for tags such as `[śmiech]` and only for the voice `nela`) are AI generated. No recording of a real person was used. Their voice reference is the Wilga voice `nela` (package `wilga` 0.3.0, model [lion-ai/wilga](https://huggingface.co/lion-ai/wilga), CC BY-NC 4.0, credits above), so treat the clips and audio that contains them as **non-commercial** under CC BY-NC 4.0, naming the Wilga authors and saying what was changed. This is a cautious reading, not legal advice.
+
+Models used to make them:
+
+| Model | License of the weights | Used for |
+|---|---|---|
+| [openbmb/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) | Apache-2.0 | `smiech_03`, `smiech_09`, `chichot_08`, `westchnienie_10`, `westchnienie_11`, `ulga_11`; source voices made from a text description |
+| [inclusionAI/Ming-3.0-tts-0.5B](https://huggingface.co/inclusionAI/Ming-3.0-tts-0.5B) | MIT | `chichot_14`, `chichot_16`, `chichot_25`, `westchnienie_04`, `ulga_01` |
+| [Edge0/Audio8-TTS-Realistic-Air](https://huggingface.co/Edge0/Audio8-TTS-Realistic-Air) | Apache-2.0 | `ulga_13` |
+| [ResembleAI/chatterbox](https://huggingface.co/ResembleAI/chatterbox) (S3Gen) | MIT | changing the timbre; it adds an inaudible Perth watermark |
+| [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT | cutting only |
+| [MIT/ast-finetuned-audioset-10-10-0.4593](https://huggingface.co/MIT/ast-finetuned-audioset-10-10-0.4593) | BSD-3-Clause | first selection only |
+
+The clips were then cut, faded, leveled and resampled to 24 kHz.
+
 ## tiny-voca: Apache-2.0
 
 The [Wilga model card](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L179-L186) states that Wilga's architecture builds on [tiny-voca](https://huggingface.co/n4ze3m/tiny-voca), licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), and that no weights come from it. Check the upstream project for its copyright notice and credits.
