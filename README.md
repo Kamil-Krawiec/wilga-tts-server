@@ -78,6 +78,8 @@ Descriptions are from the [Wilga model card](https://huggingface.co/lion-ai/wilg
 
 ## Sounds (Polish, voice `nela`)
 
+**Beta:** [samples, how to try it and how the sounds were made](https://kamil-krawiec.github.io/wilga-tts-server/sounds/). The clips and rules may still change; tell us what you hear in a [GitHub issue](https://github.com/Kamil-Krawiec/wilga-tts-server/issues/new).
+
 Put a tag in the text and `nela` laughs or sighs there: `"[westchnienie] Znowu nie przeszły testy. [chichot] Dobra, naprawiam."`. The sounds are for the voice `nela` only and for **non-commercial** use.
 
 | Tag | Takes |
