@@ -13,7 +13,7 @@ The code, the models and the front-end data of the Wilga text-to-speech model (t
 
 ## Sounds: AI generated, non-commercial
 
-The clips in [`src/wilga_tts_server/sounds/`](src/wilga_tts_server/sounds/) (laughs, chuckles, sighs and sounds of relief, inserted for tags such as `[śmiech]` and only for the voice `nela`) are AI generated. No recording of a real person was used. Their voice reference is the Wilga voice `nela` (package `wilga` 0.3.0, model [lion-ai/wilga](https://huggingface.co/lion-ai/wilga), CC BY-NC 4.0, credits above), so treat the clips and audio that contains them as **non-commercial** under CC BY-NC 4.0, naming the Wilga authors and saying what was changed. This is a cautious reading, not legal advice.
+The clips in [`src/wilga_tts_server/sounds/`](src/wilga_tts_server/sounds/) (laughs, giggles, sighs and sounds of relief, inserted for tags such as `[śmiech]` and only for the voice `nela`) are AI generated. No recording of a real person was used. Their voice reference is the Wilga voice `nela` (package `wilga` 0.3.0, model [lion-ai/wilga](https://huggingface.co/lion-ai/wilga), CC BY-NC 4.0, credits above), so treat the clips and audio that contains them as **non-commercial** under CC BY-NC 4.0, naming the Wilga authors and saying what was changed. This is a cautious reading, not legal advice.
 
 Models used to make them:
 
@@ -22,7 +22,6 @@ Models used to make them:
 | [openbmb/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) | Apache-2.0 | `smiech_03`, `smiech_09`, `chichot_08`, `westchnienie_10`, `westchnienie_11`, `ulga_11`; source voices made from a text description |
 | [inclusionAI/Ming-3.0-tts-0.5B](https://huggingface.co/inclusionAI/Ming-3.0-tts-0.5B) | MIT | `chichot_14`, `chichot_16`, `chichot_25`, `westchnienie_04`, `ulga_01` |
 | [Edge0/Audio8-TTS-Realistic-Air](https://huggingface.co/Edge0/Audio8-TTS-Realistic-Air) | Apache-2.0 | `ulga_13` |
-| [ResembleAI/chatterbox](https://huggingface.co/ResembleAI/chatterbox) (S3Gen) | MIT | changing the timbre; it adds an inaudible Perth watermark |
 | [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT | cutting only |
 | [MIT/ast-finetuned-audioset-10-10-0.4593](https://huggingface.co/MIT/ast-finetuned-audioset-10-10-0.4593) | BSD-3-Clause | first selection only |
 
