@@ -76,6 +76,29 @@ This publishes the port on `127.0.0.1` only. The first start downloads the model
 
 Descriptions are from the [Wilga model card](https://huggingface.co/lion-ai/wilga/blob/21dc156d4550354d88b2d47da02da6f18b86a87c/README.md#L124-L137). The voice sets the language; OpenAI names such as `alloy` get `DEFAULT_VOICE`. Always send `voice` ([why](https://kamil-krawiec.github.io/wilga-tts-server/api/#voices)).
 
+## Sounds (Polish, voice `nela`)
+
+**Beta:** [samples, how to try it and how the sounds were made](https://kamil-krawiec.github.io/wilga-tts-server/sounds/). The clips and rules may still change; tell us what you hear in a [GitHub issue](https://github.com/Kamil-Krawiec/wilga-tts-server/issues/new).
+
+Put a tag in the text and `nela` laughs or sighs there: `"[westchnienie] Znowu nie przeszły testy. [chichot] Dobra, naprawiam."`. The sounds are for the voice `nela` only and for **non-commercial** use.
+
+| Tag | Takes |
+|---|---|
+| `[śmiech]` | 2 |
+| `[chichot]` | 4 |
+| `[westchnienie]` (or `[westchnięcie]`) | 3 |
+| `[ulga]` | 3 |
+
+- Tags work in the speech API (streamed, every format), the MCP tools `speak` and `speak_dialogue`, and `/playground`. Case and Polish diacritics do not matter: `[SMIECH]` is `[śmiech]`.
+- A tag may stand anywhere, also alone. It splits the text there: the text before and after it is read separately, each with its own punctuation.
+- A sound has its own silence around it, in place of the gap between sentences: 0.28 s on both sides of a laugh, 0.14 s before and 0.10 s after the others. There is none at the start or end of the text, and two sounds side by side get the longer of their pauses. `sentence_gap` does not change these.
+- Takes are picked at random: each once before any comes again, and never the same one twice in a row within a request. Send `sound_seed` (any integer) to get the same choice again.
+- Only `nela` has sounds. Other voices leave the tags out of the speech, so text that is only tags has nothing to say (400). Other text in brackets is read as before.
+- `speed` changes the tempo of the speech (not its pitch); the sounds and their pauses stay the same. `nela` reads at `1.35` by default, with or without tags, and the other voices at `1.1`; a `speed` in the request or a [`DEFAULT_SPEED`](docs/configuration.md#speed) wins.
+- Sounds get no subtitle cue in `speak_dialogue`.
+
+The sounds are AI generated, made to sound close to Nela (not identical); no recording of a real person was used. They follow a synthetic sample of Nela made with Wilga (CC BY-NC 4.0), so treat them as **non-commercial**. [NOTICE.md](NOTICE.md#sounds-ai-generated-non-commercial) lists the models and their licenses.
+
 ## Documentation
 
 The full docs are at **[kamil-krawiec.github.io/wilga-tts-server](https://kamil-krawiec.github.io/wilga-tts-server/)**:

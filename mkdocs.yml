@@ -23,6 +23,7 @@ nav:
       - Clients: clients.md
       - API reference: api.md
   - Listen: samples/README.md
+  - Laughs and sighs (Beta): sounds.md
   - Configuration: configuration.md
   - Benchmarks: benchmarks.md
   - Security: security.md

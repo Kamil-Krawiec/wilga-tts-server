@@ -409,7 +409,9 @@ def main(argv: list[str]) -> None:
             f"wilga {version('wilga')}, model {wilga.REPO_ID}@{Path(model).parts[-3][:7]}, "
             f"onnxruntime {version('onnxruntime')}"
         )
-        facts["Speed"] = f"{settings.default_speed:g} (DEFAULT_SPEED)"  # Piper has no setting
+        source = "the voice's default" if settings.default_speed is None else "DEFAULT_SPEED"
+        speed = settings.speed_for(settings.default_voice)
+        facts["Speed"] = f"{speed:g} ({source})"  # Piper has no setting
     facts["Voice"] = settings.default_voice
     facts["Settings"] = (
         f"WILGA_THREADS={settings.wilga_threads}, "

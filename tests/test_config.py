@@ -11,7 +11,7 @@ def test_defaults():
     assert settings.default_voice is None
     assert settings.data_dir is None
     assert settings.wilga_threads >= 1
-    assert settings.default_speed == 1.1
+    assert settings.default_speed is None  # each voice has its own
     assert settings.max_concurrent_synthesis == 1
     assert settings.max_queue == 8
     assert settings.max_input_chars == 4096
@@ -119,3 +119,19 @@ def test_blank_values_mean_default():
 def test_invalid_values(env):
     with pytest.raises(ConfigError):
         Settings.from_env(env)
+
+
+@pytest.mark.parametrize(
+    ("env", "voice", "speed"),
+    [
+        ({}, "nela", 1.35),
+        ({}, "marta", 1.1),
+        ({}, "emma", 1.1),
+        ({"DEFAULT_SPEED": " "}, "nela", 1.35),  # empty is unset
+        ({"DEFAULT_SPEED": "1.1"}, "nela", 1.1),  # set, even to the common default, it wins
+        ({"DEFAULT_SPEED": "0.9"}, "nela", 0.9),
+        ({"DEFAULT_SPEED": "0.9"}, "marta", 0.9),
+    ],
+)
+def test_default_speed_of_a_voice(env, voice, speed):
+    assert Settings.from_env(env).speed_for(voice) == speed
