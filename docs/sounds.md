@@ -137,27 +137,26 @@ The tags also work in `POST /v1/audio/speech` and in the MCP tools `speak` and `
 
 ## How the sounds were made
 
-1. We made 104 first sounds with several models and kept 19.
-2. We made 322 whole sentences with a sound in them.
-3. A sound cut out and put into Nela's speech passed in only 3 of 12 sentences.
-4. We fixed the pauses and the loudness. After that, 6 of 7 sounds that had been weak passed.
+One person listened and judged: the owner of the project. A sentence **passed** when it got the top rating, "sounds like one piece of speech": the sound was a natural part of the sentence. The lower ratings, "acceptable" and "sounds separate", did not count.
+
+1. We made 104 sounds with several models and kept 19.
+2. We hoped a sound would fit better if it was made together with the words, so we made 322 recordings of whole sentences. Of these, 80 were judged and 23 got the top rating.
+3. We cut sounds out of the good recordings and put them into Nela's speech. Most no longer fitted: 3 of 12 sentences passed, 5 were acceptable and in 4 the sound was separate.
+4. We changed the pauses and the loudness, and tried again with 7 sounds from the sentences that had not passed. This time 6 of the 7 passed.
 5. We made 196 more recordings, mostly laughs.
-6. We ended with 12 clips: 2 laughs, 4 giggles, 3 sighs and 3 sounds of relief.
-7. In sentences made by the server, 10 of 12 passed at speed 1.35 and 2 of 11 at speed 1.2. This is why `nela` now speaks at 1.35 by default.
-
-We judged the sounds by listening, and not every round was run the same way:
-
-- **Rules for passing:** for the first pilot (step 1) we did not write them down before listening. We did that only from step 2 on.
-- **Blind listening:** the last round (step 7) was not blind to speed, because its page showed the speed of each sentence. The earlier rounds were blind.
+6. We ended with 12 sounds: 2 laughs, 4 giggles, 3 sighs and 3 sounds of relief.
+7. Last, the server made 12 sentences at each of two speeds. At speed 1.35, 10 of 12 passed. At speed 1.2, 2 of 11 passed (one sentence was not rated). This is why `nela` now speaks at 1.35 by default.
 
 ### What these numbers are worth
 
-- One person did the judging. You may hear it differently.
+- One person did all the judging. You may hear it differently.
 - The sets are small.
-- Our rule asked for at least 3 laugh clips. The laugh is in with 2.
-- Better pauses are the probable cause of the improvement in step 4, not a proven one.
+- Before step 1 we had not written down the rules for passing. From step 2 on we wrote them down before listening.
+- In step 7 the speed of each sentence was shown, so the listening was not blind to speed. The earlier rounds were blind.
+- The new pauses and loudness are the probable reason for the result in step 4, not a proven one. Those 7 sounds were picked because they had done badly, and were judged later without the old version next to them. Some of the gain may be chance.
+- Our own rule asked for at least 3 laugh sounds. There are only 2, and the laugh is in anyway.
 
-These counts come from tests made before the samples above; the samples are new sentences and were not part of them.
+The samples above are new sentences. They are not part of these counts.
 
 ### Why we did not train a model
 
