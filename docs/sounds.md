@@ -145,7 +145,10 @@ The tags also work in `POST /v1/audio/speech` and in the MCP tools `speak` and `
 6. We ended with 12 clips: 2 laughs, 4 giggles, 3 sighs and 3 sounds of relief.
 7. In sentences made by the server, 10 of 12 passed at speed 1.35 and 2 of 11 at speed 1.2. This is why `nela` now speaks at 1.35 by default.
 
-We judged the sounds by listening. The rounds were blind, with the rules for passing written down before listening. The exception is the last one (step 7): its page showed the speed of each sentence.
+We judged the sounds by listening, and not every round was run the same way:
+
+- **Rules for passing:** for the first pilot (step 1) we did not write them down before listening. We did that only from step 2 on.
+- **Blind listening:** the last round (step 7) was not blind to speed, because its page showed the speed of each sentence. The earlier rounds were blind.
 
 ### What these numbers are worth
 
