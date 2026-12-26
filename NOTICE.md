@@ -19,7 +19,7 @@ Models used to make them:
 
 | Model | License of the weights | Used for |
 |---|---|---|
-| [openbmb/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) | Apache-2.0 | `smiech_03`, `smiech_09`, `chichot_08`, `westchnienie_10`, `westchnienie_11`, `ulga_11`; source voices made from a text description |
+| [openbmb/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) | Apache-2.0 | `smiech_03`, `smiech_09`, `chichot_08`, `westchnienie_10`, `westchnienie_11`, `ulga_11` |
 | [inclusionAI/Ming-3.0-tts-0.5B](https://huggingface.co/inclusionAI/Ming-3.0-tts-0.5B) | MIT | `chichot_14`, `chichot_16`, `chichot_25`, `westchnienie_04`, `ulga_01` |
 | [Edge0/Audio8-TTS-Realistic-Air](https://huggingface.co/Edge0/Audio8-TTS-Realistic-Air) | Apache-2.0 | `ulga_13` |
 | [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT | cutting only |
