@@ -79,7 +79,7 @@
         <select id="voice"><option value="">Default voice</option></select>
       </div>
       <div>
-        <label for="speed">Speed <output id="speed-value" for="speed">1.1</output></label>
+        <label for="speed">Speed <output id="speed-value" for="speed">default</output></label>
         <input id="speed" type="range" min="0.5" max="2" step="0.05" value="1.1">
       </div>
     </div>
@@ -102,6 +102,8 @@
 const $ = (id) => document.getElementById(id);
 const speechUrl = new URL("v1/audio/speech", location.href).href;
 let audioUrl = null;
+// Until the slider is moved, no speed is sent: the server picks the voice's default.
+let speedChosen = false;
 
 function setStatus(message, isError = false) {
   $("status").textContent = message;
@@ -116,7 +118,8 @@ function headers() {
 }
 
 function body() {
-  const result = { model: "wilga", input: $("text").value, speed: Number($("speed").value) };
+  const result = { model: "wilga", input: $("text").value };
+  if (speedChosen) result.speed = Number($("speed").value);
   if ($("voice").value) result.voice = $("voice").value;
   return result;
 }
@@ -158,7 +161,9 @@ function curl() {
 }
 
 function showCurl() {
-  $("speed-value").textContent = Number($("speed").value).toFixed(2).replace(/0$/, "");
+  $("speed-value").textContent = speedChosen
+    ? Number($("speed").value).toFixed(2).replace(/0$/, "")
+    : "default";
   $("curl").textContent = curl();
 }
 
@@ -197,6 +202,7 @@ async function copyCurl() {
 $("speak").addEventListener("click", speak);
 $("copy").addEventListener("click", copyCurl);
 $("key").addEventListener("change", loadVoices);
+$("speed").addEventListener("input", () => { speedChosen = true; });  // before showCurl
 for (const id of ["text", "voice", "speed", "key"]) $(id).addEventListener("input", showCurl);
 showCurl();
 loadVoices();

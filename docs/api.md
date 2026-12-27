@@ -12,7 +12,7 @@ The examples use `http://127.0.0.1:8000` and assume `API_KEY` is set in your she
 | `GET /v1/audio/models` | The same model in the format Open WebUI reads |
 | `GET /healthz` | `200 {"status":"ok"}` when the server is ready; no key needed. The server accepts connections only after the models are loaded, so retry refused or reset connections until it answers 200 |
 | `GET /` | Redirects to `/playground`; no key needed |
-| `GET /playground` | A page to try the voices in a browser: text, voice, speed, play, download and the same request as `curl`. No key needed to open it; you type the key into the page, which sends it only to this server. Self-contained, so it works offline |
+| `GET /playground` | A page to try the voices in a browser: text, voice, speed, play, download and the same request as `curl`. No key needed to open it; you type the key into the page, which sends it only to this server. It sends no `speed` until you move the slider. Self-contained, so it works offline |
 | `GET /docs` | Interactive OpenAPI docs (needs the key) |
 | `/mcp` | MCP, Streamable HTTP (see [mcp.md](mcp.md)) |
 
@@ -33,10 +33,11 @@ Body of `POST /v1/audio/speech`:
 | `input` | required | Text, at most `MAX_INPUT_CHARS` characters |
 | `voice` | `DEFAULT_VOICE`, or the value of `model` if that is a voice | A Wilga voice. OpenAI names (`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`, `onyx`, `sage`, `shimmer`, `verse`) get `DEFAULT_VOICE`, or the voice `VOICE_ALIASES` gives them; other unknown names get 404 |
 | `response_format` | `wav` | `wav`, `pcm` (16-bit signed little-endian mono), `mp3` or `opus` (in Ogg). `format` is accepted as an alias |
-| `speed` | `DEFAULT_SPEED` (`1.1`) | 0.25 to 4; larger is faster, `1` is Wilga's own pace. Missing or `null` means `DEFAULT_SPEED` ([Speed](configuration.md#speed)) |
+| `speed` | `1.1`; `nela` `1.35` | 0.25 to 4; larger is faster, `1` is Wilga's own pace. Missing or `null` means `DEFAULT_SPEED` if it is set, else the default of the voice ([Speed](configuration.md#speed)) |
 | `pitch_shift` | `0.0` | -1 to 1, added to the log of the pitch (about 0.058 per semitone) |
 | `pitch_range` | `1.0` | 0 to 2, scales pitch movement |
-| `sentence_gap` | `0.15` | 0 to 5 seconds of silence between sentences. Each sentence keeps 0.02 s of silence before and after its sound on top of this |
+| `sentence_gap` | `0.15` | 0 to 5 seconds of silence between sentences. Each sentence keeps 0.02 s of silence before and after its sound on top of this. Next to a [sound tag](../README.md#sounds-polish-voice-nela) the pauses of the sound are used instead |
+| `sound_seed` | random | An integer that repeats the choice of takes for [sound tags](../README.md#sounds-polish-voice-nela) such as `[śmiech]` (voice `nela` only, non-commercial) |
 
 ### Voices
 

@@ -12,7 +12,20 @@ import wilga_tts_server
 
 ROOT = Path(__file__).parent.parent
 VERSION = wilga_tts_server.__version__
-MODULES = ["__init__.py", "__main__.py", "api.py", "config.py", "mcp_server.py", "synthesis.py"]
+MODULES = [
+    "__init__.py",
+    "__main__.py",
+    "api.py",
+    "config.py",
+    "mcp_server.py",
+    "sounds.py",
+    "synthesis.py",
+]
+FILES = [
+    *MODULES,
+    "playground.html",
+    *(f"sounds/{path.name}" for path in (ROOT / "src/wilga_tts_server/sounds").glob("*.wav")),
+]
 
 
 @pytest.fixture(scope="module")
@@ -29,7 +42,7 @@ def test_wheel_has_the_package_the_page_and_the_licenses_only(dist):
     names = set(zipfile.ZipFile(wheel).namelist())
     info = f"wilga_tts_server-{VERSION}.dist-info"
     assert names == {
-        *(f"wilga_tts_server/{name}" for name in [*MODULES, "playground.html"]),
+        *(f"wilga_tts_server/{name}" for name in FILES),
         *(f"{info}/{name}" for name in ["METADATA", "WHEEL", "entry_points.txt", "RECORD"]),
         f"{info}/licenses/LICENSE",
         f"{info}/licenses/NOTICE.md",
@@ -42,7 +55,7 @@ def test_sdist_has_no_tests_docs_or_local_files(dist):
     with tarfile.open(dist / f"wilga_tts_server-{VERSION}.tar.gz") as sdist:
         names = {name.split("/", 1)[1] for name in sdist.getnames() if "/" in name}
     assert names == {
-        *(f"src/wilga_tts_server/{name}" for name in [*MODULES, "playground.html"]),
+        *(f"src/wilga_tts_server/{name}" for name in FILES),
         *("README.md", "CHANGELOG.md", "LICENSE", "NOTICE.md", "pyproject.toml", "PKG-INFO"),
         ".gitignore",
     }

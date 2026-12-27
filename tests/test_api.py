@@ -5,9 +5,12 @@ import contextlib
 import json
 import logging
 import re
+import shutil
+import subprocess
 
 import httpx
 import pytest
+import stub
 from fastapi.testclient import TestClient
 from stub import GAP, RATE, make_engine
 
@@ -69,6 +72,28 @@ def test_speed_is_the_default_speed_unless_the_request_sends_one(client):
     assert speak(client, speed=1.0).status_code == 200
     assert last_call(client)[2]["speed"] == 1.0
     assert last_call(client)[2]["sentence_gap"] == 0.15
+
+
+@pytest.mark.parametrize(
+    ("settings", "body", "speed"),
+    [
+        ({}, {"voice": "nela"}, 1.35),
+        ({}, {"voice": "nela", "speed": None}, 1.35),
+        ({}, {"voice": "marta"}, 1.1),
+        ({}, {"voice": "nela", "speed": 1.0}, 1.0),
+        ({"default_speed": 1.1}, {"voice": "nela"}, 1.1),
+        ({"default_speed": 0.9}, {"voice": "nela"}, 0.9),
+        ({"default_speed": 0.9}, {"voice": "nela", "speed": 2}, 2.0),
+        ({"voice_aliases": {"alloy": "nela"}}, {"voice": "alloy"}, 1.35),
+        ({"default_voice": "nela"}, {"voice": "onyx"}, 1.35),
+    ],
+)
+def test_speed_of_the_request_then_default_speed_then_the_voice(monkeypatch, settings, body, speed):
+    monkeypatch.setitem(stub.VOICES, "pl", ("dorota", "marta", "nela"))
+    client, _, models = make_client(headers={"Authorization": f"Bearer {KEY}"}, **settings)
+    with client:
+        assert speak(client, **body).status_code == 200
+    assert models["pl"].calls[-1][2]["speed"] == speed
 
 
 def test_route_alias_and_options_pass_through(client):
@@ -579,3 +604,43 @@ def test_root_redirects_without_key_whatever_the_host():
 
 def test_playground_is_only_a_get(anonymous):
     assert anonymous.post("/playground").status_code == 401
+
+
+# Runs the playground's script on a stand-in for the page, moving the speed slider once.
+PLAYGROUND_PROBE = r"""
+const page = require("fs").readFileSync(0, "utf8");
+const script = page.match(/<script>([\s\S]*)<\/script>/)[1];
+const elements = {};
+const element = () => ({
+  value: "", textContent: "", length: 1, listeners: [], classList: { toggle() {} },
+  append() {}, setAttribute() {},
+  addEventListener(type, run) { if (type === "input") this.listeners.push(run); },
+});
+const $ = (id) => (elements[id] ??= element());
+const run = new Function("document", "fetch", "location", script + "\nreturn body;");
+const body = run(
+  { getElementById: $, createElement: element },
+  async () => ({ ok: true, json: async () => ({ voices: [] }) }),
+  { href: "http://test/playground" },
+);
+const seen = () => [body().speed ?? null, $("speed-value").textContent, $("curl").textContent];
+$("speed").value = "1.1";
+const untouched = seen();
+$("speed").value = "1.5";
+for (const listener of $("speed").listeners) listener();
+console.log(JSON.stringify([untouched, seen()]));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_playground_sends_no_speed_until_the_slider_is_moved(anonymous):
+    out = subprocess.run(
+        ["node", "-e", PLAYGROUND_PROBE],
+        input=anonymous.get("/playground").text,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    untouched, moved = json.loads(out)
+    assert untouched[:2] == [None, "default"] and '"speed"' not in untouched[2]
+    assert moved[:2] == [1.5, "1.5"] and '"speed":1.5' in moved[2]

@@ -34,7 +34,8 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from wilga_tts_server import __version__
+from wilga_tts_server import __version__, sounds
+from wilga_tts_server.config import BASE_SPEED, VOICE_SPEEDS
 from wilga_tts_server.synthesis import (
     DEFAULT_PAUSE_MS,
     FORMATS,
@@ -74,7 +75,7 @@ PODCAST_VOICES = {"pl": ("marta", "tomasz"), "en": ("emma", "james")}
 # (`speak_dialogue` defaults). Polish: 1030, the mean of three 3300 to 3500 character, 19 line
 # scripts read by marta and tomasz (1011, 1054, 1026 at their own lengths). English: 1048 for 16
 # lines of 3427 characters of prose read by emma and james, rounded. The prompt scales the rate
-# by DEFAULT_SPEED, the speed `speak_dialogue` reads the script at.
+# by the speed `speak_dialogue` reads its voices at (`Settings.speed_for`).
 CHARS_PER_MINUTE = {"pl": 1030, "en": 1050}
 RATE_SPEED = 1.1
 # The prompt asks for a script this far below and above minutes x rate: agents that were only
@@ -253,10 +254,16 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
     # MCPServer calls logging.basicConfig with this level; INFO would turn on every library's
     # INFO records (HTTP client lines and the like) that the server did not print before.
     server = MCPServer("wilga-tts", version=__version__, log_level="WARNING")
+    if settings.default_speed is None:
+        own = ", ".join(f"{speed:g} for voice {voice}" for voice, speed in VOICE_SPEEDS.items())
+        omitted = f"{BASE_SPEED:g} ({own})"
+    else:
+        omitted = f"{settings.default_speed:g}"
     speed_description = (
-        f"Speaking rate: 1 is the voice's own pace, 2 twice as fast; {settings.default_speed:g} "
-        "if omitted"
+        f"Speaking rate: 1 is the voice's own pace, 2 twice as fast; {omitted} if omitted"
     )
+    tags = ", ".join(f"[{tag}]" for tag in sounds.TAGS)
+    seed_description = "Repeats the choice of takes for the sound tags; random if omitted"
 
     @server.tool()
     async def speak(
@@ -264,7 +271,7 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
             str,
             Field(
                 description=f"Text to speak; only the first {settings.max_input_chars} "
-                "characters are spoken"
+                f"characters are spoken. With voice {sounds.VOICE}, these tags play a sound: {tags}"
             ),
         ],
         voice: Annotated[
@@ -282,6 +289,7 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
             str | None,
             Field(description="File name to save as; sanitized and prefixed with 'wilga-'"),
         ] = None,
+        sound_seed: Annotated[int | None, Field(description=seed_description)] = None,
     ) -> list[TextContent | AudioContent]:
         """Speak text in Polish or English with a Wilga voice.
 
@@ -293,14 +301,16 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
         voice = voice or engine.default_voice
         warnings = []
         if len(text) > settings.max_input_chars:
-            spoken = truncate(text, settings.max_input_chars)
+            spoken = sounds.drop_cut_tag(truncate(text, settings.max_input_chars), text)
             warnings.append(
                 f"text has {len(text)} characters, more than {settings.max_input_chars}: only the "
                 f"first {len(spoken)} were spoken"
             )
             text = spoken
         try:
-            data, seconds = await engine.render(text, voice, response_format=format, speed=speed)
+            data, seconds = await engine.render(
+                text, voice, response_format=format, speed=speed, sound_seed=sound_seed
+            )
         except (InvalidInput, UnknownVoice) as exc:
             raise ToolError(str(exc)) from None
         except QueueFull:
@@ -354,6 +364,7 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
             str | None,
             Field(description="File name to save as; sanitized and prefixed with 'wilga-'"),
         ] = None,
+        sound_seed: Annotated[int | None, Field(description=seed_description)] = None,
     ) -> list[TextContent | AudioContent]:
         """Render a dialogue in several Wilga voices, such as a podcast, as one audio file.
 
@@ -372,7 +383,12 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
         script = [Line(line.voice, line.text, line.pause_after_ms) for line in lines]
         try:
             result = await engine.dialogue(
-                script, pause_ms=pause_ms, speed=speed, response_format=format, on_line=on_line
+                script,
+                pause_ms=pause_ms,
+                speed=speed,
+                response_format=format,
+                on_line=on_line,
+                sound_seed=sound_seed,
             )
         except (InvalidInput, UnknownVoice) as exc:
             raise ToolError(str(exc)) from None
@@ -440,13 +456,14 @@ def create_mcp(engine: Engine) -> tuple[MCPServer, ASGIApp]:
             raise MCPError(INVALID_PARAMS, f"language must be one of {', '.join(loaded)}")
         if minutes < 1:
             raise MCPError(INVALID_PARAMS, "minutes must be at least 1")
-        rate = round(CHARS_PER_MINUTE[language] * settings.default_speed / RATE_SPEED)
+        host, guest = PODCAST_VOICES[language]
+        # Both voices of a podcast read at the same speed.
+        rate = round(CHARS_PER_MINUTE[language] * settings.speed_for(host) / RATE_SPEED)
         below, above = SCRIPT_RANGE
         # As many minutes as the server allows: the most whose upper bound fits MAX_DIALOGUE_CHARS.
         minutes = max(1, min(minutes, settings.max_dialogue_chars * 100 // (rate * above)))
         high = min(percent_of(minutes * rate, above), settings.max_dialogue_chars)
         low = min(percent_of(minutes * rate, below), high)
-        host, guest = PODCAST_VOICES[language]
         name = {"pl": "Polish", "en": "English"}[language]
         return PODCAST_PROMPT.format(
             source=source,

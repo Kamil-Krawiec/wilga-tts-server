@@ -21,6 +21,10 @@ OPENAI_VOICES = frozenset(
 )
 # Inclusive bounds of a speaking rate (`speed`, DEFAULT_SPEED); the synthesis core uses them too.
 SPEED = (0.25, 4.0)
+# The speaking rate when neither the request nor DEFAULT_SPEED chooses one; Wilga's own pace is
+# 1.0. A voice in VOICE_SPEEDS has its own.
+BASE_SPEED = 1.1
+VOICE_SPEEDS = {"nela": 1.35}
 
 
 class ConfigError(ValueError):
@@ -73,8 +77,8 @@ class Settings:
     # Model cache. None means the Hugging Face default (honours HF_HOME / HF_HUB_CACHE).
     data_dir: Path | None = None
     wilga_threads: int = field(default_factory=_default_threads)
-    # Speaking rate when a request does not choose one; Wilga's own pace is 1.0.
-    default_speed: float = 1.1
+    # DEFAULT_SPEED. None when unset: each voice then has its own default (`speed_for`).
+    default_speed: float | None = None
     max_concurrent_synthesis: int = 1
     max_queue: int = 8
     max_input_chars: int = 4096
@@ -118,7 +122,8 @@ class Settings:
             if getattr(self, name) < 1:
                 raise ConfigError(f"{name.upper()} must be at least 1")
         low, high = SPEED
-        if not (math.isfinite(self.default_speed) and low <= self.default_speed <= high):
+        speed = self.default_speed
+        if speed is not None and not (math.isfinite(speed) and low <= speed <= high):
             raise ConfigError(f"DEFAULT_SPEED must be a number between {low:g} and {high:g}")
         if not 1 <= self.port <= 65535:
             raise ConfigError("PORT must be between 1 and 65535")
@@ -134,6 +139,12 @@ class Settings:
                     f"VOICE_ALIASES: {name!r} is not an OpenAI voice name; "
                     f"choose from {', '.join(sorted(OPENAI_VOICES))}"
                 )
+
+    def speed_for(self, voice: str) -> float:
+        """The speaking rate of `voice` when a request chooses none."""
+        if self.default_speed is not None:
+            return self.default_speed
+        return VOICE_SPEEDS.get(voice, BASE_SPEED)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":

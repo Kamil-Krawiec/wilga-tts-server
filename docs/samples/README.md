@@ -2,6 +2,8 @@
 
 This server made all the clips except the Piper comparison recording, and none is edited afterwards. The page has [every voice](#all-voices) reading the same sentence, a [technical text](#technical-text) that is also our pronunciation audit, [Wilga next to Piper](#wilga-and-piper) on the same paragraph, and three short [podcasts](#podcasts). All clips are mono mp3 at 64 kbit/s.
 
+The laughs and sighs of `nela` have [their own page (Beta)](../sounds.md), with samples.
+
 ## All voices
 
 One short clip per voice, made with the server's default settings. The Polish clips also show how numbers and times are read out.

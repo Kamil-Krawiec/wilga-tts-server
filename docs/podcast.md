@@ -43,7 +43,7 @@ With the [compose file](install.md#docker-compose) the files are in `output` nex
 
 ## What to expect
 
-Wilga reads like a narrator of an audiobook, not like two people chatting. Each voice reads its lines in turn, calmly, with a pause between lines. There is no laughter, no interrupting, no talking over each other and no change of mood on request. A script written as an interview or a lesson sounds best.
+Wilga reads like a narrator of an audiobook, not like two people chatting. Each voice reads its lines in turn, calmly, with a pause between lines. There is no interrupting, no talking over each other and no change of mood on request, and the only laughs and sighs are the [sounds](../README.md#sounds-polish-voice-nela) of `nela`. A script written as an interview or a lesson sounds best.
 
 The script matters more than the settings:
 
@@ -54,19 +54,20 @@ The script matters more than the settings:
 
 The `podcast` prompt asks the agent for all of this. Characters a voice cannot read, such as emoji, are left out and listed in `warnings` with the line number.
 
-**Length.** The prompt gives the agent a range of characters, not only an upper bound: the minutes you ask for times the reading rate, from 5% below to 10% above. The rate is about 1,030 characters per minute for Polish (`marta` and `tomasz`, measured on three 3,300 to 3,500 character scripts, pauses between lines included) and 1,050 for English (`emma` and `james`, one 3,400 character text), at the default speed of 1.1. The prompt scales it with `DEFAULT_SPEED`. The range never goes past `MAX_DIALOGUE_CHARS`; when it would, the prompt asks for fewer minutes. In a test of the earlier prompt, which gave only "under N characters", agents wrote scripts 12 to 17% shorter than the minutes asked for. Agents count characters roughly, so expect the audio to land within about ±10% of the minutes you ask for.
+**Length.** The prompt gives the agent a range of characters, not only an upper bound: the minutes you ask for times the reading rate, from 5% below to 10% above. The rate is about 1,030 characters per minute for Polish (`marta` and `tomasz`, measured on three 3,300 to 3,500 character scripts, pauses between lines included) and 1,050 for English (`emma` and `james`, one 3,400 character text), at speed 1.1. The prompt scales it with `DEFAULT_SPEED`; its four voices read at 1.1 without it (`nela`, which reads at 1.35, is not one of them). The range never goes past `MAX_DIALOGUE_CHARS`; when it would, the prompt asks for fewer minutes. In a test of the earlier prompt, which gave only "under N characters", agents wrote scripts 12 to 17% shorter than the minutes asked for. Agents count characters roughly, so expect the audio to land within about ±10% of the minutes you ask for.
 
 ## The tool
 
-`speak_dialogue(lines, pause_ms?, speed?, format?, filename?)`:
+`speak_dialogue(lines, pause_ms?, speed?, format?, filename?, sound_seed?)`:
 
 | Argument | Default | Description |
 |---|---|---|
 | `lines` | required | The script in order: `[{"voice": "marta", "text": "…"}, …]`. A line may add `pause_after_ms` to change the pause after it |
 | `pause_ms` | `300` | Silence between lines, 0 to 5000 ms. There is none after the last line. Each sentence also keeps 0.02 s of silence before and after its sound, so 300 ms is heard as about 0.34 s of silence |
-| `speed` | `DEFAULT_SPEED` (`1.1`) | Speaking rate for every line, 0.25 to 4; `1` is Wilga's own pace ([Speed](configuration.md#speed)) |
+| `speed` | per voice | Speaking rate for every line, 0.25 to 4; `1` is Wilga's own pace. Without it, `DEFAULT_SPEED` if set, else each line has the default of its voice: `1.35` for `nela`, `1.1` for the others ([Speed](configuration.md#speed)) |
 | `format` | from `filename`, else `wav` | `wav`, `mp3` (64 kbit/s) or `opus` |
 | `filename` | a timestamp | Saved as `wilga-<filename>.<format>` and `wilga-<filename>.srt` ([Saved files](mcp.md#saved-files)) |
+| `sound_seed` | random | An integer that repeats the choice of takes for the [sound tags](../README.md#sounds-polish-voice-nela) of `nela` |
 
 The sentences of one line are 0.15 s apart. The voice sets the language of its line, so Polish and English may alternate, for example in a language lesson. Before anything is read, the server checks the voices (an unknown voice, or one whose language is not in `LANGUAGES`), the length of each line and of the whole script, the pauses, the speed and the format. Text a voice cannot read at all fails at either stage: a line of only emoji is caught before anything is read, a line of only `中文` when its turn comes. A word too long to speak, and audio over one hour, fail while reading (pauses alone over an hour are caught before). Errors about one line name it (`line 3: unknown voice 'nobody'`); errors about the whole script do not. Whenever there is an error, nothing is saved, even if earlier lines were already read. In `MCP_AUDIO_MODE=inline` the audio and the subtitles come back in the answer instead of as files.
 

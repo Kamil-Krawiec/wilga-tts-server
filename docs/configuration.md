@@ -11,7 +11,7 @@ All settings are environment variables. Invalid values stop the server at startu
 | `LANGUAGES` | `pl,en` | Languages to load, comma-separated: `pl`, `en` or both. Each costs RAM |
 | `DEFAULT_VOICE` | default voice of the first language (`marta` for `pl`, `emma` for `en`) | Voice for MCP `speak` without a voice, and in the HTTP API for requests without a voice (model `wilga`) and for OpenAI voice names that `VOICE_ALIASES` does not list. Must belong to a loaded language |
 | `VOICE_ALIASES` | none | Comma-separated `openai_name=wilga_voice` pairs, e.g. `alloy=marta,onyx=tomasz`, so that clients which only offer OpenAI's voice names can choose a Wilga voice. HTTP API only. The names are OpenAI's (`alloy`, `echo`, …, see [api.md](api.md#voices)), each at most once; every Wilga voice must belong to a loaded language. Anything else stops the server at startup |
-| `DEFAULT_SPEED` | `1.1` | Speaking rate, 0.25 to 4, for every request that does not set one; `1` is Wilga's own pace. See [Speed](#speed) |
+| `DEFAULT_SPEED` | unset | Speaking rate, 0.25 to 4, for every request that does not set one; `1` is Wilga's own pace. Unset, the rate is `1.35` for the voice `nela` and `1.1` for the others. See [Speed](#speed) |
 | `WILGA_THREADS` | number of CPUs the process may use | ONNX Runtime threads per synthesis |
 | `MAX_CONCURRENT_SYNTHESIS` | `1` | Sentences synthesized at the same time. Requests take turns sentence by sentence |
 | `MAX_QUEUE` | `8` | Requests in progress at once (API and MCP together). One more gets 503 with `Retry-After` from the speech API, or a tool error from the MCP tools |
@@ -25,11 +25,16 @@ All settings are environment variables. Invalid values stop the server at startu
 
 ## Speed
 
-`DEFAULT_SPEED` applies wherever the caller leaves the speed out: a speech request without `speed` (or with `null`), MCP `speak` and `speak_dialogue` without `speed`, and therefore [`wilga-say`](narrator.md) unless `WILGA_SPEED` is set. A request that sends `speed` gets exactly that value, so `"speed": 1.0` is Wilga's own, slower pace.
+A request that sends `speed` gets exactly that value, so `"speed": 1.0` is Wilga's own, slower pace. Without it (or with `null`) the server takes, in this order:
 
-Open WebUI sends only `input`, `voice` and `model` (its playback speed setting speeds up the audio in the browser, on top of ours), and the OpenAI SDK sends `speed` only when you pass it, so both get `DEFAULT_SPEED`. A client that always sends `speed` decides the speed itself: set it there.
+1. `DEFAULT_SPEED`, if you set it, for every voice. `DEFAULT_SPEED=1.1` therefore also slows `nela` down to 1.1.
+2. The default of the voice: `1.35` for `nela`, `1.1` for every other voice.
 
-Every sentence is also cut down to 0.02 s of silence before and after its sound (Wilga pads each one with up to about 0.25 s). Only audio quieter than -60 dBFS is cut, measured in 10 ms steps, so quiet word endings such as a final *f* or *s* stay. Sentences are joined with 0.15 s of silence. The trimming is always on. The gap is fixed in MCP `speak` and `speak_dialogue`; a speech request may change it with `sentence_gap` ([speech request](api.md#speech-request)).
+The same holds for the speech API (also when `VOICE_ALIASES` points to `nela`), MCP `speak`, each line of `speak_dialogue` (at the pace of its own voice), the `/playground` page until you move its slider, and [`wilga-say`](narrator.md) unless `WILGA_SPEED` is set.
+
+Open WebUI sends only `input`, `voice` and `model` (its playback speed setting speeds up the audio in the browser, on top of ours), and the OpenAI SDK sends `speed` only when you pass it, so both get the server's default. A client that always sends `speed` decides the speed itself: set it there.
+
+Every sentence is also cut down to 0.02 s of silence before and after its sound (Wilga pads each one with up to about 0.25 s). Only audio quieter than -60 dBFS is cut, measured in 10 ms steps, so quiet word endings such as a final *f* or *s* stay. Sentences are joined with 0.15 s of silence. A [sound tag](../README.md#sounds-polish-voice-nela) of `nela` has its own pauses instead, and the edge of speech next to it is cut at -55 dBFS. The trimming is always on. The gap is fixed in MCP `speak` and `speak_dialogue`; a speech request may change it with `sentence_gap` ([speech request](api.md#speech-request)).
 
 ## Other variables
 

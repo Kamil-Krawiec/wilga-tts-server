@@ -20,9 +20,10 @@ from fastapi.testclient import TestClient
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
+from wilga_tts_server import sounds
 from wilga_tts_server.api import create_app
 from wilga_tts_server.config import Settings
-from wilga_tts_server.synthesis import Engine, Line
+from wilga_tts_server.synthesis import Engine, Line, pcm16
 
 pytestmark = pytest.mark.integration
 
@@ -270,3 +271,54 @@ def test_mcp_speak_saves_and_returns_audio(tmp_path):
         assert f.getframerate() == RATE
         assert f.getnframes() / RATE == pytest.approx(info["duration_seconds"], abs=0.01)
     assert 0.5 < info["duration_seconds"] < 5
+
+
+def median_f0(pcm):
+    """Median pitch in Hz of the voiced 40 ms frames, by autocorrelation."""
+    x = np.frombuffer(pcm, dtype="<i2") / 32767
+    size, low, high = RATE // 25, RATE // 400, RATE // 100
+    pitches = []
+    for start in range(0, len(x) - size, size // 4):
+        frame = x[start : start + size] - x[start : start + size].mean()
+        if np.sqrt(np.mean(frame**2)) < 0.02:
+            continue
+        power = np.fft.irfft(np.abs(np.fft.rfft(frame, 2 * size)) ** 2)[:size]
+        lag = low + int(np.argmax(power[low:high]))
+        if power[lag] > 0.5 * power[0]:
+            pitches.append(RATE / lag)
+    return float(np.median(pitches))
+
+
+@pytest.mark.parametrize("speed", [1.2, 1.35])
+def test_speed_changes_tempo_not_pitch(engine, speed):
+    text = "Sprawdziłam logi i znalazłam przyczynę, to był zwykły przecinek w konfiguracji."
+    [normal] = synthesize(engine, text, "nela", response_format="pcm", speed=1.0)
+    [fast] = synthesize(engine, text, "nela", response_format="pcm", speed=speed)
+    assert len(normal) / len(fast) == pytest.approx(speed, rel=0.1)
+    # a resampled recording would be `speed` times higher
+    assert median_f0(fast) == pytest.approx(median_f0(normal), rel=0.07)
+
+
+def test_tags_put_sounds_between_unchanged_speech(engine):
+    def pcm(text, **options):
+        return b"".join(synthesize(engine, text, "nela", response_format="pcm", **options))
+
+    first, second = pcm("Wszystko działa."), pcm("Możemy wdrażać.")
+    tagged = pcm("Wszystko działa. [śmiech] Możemy wdrażać.")
+    [clip] = [c for c in map(pcm16, sounds.takes("smiech")) if c in tagged]
+    pause = bytes(6720 * 2)
+    before, after = tagged.split(clip)
+    assert before.endswith(pause) and after.startswith(pause)
+    # Wilga's samples differ a little from run to run, its lengths do not. The edge next to the
+    # sound may be up to 50 ms shorter.
+    for part, alone in ((before[: -len(pause)], first), (after[len(pause) :], second)):
+        assert len(alone) - RATE // 20 * 2 <= len(part) <= len(alone)
+
+
+@pytest.mark.parametrize(("voice", "speed"), [("nela", 1.35), ("marta", 1.1)])
+def test_voices_have_their_default_speed(engine, voice, speed):
+    text = "Sprawdziłam logi i znalazłam przyczynę, to był zwykły przecinek w konfiguracji."
+    [default] = synthesize(engine, text, voice, response_format="pcm")
+    [chosen] = synthesize(engine, text, voice, response_format="pcm", speed=speed)
+    # Wilga's lengths are the same from run to run, give or take a trimmed frame.
+    assert len(default) == pytest.approx(len(chosen), rel=0.01)

@@ -6,7 +6,9 @@ concurrent requests take turns sentence by sentence. Each sentence loses most of
 Wilga pads it with (`trim()`), and sentences are joined with a short gap of our own. A bounded
 number of requests may be in progress at once; one more raises `QueueFull`. `mp3` and `opus`
 are encoded by an ffmpeg process fed through a pipe, so they stream too. `Engine.dialogue()`
-joins lines in several voices into one file, with a subtitle cue per sentence (`srt()`).
+joins lines in several voices into one file, with a subtitle cue per sentence (`srt()`). Tags
+such as `[śmiech]` become short recorded sounds for the voice nela (`sounds.py`), with their own
+pauses in place of the gap; other voices leave them out.
 """
 
 import asyncio
@@ -24,6 +26,7 @@ import anyio
 import numpy as np
 import wilga
 
+from wilga_tts_server import sounds
 from wilga_tts_server.config import SPEED, ConfigError, Settings
 
 FORMATS = ("wav", "pcm", "mp3", "opus")
@@ -55,6 +58,9 @@ DEFAULT_PAUSE_MS = 300.0  # between dialogue lines
 SILENCE_THRESHOLD = 10 ** (-60 / 20)  # RMS of a frame
 SILENCE_FRAME = 0.01  # seconds
 SILENCE_MARGIN = 0.02  # seconds
+# Where speech meets a recorded sound (`sounds.py`), that edge is cut a little closer, so the
+# pause heard there is the one the sound was made for. Other edges keep SILENCE_THRESHOLD.
+SOUND_SILENCE_THRESHOLD = 10 ** (-55 / 20)
 # Audio of one dialogue, pauses included. The character limits do not bound it: speed 0.25 or
 # many short lines with long pauses make much more. One hour is 173 MB of PCM held in memory,
 # far below the 4 GiB a WAV header can describe, and above 20,000 characters read at speed 0.5.
@@ -157,20 +163,27 @@ def load_wilga(language: str, settings: Settings) -> Model:
     return wilga.Wilga(language, model_dir=os.path.dirname(model), threads=settings.wilga_threads)
 
 
-def trim(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+def trim(
+    audio: np.ndarray,
+    sample_rate: int,
+    start_threshold: float = SILENCE_THRESHOLD,
+    end_threshold: float = SILENCE_THRESHOLD,
+) -> np.ndarray:
     """`audio` without leading and trailing silence, keeping SILENCE_MARGIN around the sound.
 
-    Audio with no frame above SILENCE_THRESHOLD is returned whole: it is too quiet to tell
-    silence from speech, and cutting it all would leave nothing to hear.
+    Each edge has its own RMS threshold. An edge with no frame above its threshold is left
+    whole: the audio is too quiet to tell silence from speech.
     """
     frame = round(SILENCE_FRAME * sample_rate)
     count = len(audio) // frame  # a last partial frame is covered by the margin
     power = np.mean(np.square(audio[: count * frame].reshape(count, frame)), axis=1)
-    loud = np.flatnonzero(power > SILENCE_THRESHOLD**2)
-    if not loud.size:
-        return audio
     margin = round(SILENCE_MARGIN * sample_rate)
-    return audio[max(loud[0] * frame - margin, 0) : (loud[-1] + 1) * frame + margin]
+    start, end = 0, len(audio)
+    if (loud := np.flatnonzero(power > start_threshold**2)).size:
+        start = max(loud[0] * frame - margin, 0)
+    if (loud := np.flatnonzero(power > end_threshold**2)).size:
+        end = (loud[-1] + 1) * frame + margin
+    return audio if (start, end) == (0, len(audio)) else audio[start:end]
 
 
 def pcm16(audio: np.ndarray) -> bytes:
@@ -279,7 +292,13 @@ class Engine:
                     f"VOICE_ALIASES: {name}={target}: {target!r} is not a voice of LANGUAGES; "
                     f"choose from {', '.join(voices)}"
                 )
-        self._voices, self.default_voice, self.sample_rate = voices, default, rates.pop()
+        rate = rates.pop()
+        if sounds.VOICE in voices:
+            if rate != sounds.SAMPLE_RATE:
+                raise RuntimeError(f"the sounds are {sounds.SAMPLE_RATE} Hz, the model {rate} Hz")
+            for stem in sounds.TAGS.values():
+                sounds.takes(stem)  # a broken install fails at startup, not mid-stream
+        self._voices, self.default_voice, self.sample_rate = voices, default, rate
         self._models = models  # last: `ready` turns true only when everything is set
 
     def close(self) -> None:
@@ -296,13 +315,16 @@ class Engine:
         pitch_shift: float = 0.0,
         pitch_range: float = 1.0,
         sentence_gap: float = DEFAULT_SENTENCE_GAP,
+        sound_seed: int | None = None,
     ) -> AsyncIterator[bytes]:
-        """Audio for `text`, one chunk per sentence; `speed` None means DEFAULT_SPEED.
+        """Audio for `text`, one chunk per sentence; `speed` None means the default of the voice
+        (`Settings.speed_for`).
 
         Arguments are checked here, eagerly (`InvalidInput`, `UnknownVoice`). Admission happens
         when the first chunk is awaited (`QueueFull`), so a caller that awaits it before sending
         response headers can still turn every error into a status code. A `wav` stream starts
-        with a header of unknown length (see `wav_header`).
+        with a header of unknown length (see `wav_header`). `sound_seed` repeats the choice of
+        takes for the tags of `sounds.py`.
         """
         if not self.ready:
             raise RuntimeError("models are not loaded yet")
@@ -313,17 +335,17 @@ class Engine:
         if len(text) > self.settings.max_input_chars:
             raise InvalidInput(f"input is longer than {self.settings.max_input_chars} characters")
         options = {
-            "speed": self._speed(speed),
+            "speed": self._speed(speed, voice),
             "pitch_shift": _check_range("pitch_shift", pitch_shift, PITCH_SHIFT),
             "pitch_range": _check_range("pitch_range", pitch_range, PITCH_RANGE),
             "sentence_gap": _check_range("sentence_gap", sentence_gap, SENTENCE_GAP),
         }
         model = self._models[self._voices[voice]]
-        sentences = wilga.sentences(text, model.language)
-        if not sentences:
-            raise InvalidInput("input has nothing to pronounce")
+        parts = self._parts(model, voice, text, sounds.Picker(sound_seed))
+        if not parts:
+            raise InvalidInput(f"input has nothing to pronounce{self._no_sounds(voice, text)}")
         header = wav_header(self.sample_rate) if response_format == "wav" else b""
-        stream = self._stream(model, voice, sentences, options, header)
+        stream = self._stream(model, voice, parts, options, header)
         if response_format in FFMPEG_OUTPUT:
             return _encode(stream, self.sample_rate, FFMPEG_OUTPUT[response_format])
         return stream
@@ -352,10 +374,12 @@ class Engine:
         speed: float | None = None,
         response_format: str = "wav",
         on_line: Callable[[int, int], Awaitable[None]] | None = None,
+        sound_seed: int | None = None,
     ) -> Dialogue:
         """Lines in several voices, one after another with a pause between, as one file.
 
-        The sentences of a line are DEFAULT_SENTENCE_GAP apart; `speed` None means DEFAULT_SPEED.
+        The sentences of a line are DEFAULT_SENTENCE_GAP apart; `speed` None means that each line
+        has the default speed of its voice (`Settings.speed_for`).
 
         Voices, lengths, pauses, speed and format are checked before anything is synthesized
         (`InvalidInput`, `UnknownVoice`); a line with nothing a voice can read, or audio over
@@ -363,7 +387,7 @@ class Engine:
         its text. The whole dialogue holds one queue slot (`QueueFull`),
         while each sentence still waits its turn at the semaphore, so other requests interleave.
         `on_line(done, total)` is awaited after each line. `mp3` and `opus` are encoded once,
-        at the end.
+        at the end. Sounds inserted for tags get no subtitle cue.
         """
         if not self.ready:
             raise RuntimeError("models are not loaded yet")
@@ -371,13 +395,12 @@ class Engine:
             raise InvalidInput(f"format must be one of {', '.join(DIALOGUE_FORMATS)}")
         if not lines:
             raise InvalidInput("a dialogue needs at least one line")
-        options = {"speed": self._speed(speed), "sentence_gap": DEFAULT_SENTENCE_GAP}
-        sentence_gap = round(DEFAULT_SENTENCE_GAP * self.sample_rate)  # in samples
         default_pause = _check_range("pause_ms", pause_ms, PAUSE_MS)
         limit = self.settings.max_dialogue_chars
         if (total := sum(len(line.text) for line in lines)) > limit:
             raise InvalidInput(f"the lines have {total} characters together, more than {limit}")
         plan = []
+        picker = sounds.Picker(sound_seed)
         for number, line in enumerate(lines, 1):
             if line.voice not in self._voices:
                 raise UnknownVoice(
@@ -393,9 +416,14 @@ class Engine:
             if line.pause_after_ms is not None:
                 pause = _check_range(f"line {number} pause_after_ms", line.pause_after_ms, PAUSE_MS)
             model = self._models[self._voices[line.voice]]
-            if not (sentences := wilga.sentences(line.text, model.language)):
-                raise InvalidInput(f"line {number} has nothing to pronounce")
-            plan.append((model, line.voice, sentences, round(pause / 1000 * self.sample_rate)))
+            if not (parts := self._parts(model, line.voice, line.text, picker)):
+                why = self._no_sounds(line.voice, line.text)
+                raise InvalidInput(f"line {number} has nothing to pronounce{why}")
+            options = {
+                "speed": self._speed(speed, line.voice),
+                "sentence_gap": DEFAULT_SENTENCE_GAP,
+            }
+            plan.append((model, line.voice, options, parts, round(pause / 1000 * self.sample_rate)))
         ceiling = round(MAX_DIALOGUE_SECONDS * self.sample_rate)  # in samples
         too_long = f"longer than {MAX_DIALOGUE_SECONDS / 60:g} minutes of audio"
         if sum(pause for *_, pause in plan[:-1]) > ceiling:
@@ -406,30 +434,32 @@ class Engine:
         pcm, starts, cues = bytearray(header), [], []
         position = gap = 0  # in samples
         with self._slot():
-            for number, (model, voice, sentences, pause) in enumerate(plan, 1):
+            for number, (model, voice, options, parts, pause) in enumerate(plan, 1):
                 pcm += bytes(gap * SAMPLE_WIDTH)
                 position += gap
                 starts.append(position / self.sample_rate)
-                spoken = False
-                for sentence in sentences:
+                heard = None  # the last part of this line that made a sound
+                for part, following in zip(parts, [*parts[1:], None], strict=True):
                     try:
-                        audio = await self._speak(model, sentence, voice, options)
+                        audio = await self._audio(model, heard, part, following, voice, options)
                     except InvalidInput:
                         raise InvalidInput(f"line {number} has a word too long to speak") from None
                     if audio is None:
                         continue
-                    if spoken:
-                        pcm += bytes(sentence_gap * SAMPLE_WIDTH)
-                        position += sentence_gap
+                    if heard is not None:
+                        between = self._gap(heard, part, options["sentence_gap"])
+                        pcm += bytes(between * SAMPLE_WIDTH)
+                        position += between
                     end = position + len(audio)
                     if end > ceiling:  # checked before the audio is kept, so memory stays bounded
                         raise InvalidInput(f"the dialogue would be {too_long}")
-                    cues.append(
-                        Cue(position / self.sample_rate, end / self.sample_rate, voice, sentence)
-                    )
+                    if isinstance(part, str):
+                        cues.append(
+                            Cue(position / self.sample_rate, end / self.sample_rate, voice, part)
+                        )
                     pcm += pcm16(audio)
-                    position, spoken = end, True
-                if not spoken:
+                    position, heard = end, part
+                if heard is None:
                     raise InvalidInput(f"line {number} has nothing to pronounce")
                 gap = pause  # silence after the last line would only pad the file
                 if on_line:
@@ -441,8 +471,59 @@ class Engine:
             audio = await self._file(pcm, response_format)
         return Dialogue(audio, position / self.sample_rate, starts, cues)
 
-    def _speed(self, speed: float | None) -> float:
-        return _check_range("speed", self.settings.default_speed if speed is None else speed, SPEED)
+    def _parts(
+        self, model: Model, voice: str, text: str, picker: sounds.Picker
+    ) -> list[str | sounds.Sound]:
+        """What to play for `text`, in order: sentences to synthesize and recorded sounds."""
+        pieces = sounds.split(text)
+        if not any(isinstance(piece, sounds.Tag) for piece in pieces):
+            return wilga.sentences(text, model.language)
+        if voice != sounds.VOICE:
+            return wilga.sentences(sounds.strip(text), model.language)
+        parts: list[str | sounds.Sound] = []
+        for piece in pieces:
+            if isinstance(piece, sounds.Tag):
+                parts.append(picker(piece.stem))
+            else:
+                parts += wilga.sentences(piece, model.language)
+        return parts
+
+    def _no_sounds(self, voice: str, text: str) -> str:
+        """The end of a "nothing to pronounce" error when tags were left out for `voice`."""
+        if voice == sounds.VOICE or sounds.strip(text) == text:
+            return ""
+        return f": only the voice {sounds.VOICE} has sounds for tags"
+
+    async def _audio(
+        self,
+        model: Model,
+        heard: str | sounds.Sound | None,
+        part: str | sounds.Sound,
+        following: str | sounds.Sound | None,
+        voice: str,
+        options: dict,
+    ) -> np.ndarray | None:
+        """The samples of `part`, which comes after `heard` and before `following`."""
+        if isinstance(part, sounds.Sound):
+            return part.audio
+        edges = [
+            SOUND_SILENCE_THRESHOLD if isinstance(other, sounds.Sound) else SILENCE_THRESHOLD
+            for other in (heard, following)
+        ]
+        return await self._speak(model, part, voice, options, edges)
+
+    def _gap(self, heard: str | sounds.Sound, part: str | sounds.Sound, sentence_gap: float) -> int:
+        """Samples of silence between two parts; next to a sound, its own pause."""
+        pauses = [
+            *([heard.after] if isinstance(heard, sounds.Sound) else []),
+            *([part.before] if isinstance(part, sounds.Sound) else []),
+        ]
+        return round(max(pauses, default=sentence_gap) * self.sample_rate)
+
+    def _speed(self, speed: float | None, voice: str) -> float:
+        return _check_range(
+            "speed", self.settings.speed_for(voice) if speed is None else speed, SPEED
+        )
 
     async def _file(self, pcm: bytes | bytearray, response_format: str) -> bytes:
         """Whole 16-bit PCM as a file in `response_format`."""
@@ -459,31 +540,37 @@ class Engine:
 
         Checked one character at a time after the language's normalizer has written out what it
         can read in context (`2 + 2`, `50%`, `€`), so a character the voice has no sound for is
-        reported also when it is attached to a word that is read (`Gotowe🎉`).
+        reported also when it is attached to a word that is read (`Gotowe🎉`). Sound tags are not
+        read in any voice, so their letters are not checked.
         """
         frontend = self._models[self._voices[voice or self.default_voice]].frontend
         return sorted(
             char
-            for char in set(frontend.normalize(text))
+            for char in set(frontend.normalize(sounds.strip(text)))
             if unicodedata.category(char)[0] in "LNS" and not readable(frontend, char)
         )
 
     async def _stream(
-        self, model: Model, voice: str, sentences: list[str], options: dict, header: bytes
+        self,
+        model: Model,
+        voice: str,
+        parts: list[str | sounds.Sound],
+        options: dict,
+        header: bytes,
     ) -> AsyncIterator[bytes]:
         with self._slot():
-            gap = np.zeros(round(options["sentence_gap"] * self.sample_rate), dtype=np.float32)
-            started = False
-            for sentence in sentences:
-                audio = await self._speak(model, sentence, voice, options)
+            heard = None  # the last part that made a sound
+            for part, following in zip(parts, [*parts[1:], None], strict=True):
+                audio = await self._audio(model, heard, part, following, voice, options)
                 if audio is None:
                     continue
-                if started:
-                    yield pcm16(np.concatenate([gap, audio]))
-                else:
+                if heard is None:
                     yield header + pcm16(audio)
-                    started = True
-            if not started:
+                else:
+                    gap = self._gap(heard, part, options["sentence_gap"])
+                    yield bytes(gap * SAMPLE_WIDTH) + pcm16(audio)
+                heard = part
+            if heard is None:
                 raise InvalidInput("input has nothing to pronounce")
 
     @contextlib.contextmanager
@@ -505,7 +592,7 @@ class Engine:
         return self._semaphore
 
     async def _speak(
-        self, model: Model, sentence: str, voice: str, options: dict
+        self, model: Model, sentence: str, voice: str, options: dict, edges: list[float]
     ) -> np.ndarray | None:
         """One sentence under the semaphore, trimmed; None if it has nothing Wilga can pronounce."""
         loop = asyncio.get_running_loop()
@@ -513,7 +600,9 @@ class Engine:
             try:
                 return await loop.run_in_executor(
                     self._executor,
-                    lambda: trim(model.speak(sentence, voice=voice, **options), model.sample_rate),
+                    lambda: trim(
+                        model.speak(sentence, voice=voice, **options), model.sample_rate, *edges
+                    ),
                 )
             except wilga.NothingToPronounce:
                 return None
