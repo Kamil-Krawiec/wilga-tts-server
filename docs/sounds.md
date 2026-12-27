@@ -91,7 +91,7 @@ The server was run from the source that added the tags, and asked for `mp3` (mon
 
 ## Try it yourself
 
-The tags are not in a release yet. The steps below run the server from the source on GitHub. You need [uv](https://docs.astral.sh/uv/) and git. The first start downloads the package and the models.
+The tags are in the beta release `v0.5.0-beta.3`. A beta has no new PyPI package or Docker image, so the steps below run the server from that release's source on GitHub. You need [uv](https://docs.astral.sh/uv/) and git. The first start downloads the package and the models.
 
 ### With your agent
 
@@ -106,13 +106,13 @@ wilga-tts-server (a beta).
 2. Check that uv and git are installed. If one is missing, tell me how to
    install it and wait.
 3. Run this once, wait for "Application startup complete", then stop it:
-   uvx --from git+https://github.com/Kamil-Krawiec/wilga-tts-server wilga-tts-server
+   uvx --from git+https://github.com/Kamil-Krawiec/wilga-tts-server@v0.5.0-beta.3 wilga-tts-server
    This downloads everything before the app needs it.
    If port 8000 is taken, set PORT to another one.
 4. Add an MCP server named wilga-sounds, over stdio:
    command: uvx
    arguments:
-   --from git+https://github.com/Kamil-Krawiec/wilga-tts-server wilga-tts-server --stdio
+   --from git+https://github.com/Kamil-Krawiec/wilga-tts-server@v0.5.0-beta.3 wilga-tts-server --stdio
    environment: OUTPUT_DIR = an absolute path to a folder of mine
    Show me the change first and wait for my yes.
 5. Tell me if I have to restart or reload the app.
@@ -129,7 +129,7 @@ The tags are [śmiech], [chichot], [westchnienie] and [ulga].
 
 ### In your browser
 
-1. Run `uvx --from git+https://github.com/Kamil-Krawiec/wilga-tts-server wilga-tts-server`.
+1. Run `uvx --from git+https://github.com/Kamil-Krawiec/wilga-tts-server@v0.5.0-beta.3 wilga-tts-server`.
 2. Open <http://127.0.0.1:8000/playground>. No key is needed there unless you set `API_KEY`.
 3. Choose the voice `nela`, write a text with tags and press **Speak**. Leave the speed slider alone.
 
