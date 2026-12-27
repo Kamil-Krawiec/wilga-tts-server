@@ -20,6 +20,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Behaviour change: the voice `nela` now speaks faster, at `speed` 1.35 instead of 1.1, also in text without sound tags, when neither the request nor `DEFAULT_SPEED` sets a speed. The other voices stay at 1.1. `DEFAULT_SPEED` is now unset by default; setting it, also to `1.1`, applies it to every voice. `/playground` sends a speed only once you move its slider.
 - Behaviour change in the plugin: Claude Code is silent until `/wilga:on`, also in new, resumed and cleared conversations. At the end of a turn it says only the `🔊` line, never a summary of the reply. After an update from v0.4.1 it therefore stops speaking, and tells you so once, until you [install Live Voice](docs/live-voice.md), or [go back to v0.4.1](docs/narrator.md#claude-code). Codex and manual `wilga-say` work as in v0.4.1.
 - `/wilga:mute` also cuts a clip that is already playing.
+- The server package is version `0.5.0b3` from `v0.5.0-beta.3` on, so such a server no longer calls itself 0.4.1. A beta has no PyPI package or Docker image; 0.4.1 stays the latest stable version.
 - Plugin commands may run only their own exact script command instead of any `python3` command.
 - The marketplace is `wilga-tts-server` for everybody; `v0.5.0-beta.1` called it `wilga-live-beta`. The installation prompt replaces either. The plugin now has a version, `0.5.0-beta.2`, so Claude Code updates it when that changes and no longer with every commit.
 
